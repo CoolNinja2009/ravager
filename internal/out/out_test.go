@@ -115,3 +115,23 @@ func TestJSONHasProjectField(t *testing.T) {
 		t.Fatalf("lines: %v", lines)
 	}
 }
+
+func TestTableSplitsTheSkipNotes(t *testing.T) {
+	var o, e bytes.Buffer
+	tb := NewTable(&o, &e)
+	tb.Skipped(Skipped{Path: `C:\a`, Why: "reparse"})
+	tb.Skipped(Skipped{Path: `C:\b`, Why: "reparse"})
+	tb.Skipped(Skipped{Path: `C:\c`, Why: "denied"})
+	tb.Done(Done{Skipped: 3})
+	s := e.String()
+	if !strings.Contains(s, "1 folders could not be read") || !strings.Contains(s, "2 links") {
+		t.Fatalf("notes: %q", s)
+	}
+	e.Reset()
+	tb = NewTable(&o, &e)
+	tb.Skipped(Skipped{Path: `C:\a`, Why: "reparse"})
+	tb.Done(Done{Skipped: 1})
+	if strings.Contains(e.String(), "could not be read") {
+		t.Fatalf("a count of 0 was written: %q", e.String())
+	}
+}

@@ -96,7 +96,11 @@ func TestBlockedByRunningAndRunningApp(t *testing.T) {
 	put(t, filepath.Join(short, "Cache_Data", "x"), 1000)
 	other := filepath.Join(ap, "Quiet", "Code Cache")
 	put(t, filepath.Join(other, "js", "x"), 1000)
-	procs := []string{"CLAUDE.EXE", "SlackLike Helper.exe", "slacklike.exe", "ab.exe", "abc.exe", "explorer.exe"}
+	// A name of fewer than 6 characters needs an equal process name: codex-... does not block Code.
+	code := filepath.Join(ap, "Code", "GPUCache")
+	put(t, filepath.Join(code, "data_1"), 1000)
+	procs := []string{"CLAUDE.EXE", "SlackLike Helper.exe", "slacklike.exe", "ab.exe", "abc.exe", "explorer.exe",
+		"codex-windows-sandbox-service.exe", "Code.exe"}
 	tweak := func(e *Engine) { e.Procs = func() []string { return procs } }
 	got, done := scanSum(t, f, Options{}, tweak)
 
@@ -108,13 +112,17 @@ func TestBlockedByRunningAndRunningApp(t *testing.T) {
 	if strings.Join(d2.BlockedBy, ",") != "SlackLike Helper.exe,slacklike.exe" || !has(d2.Reasons, "blocked") || d2.Group != "review" {
 		t.Errorf("running_app: %+v", d2)
 	}
+	d3 := get(t, got, code)
+	if strings.Join(d3.BlockedBy, ",") != "Code.exe" {
+		t.Errorf("Code: %+v", d3.BlockedBy)
+	}
 	for _, p := range []string{short, other} {
 		if d := get(t, got, p); len(d.BlockedBy) != 0 || has(d.Reasons, "blocked") {
 			t.Errorf("%s must not be blocked: %+v", p, d)
 		}
 	}
-	if done.BytesBlocked != d.Size+d2.Size || done.BytesBlocked == 0 {
-		t.Errorf("bytes_blocked %d, want %d", done.BytesBlocked, d.Size+d2.Size)
+	if done.BytesBlocked != d.Size+d2.Size+d3.Size || done.BytesBlocked == 0 {
+		t.Errorf("bytes_blocked %d, want %d", done.BytesBlocked, d.Size+d2.Size+d3.Size)
 	}
 	if done.BytesSafe+done.BytesReview < done.BytesBlocked {
 		t.Errorf("the blocked bytes must stay in the sums: %+v", done)

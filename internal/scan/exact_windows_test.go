@@ -191,3 +191,22 @@ func TestLinkCheckKeepsTheAccessTime(t *testing.T) {
 		t.Fatalf("the access time changed: %v, want %v", es[0].Access, old)
 	}
 }
+
+func TestFallbackRefusesAReparseFolder(t *testing.T) {
+	root := ntfsTemp(t)
+	target := filepath.Join(root, "t")
+	write(t, filepath.Join(target, "f"), 7)
+	link := filepath.Join(root, "l")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+		t.Skipf("mklink /J failed (%v): %s", err, out)
+	}
+	old := exactList
+	exactList = func(string) ([]Entry, error) { return nil, windows.ERROR_INVALID_PARAMETER }
+	defer func() { exactList = old }()
+	if es, err := ReadDirExact(link); !errors.Is(err, ErrFolderReparse) || len(es) != 0 {
+		t.Fatalf("the fall back followed the link: %v %+v", err, es)
+	}
+	if _, err := ReadDirExact(filepath.Join(root, "missing")); err == nil {
+		t.Fatal("a missing folder gave no error")
+	}
+}

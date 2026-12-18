@@ -24,9 +24,9 @@ one time (read-only, names only). The check compared each name of the rule pack 
   `cargo.exe`, `rustc.exe` and `UnrealEditor.exe`.
 - No name was clearly wrong, so no rule changed.
 - Limits. Claude Code installed with npm runs as `node.exe`. The rules do not name `node.exe`, because many other
-  programs use it. With `running_app`, a process name that starts with the name of the app folder also blocks. On
-  the check PC, `codex-windows-sandbox-service.exe` blocked the caches of the folder `Code`. This makes more
-  blocks, never fewer.
+  programs use it. With `running_app`, a process name that starts with the name of the app folder also blocked. On
+  the check PC, `codex-windows-sandbox-service.exe` blocked the caches of the folder `Code`. Thus "starts with" now
+  applies only to a folder name of 6 or more characters. A shorter name needs an equal process name.
 
 ## Open
 

@@ -20,7 +20,9 @@ var exactList = listExact
 // ReadDirExact lists a folder with the exact reader (phase 2). Each entry has the allocated size, the last
 // access time and the file ID, and no file is opened. When the file system does not support the call, it
 // falls back to ReadDir (Alloc = Size, ID = 0, Exact = false). A folder that is a reparse point is refused
-// with ErrFolderReparse and no fall back, because the fast reader would follow it.
+// with ErrFolderReparse and no fall back, because the fast reader would follow it. Before the fall back, the
+// folder itself is checked again without following a link: when it is a reparse point, or the check fails,
+// the error is returned.
 func ReadDirExact(path string) ([]Entry, error) {
 	es, err := exactList(path)
 	if err == nil {
@@ -28,6 +30,13 @@ func ReadDirExact(path string) ([]Entry, error) {
 	}
 	if errors.Is(err, ErrFolderReparse) {
 		return nil, err
+	}
+	st, serr := Stat(path)
+	switch {
+	case serr != nil:
+		return nil, serr
+	case st.Reparse:
+		return nil, ErrFolderReparse
 	}
 	return ReadDir(path)
 }

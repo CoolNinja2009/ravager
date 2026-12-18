@@ -290,8 +290,19 @@ func (t *Table) Done(d Done) {
 	if d.BytesBlocked > 0 {
 		fmt.Fprintf(t.w, "Blocked by a process that runs now: %s.\n", HumanSize(d.BytesBlocked))
 	}
-	if d.Skipped > 0 {
-		fmt.Fprintf(t.errw, "%d folders were not read. Use --json to see which.\n", d.Skipped)
+	unread, links := 0, 0
+	for _, s := range t.skipped {
+		if s.Why == "reparse" {
+			links++
+		} else {
+			unread++
+		}
+	}
+	if unread > 0 {
+		fmt.Fprintf(t.errw, "%d folders could not be read. Use --json to see which.\n", unread)
+	}
+	if links > 0 {
+		fmt.Fprintf(t.errw, "%d links (junctions and symbolic links) were not followed.\n", links)
 	}
 }
 

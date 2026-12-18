@@ -144,8 +144,12 @@ one time with `scan.MeasureExact`. The project search walk keeps the fast reader
   handle that is itself a reparse point (a `skipped` line with `reparse`). The file ID is used only when the
   volume supports hard links (`FILE_SUPPORTS_HARD_LINKS`). Else it is 0.
 - **Fall back.** When the call fails (a file system that does not support it), the reader uses the fast reader:
-  the allocated size is the logical size and the file ID is 0. The reparse, cloud and error rules above stay
-  the same. `Config.ReadDir` replaces the reader in tests.
+  the allocated size is the logical size and the file ID is 0. Before the fall back, the reader checks the folder
+  itself without following a link (`os.ReadDir` follows a link). When the folder is a reparse point, or the check
+  fails, the reader returns the error and does not fall back. The reparse, cloud and error rules above stay the
+  same. `Config.ReadDir` replaces the reader in tests.
+- **The notes of the table.** The table for people writes two counts on standard error: the folders that could not
+  be read (`denied` or `error`) and the links that were not followed (`reparse`). A count of 0 gives no line.
 - **The size.** `size` is the sum of the allocated sizes. A file ID counts one time in the tree of the candidate:
   two names of one file inside the tree are one file. The tree never crosses a reparse point, so it is on one
   volume and the file ID alone is the key. An entry with the ID 0 is never joined. The set of IDs exists only
@@ -222,8 +226,10 @@ projects:
   processes for each scan and for each `explain` (`internal/apps`).
 - **Running app.** A rule with `running_app: true` (the Electron rules) blocks a candidate when a process name
   (without `.exe`, spaces removed, lower case) is equal to the name of the folder above the matched folder
-  (normalised in the same way) or starts with it. A folder name of fewer than 3 characters never blocks. This check
-  can only add a block. User files can set the key.
+  (normalised in the same way). When the normalised folder name has 6 or more characters, a process name that
+  starts with it also blocks (`SlackLike Helper.exe` for `Slack Like`). A shorter name needs an equal process name,
+  so `codex-windows-sandbox-service.exe` does not block `Code`. A folder name of fewer than 3 characters never
+  blocks. This check can only add a block. User files can set the key.
 - **Links.** A rule or a detector with `links: true` is a folder that can share files with other folders through
   hard links (a package store, or a project folder that a package manager fills from a store). The measure puts
   the files that a link outside keeps alive in `shared` (section 5). The pack sets it on `bun-cache`, `uv-cache`,

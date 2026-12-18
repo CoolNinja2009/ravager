@@ -422,7 +422,8 @@ func (r *run) publish(res result) {
 // blockedBy gives the processes that run now and block the candidate of a rule. A name of the list running
 // blocks when a process has that name (case not important). With running_app, the name of the folder above the
 // matched folder is the app: a process blocks when its name (without .exe, spaces removed, lower case) is equal
-// to the normalised folder name or starts with it. A folder name of fewer than 3 characters never blocks.
+// to the normalised folder name. When the folder name has 6 or more characters, a process name that starts with
+// it also blocks. A folder name of fewer than 3 characters never blocks.
 func (r *run) blockedBy(rule *rules.Rule, path string) []string {
 	seen := map[string]bool{}
 	var out []string
@@ -442,9 +443,10 @@ func (r *run) blockedBy(rule *rules.Rule, path string) []string {
 	}
 	if rule.RunningApp {
 		app := normApp(filepath.Base(filepath.Dir(env.Short(path))))
-		if len([]rune(app)) >= 3 {
+		if n := len([]rune(app)); n >= 3 {
 			for _, p := range r.procs {
-				if strings.HasPrefix(normApp(p), app) {
+				np := normApp(p)
+				if np == app || (n >= 6 && strings.HasPrefix(np, app)) {
 					add(p)
 				}
 			}
