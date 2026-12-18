@@ -167,8 +167,20 @@ one time with `scan.MeasureExact`. The project search walk keeps the fast reader
   `unread_part`.
 - **The last use.** `env` reads `NtfsDisableLastAccessUpdate` (the low bit 0 means "recorded", also with the flag
   `0x80000000`). When the system records the last access time, `last_used` is the newest of the newest write and the
-  newest access in the tree, and the candidate has the reason `last_access`. Else `last_used` is the newest write.
-  `age_days` and `min_age_days` always use the write time.
+  newest access in the tree that counts. Else `last_used` is the newest write. `age_days` and `min_age_days` always
+  use the write time.
+- **Bulk days** (`scan/bulk.go`). A bulk reader is not a use: an antivirus scan, an indexer or a file manager that
+  makes thumbnails reads many files on one day and sets their access time. On the reference PC, 110 of 192 files in
+  Downloads had an access on one day, and the stale detector found none of 34 old entries. Thus the measure counts
+  the access times of the files by day. A day is a bulk day when it has at least 10 files and at least 20 % of the
+  files of the tree. Two days that follow each other are bulk days too when each has at least 10 files and the two
+  together reach 20 % (a scan can cross midnight). The access time that counts is the newest one on a day that is
+  not a bulk day. When all days are bulk days, no access time counts. For an entry directly in Downloads, the tree
+  of a file is the set of files directly in Downloads. A folder in Downloads uses its own tree and also ignores the
+  bulk days of the top level of Downloads (a small folder cannot show a bulk day itself).
+- **Reasons.** `last_access` when an access time that counts made `last_used` newer than the write time.
+  `bulk_access` when an access time was ignored that would have made `last_used` newer. When the access time
+  changes nothing, the candidate has neither reason.
 
 ### 5a. The built-in detectors (step 4b)
 
@@ -201,9 +213,12 @@ the content check for secret names applies.
   the version numbers and words such as `setup` or `x64` must have 5 or more characters and match an installed
   app. Reasons: `detector`, `installer`, `app_installed`. An entry that is stale and an installer is reported one
   time, as an installer.
-- **Priority.** The scan publishes the rules first, then the project detectors, then the built-in detectors.
-  `publish` refuses an item that overlaps a published item. Thus the more exact item wins: a `node_modules`
-  folder of a project in Downloads is reported, and the stale parent folder is not.
+- **Priority.** The scan publishes the rules first, then the built-in detectors, then the project detectors.
+  `publish` refuses an item that overlaps a published item. Thus a stale folder of Downloads (nobody used it for
+  180 days) is the item, and the project folders inside it are not listed. The project walk does not enter a
+  published folder of a built-in detector. A project in a folder of Downloads that is not stale keeps its
+  candidate. An orphan is not affected: a folder with a rule inside is never an orphan (`rule_inside`).
+  Limit: `explain` of a project folder inside a stale folder still gives the project candidate.
 - Downloads and LocalLow themselves are Protected (like `%APPDATA%`). Their entries are not Protected as a
   whole, but each Protected rule applies (a `*.pem` file or a `*.vhdx` file in Downloads is Protected).
 - A file that is a reparse point or online-only is never a candidate (why `reparse` or `online_only`).
@@ -347,12 +362,12 @@ error. The format has the version number `"v":1`. A change that breaks a reader 
   `...`, and ` (N folders)`. A project with one candidate is a normal row. JSON does not change.
 - `reasons` start with the source (`rule` or `detector`), then `regenerable`, then codes such as `project:<id>`,
   `marker:<file>`, `proof:<file>`, `git_tracked`, `git_untracked`, `git_unknown`, `project_active`, `review_only`,
-  `unread_part`, `age_days:<n>`, `last_access`, `shared_links`, `blocked` and `packages`.
+  `unread_part`, `age_days:<n>`, `last_access`, `bulk_access`, `shared_links`, `blocked` and `packages`.
 - `size` is the allocated size that a clean gives back (section 5). `shared` (optional, omitted when 0) is the
   allocated size of the files that a hard link outside the folder keeps alive. These bytes are not in `size`. A
   candidate with `shared` has the reason `shared_links`.
-- `last_used` is the newest of the write and the access times when the system records the last access time
-  (reason `last_access`). Else it is the newest write.
+- `last_used` is the newest of the write time and the access time that counts (section 5: no access on a bulk
+  day). Reasons `last_access` and `bulk_access` (section 5).
 - `blocked_by` lists the processes that run now and use the item (`running` and `running_app`, section 6). A
   blocked candidate has the reason `blocked`. Its group does not change.
 - The `done` line has `bytes_blocked`: the sum of `size` of the blocked candidates. These bytes are in `bytes_safe`

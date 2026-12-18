@@ -123,6 +123,8 @@ type run struct {
 
 	evOnce   sync.Once
 	ev       *apps.Evidence
+	dlOnce   sync.Once
+	dlBulk   map[int64]bool
 	keysOnce sync.Once
 	ruleKeys []string // keys of all folders that a rule names (not limited to the paths)
 }
@@ -164,11 +166,14 @@ func (e *Engine) Scan(ctx context.Context, o Options) Summary {
 	e.Sink.Hello(out.Hello{Tool: "ravager", Version: Version, Rules: e.Pack.Version, Models: rank.Models})
 	stop := r.startProgress()
 
-	// The order sets the priority of overlapping items (see publish): the rules, then the project detectors,
-	// then the built-in detectors. The more exact item wins.
+	// The order sets the priority of overlapping items (see publish): the rules, then the built-in detectors,
+	// then the project detectors. A stale folder of Downloads is the item, and the project folders inside it
+	// are not listed. The project walk does not enter a published folder of a built-in detector.
 	matched := r.scanRules()
+	for _, k := range r.scanBuiltins() {
+		matched[k] = true
+	}
 	r.scanProjects(matched)
-	r.scanBuiltins()
 
 	stop()
 	r.mu.Lock()
@@ -334,11 +339,7 @@ func (r *run) evaluate(it item) result {
 	now := e.Env.Now()
 	age := ageDays(now, rec.Newest)
 	d.NewestWrite = rec.Newest.UTC().Format(time.RFC3339)
-	lastUsed := rec.Newest
-	accessRecorded := e.Env.LastAccessRecorded()
-	if accessRecorded && use.Access.After(lastUsed) {
-		lastUsed = use.Access
-	}
+	lastUsed, accessReasons := r.lastUsed(rec.Newest, use.Days, nil)
 	d.LastUsed = lastUsed.UTC().Format(time.RFC3339)
 	d.BlockedBy = []string{}
 	if rec.Files == 0 {
@@ -380,9 +381,7 @@ func (r *run) evaluate(it item) result {
 		d.Reasons = append(d.Reasons, "review_only")
 	}
 	d.Reasons = append(d.Reasons, "age_days:"+itoa(age))
-	if accessRecorded {
-		d.Reasons = append(d.Reasons, "last_access")
-	}
+	d.Reasons = append(d.Reasons, accessReasons...)
 	if d.Shared > 0 {
 		d.Reasons = append(d.Reasons, "shared_links")
 	}
@@ -409,26 +408,26 @@ func (r *run) evaluate(it item) result {
 	return res
 }
 
-// publish writes a candidate to the sink when it passes the filters.
-func (r *run) publish(res result) {
+// publish writes a candidate to the sink when it passes the filters. It tells if it wrote it.
+func (r *run) publish(res result) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	d := res.detail
 	switch {
 	case res.protected.Protected:
 		r.sum.Protected++
-		return
+		return false
 	case res.why != "":
-		return
+		return false
 	case d.Size < r.opts.MinSize:
-		return
+		return false
 	case len(r.opts.Categories) > 0 && !r.opts.Categories[d.Category]:
-		return
+		return false
 	}
 	k := env.Key(d.Path)
 	for _, p := range r.published {
 		if env.Within(k, p) || env.Within(p, k) {
-			return
+			return false
 		}
 	}
 	r.published = append(r.published, k)
@@ -442,6 +441,7 @@ func (r *run) publish(res result) {
 		r.sum.BytesBlocked += d.Size
 	}
 	r.e.Sink.Candidate(out.Candidate{Detail: d})
+	return true
 }
 
 // blockedBy gives the processes that run now and block the candidate of a rule. A name of the list running

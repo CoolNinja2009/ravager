@@ -196,6 +196,9 @@ func TestDownloadsDetectors(t *testing.T) {
 	proj := filepath.Join(dl, "webproj")
 	putOld(t, filepath.Join(proj, "package.json"), 100, 300)
 	putOld(t, filepath.Join(proj, "node_modules", "x", "i.js"), 20000, 300)
+	newProj := filepath.Join(dl, "newproj")
+	putOld(t, filepath.Join(newProj, "package.json"), 100, 10)
+	putOld(t, filepath.Join(newProj, "node_modules", "x", "i.js"), 20000, 10)
 
 	got, _ := scanSum(t, f, lim, nil)
 	for _, p := range []string{staleFile, staleDir} {
@@ -221,9 +224,14 @@ func TestDownloadsDetectors(t *testing.T) {
 		}
 		sameAsScan(t, f, lim, nil, d)
 	}
-	get(t, got, filepath.Join(proj, "node_modules")) // the project detector wins over the stale folder
+	// A stale folder of Downloads wins over the project folders inside it. A project in a folder that is not
+	// stale keeps its candidate.
+	if d := get(t, got, proj); d.Category != "stale" {
+		t.Errorf("the stale project folder: %+v", d)
+	}
+	get(t, got, filepath.Join(newProj, "node_modules"))
 	for p, why := range map[string]string{small: "too_small", fresh: "too_new", pem: "secret", vhd: "vm_disk",
-		noApp: "too_new", proj: ""} {
+		noApp: "too_new", filepath.Join(proj, "node_modules"): "", newProj: ""} {
 		if _, ok := got[strings.ToLower(p)]; ok {
 			t.Errorf("%s must not be a candidate", p)
 		}
@@ -255,5 +263,67 @@ func TestDownloadsDetectors(t *testing.T) {
 	}
 	if _, ok := got[strings.ToLower(instOld)]; ok {
 		t.Error("an installer that is also stale must be reported as an installer only")
+	}
+}
+
+func TestBulkAccessIsNotAUse(t *testing.T) {
+	f := env.NewFake(t.TempDir())
+	f.LastAccess = true
+	dl := f.Folder(env.Downloads)
+	lim := Options{Limits: detect.Thresholds{StaleMinSize: 4000}}
+	yesterday := time.Now().Add(-24 * time.Hour)
+	old := time.Now().Add(-300 * 24 * time.Hour)
+	touch := func(p string, at time.Time) {
+		t.Helper()
+		if err := os.Chtimes(p, at, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var scanned []string
+	for i := 0; i < 12; i++ {
+		p := filepath.Join(dl, "old"+itoa(i)+".bin")
+		putOld(t, p, 5000, 300)
+		touch(p, yesterday) // a bulk reader read them all yesterday
+		scanned = append(scanned, p)
+	}
+	used := filepath.Join(dl, "used.bin")
+	putOld(t, used, 5000, 300)
+	touch(used, time.Now().Add(-3*24*time.Hour)) // a person opened this one file
+	dir := filepath.Join(dl, "old folder")
+	putOld(t, filepath.Join(dir, "a.bin"), 5000, 300)
+	touch(filepath.Join(dir, "a.bin"), yesterday) // too small to show a bulk day itself
+	putOld(t, filepath.Join(dir, "b.bin"), 5000, 300)
+
+	got, _ := scanSum(t, f, lim, nil)
+	for _, p := range append(scanned, dir) {
+		d := get(t, got, p)
+		if d.Category != "stale" || !has(d.Reasons, "bulk_access") || has(d.Reasons, "last_access") {
+			t.Errorf("%s: %+v", p, d)
+		}
+		sameAsScan(t, f, lim, nil, d)
+	}
+	if _, ok := got[strings.ToLower(used)]; ok {
+		t.Error("a file that a person opened 3 days ago is stale")
+	}
+	ex := newEngine(t, f, out.Discard{}).ExplainWith(context.Background(), used, lim)
+	if ex.Why != "too_new" {
+		t.Errorf("explain used.bin: %+v", ex)
+	}
+	// A rule candidate whose files were all read on one day keeps the write time, with bulk_access.
+	d3d := filepath.Join(f.Folder(env.LocalAppData), "D3DSCache")
+	for i := 0; i < 12; i++ {
+		p := filepath.Join(d3d, "s"+itoa(i))
+		putOld(t, p, 100, 200)
+		touch(p, yesterday)
+	}
+	got, _ = scanSum(t, f, Options{}, nil)
+	if d := get(t, got, d3d); !has(d.Reasons, "bulk_access") || has(d.Reasons, "last_access") || d.LastUsed != d.NewestWrite {
+		t.Errorf("rule candidate: %+v", d)
+	}
+	// Without the bulk reader, a recent access counts, and only then last_access is a reason.
+	f.LastAccess = false
+	got, _ = scanSum(t, f, Options{}, nil)
+	if d := get(t, got, d3d); has(d.Reasons, "bulk_access") || has(d.Reasons, "last_access") {
+		t.Errorf("access not recorded: %+v", d.Reasons)
 	}
 }

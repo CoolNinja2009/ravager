@@ -25,6 +25,8 @@ type Usage struct {
 	Shared int64
 	// Access is the newest last access time of the files.
 	Access time.Time
+	// Days counts the access times of the files by day, for the test of bulk days (bulk.go).
+	Days AccessDays
 	// Created is the newest creation time of the files.
 	Created time.Time
 	// LinkErrors counts the files that the link check could not open for a reason that is not expected.
@@ -47,7 +49,7 @@ func MeasureExact(ctx context.Context, path string, cfg Config, links bool) (Usa
 		cfg.ReadDir = ReadDirExact
 	}
 	var mu sync.Mutex
-	var u Usage
+	u := Usage{Days: AccessDays{}}
 	ids := map[uint64]idUse{}
 	var linkErrOnce sync.Once
 	inner := cfg.Visit
@@ -60,6 +62,7 @@ func MeasureExact(ctx context.Context, path string, cfg Config, links bool) (Usa
 		}
 		var list []one
 		var access, created time.Time
+		days := AccessDays{}
 		var lerrs int64
 		for i := range d.Entries {
 			e := &d.Entries[i]
@@ -69,6 +72,7 @@ func MeasureExact(ctx context.Context, path string, cfg Config, links bool) (Usa
 			if e.Access.After(access) {
 				access = e.Access
 			}
+			days.Add(e.Access)
 			if e.Created.After(created) {
 				created = e.Created
 			}
@@ -100,6 +104,7 @@ func MeasureExact(ctx context.Context, path string, cfg Config, links bool) (Usa
 			u.Created = created
 		}
 		u.LinkErrors += lerrs
+		u.Days.Merge(days)
 		for _, o := range list {
 			switch {
 			case o.id == 0, links && o.links == 1:
@@ -133,7 +138,7 @@ func MeasureExact(ctx context.Context, path string, cfg Config, links bool) (Usa
 // FileUsage gives the measure of one file from its folder entry. An online-only file counts 0 bytes. The
 // record counts the file name as a secret name when it is one.
 func FileUsage(e Entry) Usage {
-	var u Usage
+	u := Usage{Days: AccessDays{}}
 	size, alloc := e.Size, e.Alloc
 	if e.Cloud {
 		size, alloc = 0, 0
@@ -143,5 +148,6 @@ func FileUsage(e Entry) Usage {
 		u.Rec.Secrets = 1
 	}
 	u.Alloc, u.Access, u.Created = alloc, e.Access, e.Created
+	u.Days.Add(e.Access)
 	return u
 }

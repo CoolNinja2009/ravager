@@ -22,6 +22,50 @@ const detDownloads = "downloads"
 // orphanPlaces are the known folders whose direct sub folders the orphan detector looks at.
 var orphanPlaces = []env.Known{env.AppData, env.LocalAppData, env.LocalLow}
 
+// lastUsed gives last_used: the newest of the base time (the newest write, and for Downloads the creation time)
+// and the access time that counts. An access time counts only when the system records it and it is not on a bulk
+// day of the tree (scan/bulk.go) or on a day of extra. A bulk reader is not a use. The reasons are last_access
+// when an access time made last_used newer, and bulk_access when an access time was ignored that would have
+// made it newer.
+func (r *run) lastUsed(base time.Time, days scan.AccessDays, extra map[int64]bool) (time.Time, []string) {
+	if !r.e.Env.LastAccessRecorded() || len(days) == 0 {
+		return base, nil
+	}
+	bulk := days.BulkDays()
+	for k := range extra {
+		bulk[k] = true
+	}
+	used, newest := days.UsedAccess(bulk)
+	last := base
+	var reasons []string
+	if used.After(last) {
+		last = used
+		reasons = append(reasons, "last_access")
+	}
+	if newest.After(last) {
+		reasons = append(reasons, "bulk_access")
+	}
+	return last, reasons
+}
+
+// downloadsBulk gives the bulk days of the files directly in Downloads, one time for the run. A file of
+// Downloads uses them as its tree, and a folder of Downloads ignores them too.
+func (r *run) downloadsBulk() map[int64]bool {
+	r.dlOnce.Do(func() {
+		days := scan.AccessDays{}
+		if dl := r.e.Env.Folder(env.Downloads); dl != "" {
+			entries, _ := r.e.exactDir(dl)
+			for _, en := range entries {
+				if en.Err == nil && !en.Dir && !en.Reparse && !en.Cloud {
+					days.Add(en.Access)
+				}
+			}
+		}
+		r.dlBulk = days.BulkDays()
+	})
+	return r.dlBulk
+}
+
 // wants tells if the user wants a category (--category).
 func (r *run) wants(cat string) bool {
 	return len(r.opts.Categories) == 0 || r.opts.Categories[cat]
@@ -73,8 +117,9 @@ func (e *Engine) exactDir(dir string) ([]scan.Entry, error) {
 	return scan.ReadDirExact(dir)
 }
 
-// scanBuiltins runs the orphan detector and the detectors of Downloads (stale items and old installers).
-func (r *run) scanBuiltins() {
+// scanBuiltins runs the orphan detector and the detectors of Downloads (stale items and old installers). It
+// returns the keys of the published folders.
+func (r *run) scanBuiltins() []string {
 	var items []item
 	if r.wants("orphan") {
 		for _, k := range orphanPlaces {
@@ -109,12 +154,18 @@ func (r *run) scanBuiltins() {
 	}
 	work := make(chan item)
 	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var done []string
 	for i := 0; i < 4; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for it := range work {
-				r.publish(r.evaluate(it))
+				if r.publish(r.evaluate(it)) && it.entry == nil {
+					mu.Lock()
+					done = append(done, env.Key(it.path))
+					mu.Unlock()
+				}
 			}
 		}()
 	}
@@ -126,6 +177,7 @@ func (r *run) scanBuiltins() {
 	}
 	close(work)
 	wg.Wait()
+	return done
 }
 
 // builtinItem gives the item of a built-in detector for a path that explain gets: a folder directly in an
@@ -229,14 +281,15 @@ func (r *run) evaluateBuiltin(it item) result {
 		res.why = "empty"
 		return res
 	}
-	last := rec.Newest
-	accessRecorded := e.Env.LastAccessRecorded()
-	if accessRecorded && use.Access.After(last) {
-		last = use.Access
+	base := rec.Newest
+	var extraBulk map[int64]bool
+	if it.det == detDownloads {
+		if use.Created.After(base) {
+			base = use.Created // the time of the download
+		}
+		extraBulk = r.downloadsBulk()
 	}
-	if it.det == detDownloads && use.Created.After(last) {
-		last = use.Created // the time of the download
-	}
+	last, accessReasons := r.lastUsed(base, use.Days, extraBulk)
 	d.NewestWrite = rec.Newest.UTC().Format(time.RFC3339)
 	d.LastUsed = last.UTC().Format(time.RFC3339)
 	idle := ageDays(e.Env.Now(), last)
@@ -279,9 +332,7 @@ func (r *run) evaluateBuiltin(it item) result {
 		d.Reasons = []string{"detector", "stale", idleReason}
 		d.Text = rank.StaleText(idle)
 	}
-	if accessRecorded {
-		d.Reasons = append(d.Reasons, "last_access")
-	}
+	d.Reasons = append(d.Reasons, accessReasons...)
 	if unread.Load() > 0 {
 		d.Reasons = append(d.Reasons, "unread_part")
 	}
