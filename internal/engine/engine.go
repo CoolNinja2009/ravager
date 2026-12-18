@@ -7,11 +7,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"path/filepath"
+	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"ravager/internal/apps"
 	"ravager/internal/detect"
 	"ravager/internal/env"
 	"ravager/internal/out"
@@ -35,15 +39,18 @@ type Engine struct {
 	Guard   *protect.Guard
 	Sink    out.Sink
 	Workers int
-	// ReadDir replaces the folder reader of the scanner. Only tests set it.
+	// ReadDir replaces the folder reader of the scanner (the fast and the exact one). Only tests set it.
 	ReadDir func(path string) ([]scan.Entry, error)
+	// Procs lists the names of the processes that run now. The default is apps.Running. A test replaces it.
+	// A scan and an explain call it one time.
+	Procs func() []string
 
 	matcher *detect.Matcher
 }
 
 // New makes an engine.
 func New(e env.Env, p *rules.Pack, g *protect.Guard, s out.Sink) *Engine {
-	return &Engine{Env: e, Pack: p, Guard: g, Sink: s, matcher: detect.NewMatcher(p.Projects)}
+	return &Engine{Env: e, Pack: p, Guard: g, Sink: s, Procs: apps.Running, matcher: detect.NewMatcher(p.Projects)}
 }
 
 // Options are the options of a scan.
@@ -51,16 +58,19 @@ type Options struct {
 	Paths      []string        // absolute paths. Empty: the known locations and the user profile.
 	Categories map[string]bool // empty: all categories
 	MinSize    int64
+	// AllDrives makes the project search walk each fixed drive too. It is used only when Paths is empty.
+	AllDrives bool
 }
 
 // Summary is the result of a scan.
 type Summary struct {
-	Candidates  int
-	BytesSafe   int64
-	BytesReview int64
-	Skipped     int // the number of skipped lines
-	ReadErrors  int // folders that the scanner could not read (exit code 2)
-	Protected   int // items that the Protected check refused
+	Candidates   int
+	BytesSafe    int64
+	BytesReview  int64
+	BytesBlocked int64 // the size of the blocked candidates (they are in BytesSafe or BytesReview too)
+	Skipped      int   // the number of skipped lines
+	ReadErrors   int   // folders that the scanner could not read (exit code 2)
+	Protected    int   // items that the Protected check refused
 }
 
 // item is something that a rule or a detector named.
@@ -96,6 +106,7 @@ type run struct {
 	opts      Options
 	active    map[string]*activeVal
 	allHits   map[string]bool
+	procs     []string // the processes that run, from one snapshot
 }
 
 type activeVal struct {
@@ -104,7 +115,11 @@ type activeVal struct {
 }
 
 func newRun(e *Engine, ctx context.Context, o Options) *run {
-	return &run{e: e, ctx: ctx, opts: o, active: map[string]*activeVal{}, allHits: map[string]bool{}}
+	r := &run{e: e, ctx: ctx, opts: o, active: map[string]*activeVal{}, allHits: map[string]bool{}}
+	if e.Procs != nil {
+		r.procs = e.Procs()
+	}
+	return r
 }
 
 func (r *run) scanCfg() scan.Config {
@@ -140,7 +155,7 @@ func (e *Engine) Scan(ctx context.Context, o Options) Summary {
 	sum.Skipped = int(r.skipped.Load())
 	sum.ReadErrors = int(r.readErrs.Load())
 	e.Sink.Done(out.Done{Candidates: sum.Candidates, BytesSafe: sum.BytesSafe, BytesReview: sum.BytesReview,
-		ElapsedMS: time.Since(t0).Milliseconds(), Skipped: sum.Skipped})
+		BytesBlocked: sum.BytesBlocked, ElapsedMS: time.Since(t0).Milliseconds(), Skipped: sum.Skipped})
 	return sum
 }
 
@@ -234,9 +249,17 @@ func (e *Engine) admit(path string, o protect.Origin, rec *scan.Rec) protect.Res
 	return e.Guard.Check(path, o, c)
 }
 
+// readDir lists a folder with the fast reader, or with the reader of a test.
+func (e *Engine) readDir(dir string) ([]scan.Entry, error) {
+	if e.ReadDir != nil {
+		return e.ReadDir(dir)
+	}
+	return scan.ReadDir(dir)
+}
+
 // hasProof tells if one of the names is directly in the folder (a file or a folder, no reparse point).
-func hasProof(dir string, names []string) bool {
-	entries, _ := scan.ReadDir(dir)
+func (e *Engine) hasProof(dir string, names []string) bool {
+	entries, _ := e.readDir(dir)
 	for _, e := range entries {
 		if e.Err != nil || e.Reparse {
 			continue
@@ -261,7 +284,7 @@ func (r *run) evaluate(it item) result {
 		res.protected = p
 		return res
 	}
-	if it.rule != nil && len(it.rule.Proof) > 0 && !hasProof(it.path, it.rule.Proof) {
+	if it.rule != nil && len(it.rule.Proof) > 0 && !e.hasProof(it.path, it.rule.Proof) {
 		res.why = "no_proof"
 		return res
 	}
@@ -274,17 +297,24 @@ func (r *run) evaluate(it item) result {
 		}
 		base(p, why, err)
 	}
-	rec, _ := scan.Measure(r.ctx, it.path, cfg)
+	links := (it.rule != nil && it.rule.Links) || (it.hit != nil && it.hit.Project.Links)
+	use, _ := scan.MeasureExact(r.ctx, it.path, cfg, links)
 	if r.ctx.Err() != nil {
 		res.why = "cancelled"
 		return res
 	}
+	rec := use.Rec
 	res.rec = rec
-	d.Size, d.Files = rec.Size, rec.Files
+	d.Size, d.Files, d.Shared = use.Alloc, rec.Files, use.Shared
 	now := e.Env.Now()
 	age := ageDays(now, rec.Newest)
 	d.NewestWrite = rec.Newest.UTC().Format(time.RFC3339)
-	d.LastUsed = d.NewestWrite
+	lastUsed := rec.Newest
+	accessRecorded := e.Env.LastAccessRecorded()
+	if accessRecorded && use.Access.After(lastUsed) {
+		lastUsed = use.Access
+	}
+	d.LastUsed = lastUsed.UTC().Format(time.RFC3339)
 	d.BlockedBy = []string{}
 	if rec.Files == 0 {
 		res.why = "empty"
@@ -325,8 +355,26 @@ func (r *run) evaluate(it item) result {
 		d.Reasons = append(d.Reasons, "review_only")
 	}
 	d.Reasons = append(d.Reasons, "age_days:"+itoa(age))
+	if accessRecorded {
+		d.Reasons = append(d.Reasons, "last_access")
+	}
+	if d.Shared > 0 {
+		d.Reasons = append(d.Reasons, "shared_links")
+	}
+	if it.rule != nil {
+		d.BlockedBy = r.blockedBy(it.rule, it.path)
+		if len(d.BlockedBy) > 0 {
+			d.Reasons = append(d.Reasons, "blocked")
+		}
+	}
 	d.ScoreSafe, d.ScoreWant = rank.Scores(d.Group, d.Size, age)
-	d.Text = rank.Text(d.Category, d.App, d.Group, d.Reasons, age)
+	d.Text = rank.Text(d.Category, d.App, d.Group, d.Reasons, ageDays(now, lastUsed))
+	if len(d.BlockedBy) > 0 {
+		d.Text += " " + strings.Join(d.BlockedBy, ", ") + " runs now. Close it before you clean."
+	}
+	if d.Shared > 0 {
+		d.Text += " Hard links in other folders keep some files, so the size is smaller than the folder."
+	}
 	checked := rec
 	if it.rule != nil && it.rule.Packages {
 		checked.Secrets = 0
@@ -365,7 +413,54 @@ func (r *run) publish(res result) {
 	} else {
 		r.sum.BytesReview += d.Size
 	}
+	if len(d.BlockedBy) > 0 {
+		r.sum.BytesBlocked += d.Size
+	}
 	r.e.Sink.Candidate(out.Candidate{Detail: d})
+}
+
+// blockedBy gives the processes that run now and block the candidate of a rule. A name of the list running
+// blocks when a process has that name (case not important). With running_app, the name of the folder above the
+// matched folder is the app: a process blocks when its name (without .exe, spaces removed, lower case) is equal
+// to the normalised folder name or starts with it. A folder name of fewer than 3 characters never blocks.
+func (r *run) blockedBy(rule *rules.Rule, path string) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(n string) {
+		if k := strings.ToLower(n); !seen[k] {
+			seen[k] = true
+			out = append(out, n)
+		}
+	}
+	for _, want := range rule.Running {
+		for _, p := range r.procs {
+			if strings.EqualFold(p, want) {
+				add(want)
+				break
+			}
+		}
+	}
+	if rule.RunningApp {
+		app := normApp(filepath.Base(filepath.Dir(env.Short(path))))
+		if len([]rune(app)) >= 3 {
+			for _, p := range r.procs {
+				if strings.HasPrefix(normApp(p), app) {
+					add(p)
+				}
+			}
+		}
+	}
+	sort.Slice(out, func(i, k int) bool { return strings.ToLower(out[i]) < strings.ToLower(out[k]) })
+	if out == nil {
+		out = []string{}
+	}
+	return out
+}
+
+// normApp makes a name comparable: lower case, no spaces, no ".exe" at the end.
+func normApp(s string) string {
+	s = strings.ToLower(strings.ReplaceAll(s, " ", ""))
+	return strings.TrimSuffix(s, ".exe")
 }
 
 func idOf(path string) string {

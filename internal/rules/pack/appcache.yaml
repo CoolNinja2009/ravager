@@ -1,8 +1,9 @@
-# Caches of apps. The owner app and its process are not known for the Electron rules, so these items need a review.
+# Caches of apps. The owner app is not known for the Electron rules, so these items need a review. The folder above
+# the matched folder has the name of the app: with running_app, a process with that name blocks the item.
 # A folder is a candidate only when it has the proof: a name that the Chromium cache formats have. A folder
 # with the same name from another kind of app is not a candidate.
 # Rules match folders only. A web storage folder (Local Storage, IndexedDB, Network, Service Worker) is never named here.
-version: 2026.12.2
+version: 2026.12.3
 rules:
   - id: electron-cache
     app: Electron app
@@ -12,6 +13,7 @@ rules:
     paths:
       - '%APPDATA%\*\Cache'
     proof: [Cache_Data]
+    running_app: true
     source: test:electron-chromium-cache
     note: The app makes the cache again. The app can be open now.
   - id: electron-code-cache
@@ -22,6 +24,7 @@ rules:
     paths:
       - '%APPDATA%\*\Code Cache'
     proof: [js, wasm]
+    running_app: true
     source: test:electron-chromium-cache
     note: The app makes the cache again. The app can be open now.
   - id: electron-gpu-cache
@@ -37,6 +40,7 @@ rules:
       - '%APPDATA%\*\DawnWebGPUCache'
       - '%APPDATA%\*\ShaderCache'
     proof: [data_1, index]
+    running_app: true
     source: test:electron-chromium-cache
     note: The app makes the cache again. The app can be open now.
   - id: edge-cache

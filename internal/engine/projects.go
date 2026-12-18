@@ -33,10 +33,10 @@ func (r *run) scanProjects(matched map[string]bool) {
 	defaultMode := len(roots) == 0
 	home := e.Env.Folder(env.Home)
 	if defaultMode {
-		if home == "" {
+		roots = r.projectRoots()
+		if len(roots) == 0 {
 			return
 		}
-		roots = []string{home}
 	}
 	// Folders that the walk does not enter: the keys of the parents, with the lower case names.
 	specials := map[string]map[string]bool{}
@@ -55,9 +55,11 @@ func (r *run) scanProjects(matched map[string]bool) {
 	}
 	addSpecial(e.Env.Folder(env.SystemRoot))
 	if defaultMode {
-		// Installed apps have node_modules too. Do not read the data folders of apps.
-		addSpecial(e.Env.Folder(env.AppData))
-		addSpecial(e.Env.Folder(env.LocalAppData))
+		// Installed apps have node_modules too. Do not read the data folders of apps, the program folders and
+		// the data folder of the system (--all-drives can reach them).
+		for _, k := range []env.Known{env.AppData, env.LocalAppData, env.ProgramFiles, env.ProgramFilesX86, env.ProgramData} {
+			addSpecial(e.Env.Folder(k))
+		}
 	}
 	homeKey := env.Key(home)
 
@@ -127,6 +129,56 @@ func (r *run) scanProjects(matched map[string]bool) {
 	}
 	close(work)
 	wg.Wait()
+}
+
+// projectRoots gives the roots of the project search when the user gave no path: the user profile folder,
+// each user-work known folder that is outside the profile (for example Documents on another drive), and with
+// --all-drives each fixed drive. A root that does not exist is left out. No root is inside another root: a
+// drive root replaces the profile root on that drive (the rules for the profile still apply below it).
+func (r *run) projectRoots() []string {
+	e := r.e
+	home := e.Env.Folder(env.Home)
+	var cand []string
+	if r.opts.AllDrives {
+		cand = append(cand, e.Env.FixedDrives()...)
+	}
+	if home != "" {
+		cand = append(cand, home)
+	}
+	for _, k := range env.UserWork {
+		if p := e.Env.Folder(k); p != "" && (home == "" || !env.Within(p, home)) {
+			cand = append(cand, p)
+		}
+	}
+	var ok []string
+	for _, p := range cand {
+		if st, err := scan.Stat(p); err == nil && st.Dir && !st.Reparse {
+			ok = append(ok, p)
+		}
+	}
+	return disjoint(ok)
+}
+
+// disjoint removes each path that is equal to or inside another path of the list. The order of the rest
+// stays.
+func disjoint(paths []string) []string {
+	var out []string
+	for i, p := range paths {
+		inside := false
+		for k, q := range paths {
+			if k == i {
+				continue
+			}
+			if env.Strictly(p, q) || (env.Key(p) == env.Key(q) && k < i) {
+				inside = true
+				break
+			}
+		}
+		if !inside {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // projectChecks applies the git check and the 14 day rule to a detector hit. It changes the group to review

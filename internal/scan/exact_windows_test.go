@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -165,5 +166,28 @@ func TestExactReaderRefusesAReparseFolder(t *testing.T) {
 	}
 	if _, err := ReadDirExact(link); !errors.Is(err, ErrFolderReparse) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLinkCheckKeepsTheAccessTime(t *testing.T) {
+	root := ntfsTemp(t)
+	p := filepath.Join(root, "x.bin")
+	write(t, p, 10000)
+	old := time.Now().Add(-30 * 24 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(p, old, old); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if _, _, err := FileLinks(p); err != nil {
+			t.Fatal(err)
+		}
+		measure(t, root, true)
+	}
+	es, err := ReadDirExact(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(es) != 1 || !es[0].Access.Equal(old) {
+		t.Fatalf("the access time changed: %v, want %v", es[0].Access, old)
 	}
 }

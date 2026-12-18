@@ -38,6 +38,7 @@ func newEngine(t *testing.T, e env.Env, sink out.Sink) *Engine {
 	}
 	eng := New(e, p, protect.New(e), sink)
 	eng.Workers = 4
+	eng.Procs = func() []string { return nil } // a test never depends on the processes of the PC
 	return eng
 }
 
@@ -112,8 +113,8 @@ func TestScanMatchesExpectedJSON(t *testing.T) {
 		if got.Group != c.Group || got.Category != c.Category || got.Rule != c.Rule {
 			t.Errorf("%s: got %s/%s/%s, want %s/%s/%s", c.Path, got.Group, got.Category, got.Rule, c.Group, c.Category, c.Rule)
 		}
-		if got.Size != c.Size {
-			t.Errorf("%s: size %d, want %d", c.Path, got.Size, c.Size)
+		if got.Size != c.Alloc || got.Shared != 0 {
+			t.Errorf("%s: size %d shared %d, want the allocated size %d", c.Path, got.Size, got.Shared, c.Alloc)
 		}
 		for _, r := range c.Reasons {
 			if !has(got.Reasons, r) {
@@ -168,7 +169,7 @@ func TestJunctionTargetIsNotCountedOrEntered(t *testing.T) {
 	if !ok {
 		t.Fatal("go-build is not a candidate")
 	}
-	if c.Size != 700 {
+	if c.Size != expected(t, f, rel).Alloc || c.Files != 1 {
 		t.Fatalf("size = %d: the junction was followed (the precious file has %d bytes)", c.Size, f.PreciousSize)
 	}
 	found := false
@@ -377,10 +378,12 @@ func TestNonLatinNamesAndLongPath(t *testing.T) {
 	if _, ok := res.cands["Users/u/source/repos/\u30d7\u30ed\u30b8\u30a7\u30af\u30c8/target"]; !ok {
 		t.Fatal("the Japanese project is missing")
 	}
-	if c := res.cands["Users/u/AppData/Local/pip/Cache"]; c.Size != 600 {
+	pip := "Users/u/AppData/Local/pip/Cache"
+	if c := res.cands[pip]; c.Size != expected(t, f, pip).Alloc || c.Files != 3 {
 		t.Fatalf("pip cache with names in other scripts: %+v", c)
 	}
-	if c := res.cands["Users/u/AppData/Local/npm-cache/_cacache"]; c.Size != 2600 {
+	npm := "Users/u/AppData/Local/npm-cache/_cacache"
+	if c := res.cands[npm]; c.Size != expected(t, f, npm).Alloc || c.Files != 3 {
 		t.Fatalf("npm cache with a long path: %+v", c)
 	}
 }
@@ -435,10 +438,44 @@ func TestExplainCandidateAndMissing(t *testing.T) {
 func TestHardLinksDoNotBreakTheScan(t *testing.T) {
 	f := build(t)
 	res := runScan(t, f, f.Env, Options{}, nil)
-	c := res.cands["Users/u/AppData/Local/uv/cache"]
-	if c.Files != 2 || c.Size != 2000 {
-		t.Fatalf("phase 1 counts each name: %+v", c)
+	rel := "Users/u/AppData/Local/uv/cache"
+	c := res.cands[rel]
+	exp := expected(t, f, rel)
+	if exp.Size != 2000 || exp.SizeUnique != 1000 {
+		t.Fatalf("the fixture changed: %+v", exp)
 	}
+	// Phase 2 counts the file one time. The names count two times.
+	if c.Files != 2 || c.Size != exp.Alloc || c.Shared != 0 {
+		t.Fatalf("two names of one file: %+v, want the size %d", c, exp.Alloc)
+	}
+	// The fast reader gives no file ID. uv-cache has links: true, so the link check reads the file ID from the
+	// file, and the two names still count one time (with the logical size).
+	res = runScan(t, f, f.Env, Options{}, func(e *Engine) { e.ReadDir = scan.ReadDir })
+	if c := res.cands[rel]; c.Files != 2 || c.Size != 1000 {
+		t.Fatalf("the fast reader with the link check: %+v", c)
+	}
+	// A rule without links and the fast reader: the two names count two times.
+	res = runScan(t, f, f.Env, Options{}, func(e *Engine) {
+		e.ReadDir = scan.ReadDir
+		for i := range e.Pack.Rules {
+			e.Pack.Rules[i].Links = false
+		}
+	})
+	if c := res.cands[rel]; c.Files != 2 || c.Size != 2000 {
+		t.Fatalf("the fast reader without the link check: %+v", c)
+	}
+}
+
+// expected gives the row of expected.json for a path.
+func expected(t *testing.T, f *fixture.Fixture, rel string) fixture.Candidate {
+	t.Helper()
+	for _, c := range f.Expected.Candidates {
+		if c.Path == rel {
+			return c
+		}
+	}
+	t.Fatalf("%s is not in expected.json", rel)
+	return fixture.Candidate{}
 }
 
 func keys(m map[string]out.Detail) []string {

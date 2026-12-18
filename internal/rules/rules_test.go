@@ -37,7 +37,7 @@ func TestEmbeddedPackLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Version != "2026.12.2" || len(p.Rules) < 40 || len(p.Projects) < 20 || len(p.Projects) > 64 {
+	if p.Version != "2026.12.3" || len(p.Rules) < 40 || len(p.Projects) < 20 || len(p.Projects) > 64 {
 		t.Fatalf("version %s rules %d projects %d", p.Version, len(p.Rules), len(p.Projects))
 	}
 	for _, r := range p.Rules {
@@ -322,5 +322,47 @@ func TestPackagesOnlyInEmbeddedPackAndProofChecks(t *testing.T) {
 	}
 	if n != 12 {
 		t.Errorf("%d rules have packages: true, want 12", n)
+	}
+}
+
+func TestLinksAndRunningAppKeys(t *testing.T) {
+	l, _ := loader(t)
+	y := "rules:\n  - id: a-rule\n    app: App\n    category: appcache\n    group: review\n    paths: ['%APPDATA%\\*\\x']\n    links: true\n    running_app: true\nprojects:\n  - id: p\n    marker: a.txt\n    dirs: [x]\n    category: build\n    links: true\n"
+	p, err := l.Parse([]byte(y), false)
+	if err != nil {
+		t.Fatalf("a user file with links and running_app: %v", err)
+	}
+	if !p.Rules[0].Links || !p.Rules[0].RunningApp || !p.Projects[0].Links {
+		t.Fatalf("%+v %+v", p.Rules[0], p.Projects[0])
+	}
+	// The embedded pack sets the keys on the named rules and detectors only.
+	e, err := l.LoadEmbedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var links, apps []string
+	for _, r := range e.Rules {
+		if r.Links {
+			links = append(links, r.ID)
+		}
+		if r.RunningApp {
+			apps = append(apps, r.ID)
+		}
+	}
+	for _, d := range e.Projects {
+		if d.Links {
+			links = append(links, d.ID)
+		}
+		for _, m := range d.Marker {
+			if m == "*.vcxproj" {
+				t.Errorf("%s has the marker *.vcxproj", d.ID)
+			}
+		}
+	}
+	if strings.Join(links, ",") != "uv-cache,bun-cache,node,python-env" {
+		t.Errorf("links: %v", links)
+	}
+	if strings.Join(apps, ",") != "electron-cache,electron-code-cache,electron-gpu-cache" {
+		t.Errorf("running_app: %v", apps)
 	}
 }

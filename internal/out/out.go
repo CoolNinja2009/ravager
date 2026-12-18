@@ -63,6 +63,9 @@ type Detail struct {
 	BlockedBy   []string `json:"blocked_by"`
 	// Project is the project folder (the folder with the marker) of a candidate from a project detector.
 	Project string `json:"project,omitempty"`
+	// Shared is the allocated bytes of files that a hard link outside the folder keeps alive. They are not in
+	// Size, because a clean does not give them back.
+	Shared int64 `json:"shared,omitempty"`
 }
 
 // Candidate is one item that the user can get back.
@@ -85,8 +88,11 @@ type Done struct {
 	Candidates  int   `json:"candidates"`
 	BytesSafe   int64 `json:"bytes_safe"`
 	BytesReview int64 `json:"bytes_review"`
-	ElapsedMS   int64 `json:"elapsed_ms"`
-	Skipped     int   `json:"skipped"`
+	// BytesBlocked is the size of the candidates that a running process blocks. They are in BytesSafe or
+	// BytesReview too.
+	BytesBlocked int64 `json:"bytes_blocked"`
+	ElapsedMS    int64 `json:"elapsed_ms"`
+	Skipped      int   `json:"skipped"`
 }
 
 // Explain is the answer of the explain command.
@@ -113,6 +119,8 @@ type RuleLine struct {
 	MinAgeDays  int      `json:"min_age_days"`
 	Note        string   `json:"note"`
 	Source      string   `json:"source"`
+	Links       bool     `json:"links,omitempty"`
+	RunningApp  bool     `json:"running_app,omitempty"`
 }
 
 // DetectorLine describes one project detector.
@@ -129,6 +137,7 @@ type DetectorLine struct {
 	Under    string   `json:"under"`
 	Note     string   `json:"note"`
 	Source   string   `json:"source"`
+	Links    bool     `json:"links,omitempty"`
 }
 
 // RulesHead is the first line of the output of the rules command.
@@ -256,14 +265,31 @@ func (t *Table) Done(d Done) {
 	defer t.mu.Unlock()
 	rows := t.rows()
 	sort.SliceStable(rows, func(i, k int) bool { return rows[i].size > rows[k].size })
-	tw := tabwriter.NewWriter(t.w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "SIZE\tGROUP\tCATEGORY\tRULE\tPATH")
+	blocked := false
 	for _, r := range rows {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", HumanSize(r.size), r.group, r.category, r.rule, r.path)
+		if len(r.blocked) > 0 {
+			blocked = true
+		}
+	}
+	tw := tabwriter.NewWriter(t.w, 0, 0, 2, ' ', 0)
+	head := "SIZE\tGROUP\tCATEGORY\tRULE\tPATH"
+	if blocked {
+		head += "\tBLOCKED BY"
+	}
+	fmt.Fprintln(tw, head)
+	for _, r := range rows {
+		line := fmt.Sprintf("%s\t%s\t%s\t%s\t%s", HumanSize(r.size), r.group, r.category, r.rule, r.path)
+		if blocked {
+			line += "\t" + strings.Join(r.blocked, ", ")
+		}
+		fmt.Fprintln(tw, line)
 	}
 	tw.Flush()
 	fmt.Fprintf(t.w, "\n%d items. Safe: %s. Review: %s. Time: %.1f s.\n", d.Candidates,
 		HumanSize(d.BytesSafe), HumanSize(d.BytesReview), float64(d.ElapsedMS)/1000)
+	if d.BytesBlocked > 0 {
+		fmt.Fprintf(t.w, "Blocked by a process that runs now: %s.\n", HumanSize(d.BytesBlocked))
+	}
 	if d.Skipped > 0 {
 		fmt.Fprintf(t.errw, "%d folders were not read. Use --json to see which.\n", d.Skipped)
 	}
@@ -272,6 +298,7 @@ func (t *Table) Done(d Done) {
 type row struct {
 	size                        int64
 	group, category, rule, path string
+	blocked                     []string // the union of the process names
 }
 
 // rows makes the rows of the table. Candidates of one project make one row when there are two or more: the
@@ -307,7 +334,7 @@ func (t *Table) rows() []row {
 		bk := buckets[k]
 		if len(bk.items) == 1 {
 			c := bk.items[0]
-			rows = append(rows, row{c.Size, c.Group, c.Category, c.Rule, env.Short(c.Path)})
+			rows = append(rows, row{c.Size, c.Group, c.Category, c.Rule, env.Short(c.Path), union(nil, c.BlockedBy)})
 			continue
 		}
 		r := row{group: bk.items[0].Group, category: bk.items[0].Category, path: bk.path}
@@ -318,6 +345,7 @@ func (t *Table) rows() []row {
 				r.group = "review"
 			}
 			ids[c.Rule] = true
+			r.blocked = union(r.blocked, c.BlockedBy)
 		}
 		var list []string
 		for id := range ids {
@@ -338,6 +366,24 @@ func (t *Table) rows() []row {
 		rows = append(rows, r)
 	}
 	return rows
+}
+
+// union adds the names of b to a that a does not have (case not important) and sorts the result.
+func union(a, b []string) []string {
+	for _, n := range b {
+		found := false
+		for _, x := range a {
+			if strings.EqualFold(x, n) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			a = append(a, n)
+		}
+	}
+	sort.Slice(a, func(i, k int) bool { return strings.ToLower(a[i]) < strings.ToLower(a[k]) })
+	return a
 }
 
 // HumanSize writes a size in bytes in a short form.
@@ -370,6 +416,13 @@ func PrintExplain(w io.Writer, e Explain) {
 	d := e.Item
 	fmt.Fprintf(w, "Group:     %s\nCategory:  %s\nRule:      %s\nSize:      %s in %d files\n",
 		d.Group, d.Category, d.Rule, HumanSize(d.Size), d.Files)
+	if d.Shared > 0 {
+		fmt.Fprintf(w, "Shared:    %s (hard links outside the folder keep these files)\n", HumanSize(d.Shared))
+	}
+	fmt.Fprintf(w, "Last used: %s\n", d.LastUsed)
+	if len(d.BlockedBy) > 0 {
+		fmt.Fprintf(w, "Blocked:   %s runs now\n", strings.Join(d.BlockedBy, ", "))
+	}
 	fmt.Fprintf(w, "Scores:    safe %.2f, want %.2f\nReasons:   %s\n%s\n", d.ScoreSafe, d.ScoreWant,
 		strings.Join(d.Reasons, ", "), d.Text)
 }

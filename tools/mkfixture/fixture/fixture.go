@@ -19,13 +19,16 @@ import (
 
 // Candidate is a folder that a scan of the fixture must find.
 type Candidate struct {
-	Path       string   `json:"path"` // relative to the fixture root, with slashes
-	Group      string   `json:"group"`
-	Category   string   `json:"category"`
-	Rule       string   `json:"rule"`
-	Size       int64    `json:"size"`        // the sum of the file sizes, a hard link counts each time (phase 1)
-	SizeUnique int64    `json:"size_unique"` // the sum when a hard link counts one time (phase 2)
-	Reasons    []string `json:"reasons,omitempty"`
+	Path       string `json:"path"` // relative to the fixture root, with slashes
+	Group      string `json:"group"`
+	Category   string `json:"category"`
+	Rule       string `json:"rule"`
+	Size       int64  `json:"size"`        // the sum of the file sizes, a hard link counts each time (phase 1)
+	SizeUnique int64  `json:"size_unique"` // the sum when a hard link counts one time
+	// Alloc is the allocated size on the disk when a file ID counts one time. A scan (phase 2) gives it as
+	// size. The fixture has no hard link to a file outside a candidate, so no candidate has shared bytes.
+	Alloc   int64    `json:"alloc"`
+	Reasons []string `json:"reasons,omitempty"`
 }
 
 // Expected is the content of expected.json.
@@ -57,6 +60,7 @@ type builder struct {
 	f     *Fixture
 	now   time.Time
 	files []fileRec
+	err   []error // errors of the measure of the allocated sizes
 }
 
 // ModuleTmp finds the folder tmp of the repository, from the current folder. It returns an empty string when
@@ -174,11 +178,21 @@ func (b *builder) mkdir(path string) error { return os.MkdirAll(env.Long(path), 
 func (b *builder) expect(path, group, category, rule string, reasons ...string) {
 	var c Candidate
 	c.Path, c.Group, c.Category, c.Rule, c.Reasons = b.rel(path), group, category, rule, reasons
+	ids := map[uint64]bool{}
 	for _, fr := range b.files {
 		if env.Within(fr.path, path) {
 			c.Size += fr.size
 			if !fr.dup {
 				c.SizeUnique += fr.size
+			}
+			alloc, id, err := allocOf(fr.path)
+			switch {
+			case err != nil:
+				b.err = append(b.err, err)
+			case id != 0 && ids[id]:
+			default:
+				ids[id] = true
+				c.Alloc += alloc
 			}
 		}
 	}
@@ -190,6 +204,9 @@ func (b *builder) not(path string) {
 }
 
 func (b *builder) finish() (*Fixture, error) {
+	if len(b.err) > 0 {
+		return nil, fmt.Errorf("fixture: cannot read an allocated size: %w", b.err[0])
+	}
 	sort.Slice(b.f.Expected.Candidates, func(i, k int) bool {
 		return b.f.Expected.Candidates[i].Path < b.f.Expected.Candidates[k].Path
 	})

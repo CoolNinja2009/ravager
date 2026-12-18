@@ -38,7 +38,7 @@ func main() {
 const usage = `Ravager finds disk space that you can get back. It reads names, sizes and dates only.
 
 Usage:
-  ravager scan [paths] [--json] [--category c,...] [--min-size n]
+  ravager scan [paths] [--json] [--category c,...] [--min-size n] [--all-drives]
   ravager explain <path> [--json]
   ravager rules [--json]
   ravager version [--json]
@@ -48,19 +48,21 @@ Usage:
 Run "ravager <command> --help" for the details of a command.
 `
 
-const scanHelp = `Usage: ravager scan [paths] [--json] [--category c,...] [--min-size n]
+const scanHelp = `Usage: ravager scan [paths] [--json] [--category c,...] [--min-size n] [--all-drives]
 
 Find the items that you can get back. Nothing is changed on the disk.
 
 Without paths, scan reads the known locations of the rules and looks for the folders of projects (build
-output) in the user profile folder. It does not read the other fixed drives yet, and it does not enter the
-data folders of apps (AppData) for projects.
+output) in the user profile folder, and in the folders Desktop, Documents, Pictures, Music and Videos when
+they are outside the profile. It does not enter the data folders of apps (AppData) for projects.
 With paths, scan limits the project search to those paths. The rules report only the folders inside them.
 
 Options:
   --json             Write one JSON object on each line (format version 1).
   --category c,...   Report only these categories (for example shader,build).
   --min-size n       Report only items of at least n bytes (a suffix K, M or G is allowed).
+  --all-drives       Also look for projects on each fixed drive (not with paths). The search does not
+                     enter the Windows folder, the program folders, ProgramData and the Recycle Bin.
 
 Exit codes: 0 success, 1 wrong usage, 2 success but some folders were not read, 3 failure.
 `
@@ -131,6 +133,7 @@ type args struct {
 	help       bool
 	categories map[string]bool
 	minSize    int64
+	allDrives  bool
 	paths      []string
 }
 
@@ -157,6 +160,8 @@ func parseArgs(in []string) (args, error) {
 		switch name {
 		case "json":
 			a.json = true
+		case "all-drives":
+			a.allDrives = true
 		case "h", "help":
 			a.help = true
 		case "category":
@@ -234,11 +239,13 @@ func cmdRules(a args, p *rules.Pack, w io.Writer) int {
 		j.Line(out.RulesHead{Head: out.NewHead("rules"), Rules: p.Version, RuleCount: len(p.Rules), Detectors: len(p.Projects)})
 		for _, r := range p.Rules {
 			j.Line(out.RuleLine{Head: out.NewHead("rule"), ID: r.ID, App: r.App, Category: r.Category, Group: r.Group,
-				Regenerable: r.Regenerable, Paths: nonNil(r.Paths), Running: nonNil(r.Running), MinAgeDays: r.MinAgeDays, Note: r.Note, Source: r.Source})
+				Regenerable: r.Regenerable, Paths: nonNil(r.Paths), Running: nonNil(r.Running), MinAgeDays: r.MinAgeDays, Note: r.Note, Source: r.Source,
+				Links: r.Links, RunningApp: r.RunningApp})
 		}
 		for _, d := range p.Projects {
 			j.Line(out.DetectorLine{Head: out.NewHead("detector"), ID: d.ID, App: d.App, Category: d.Category, Group: d.Group,
-				Markers: nonNil(d.Marker), Dirs: nonNil(d.Dirs), Deep: nonNil(d.Deep), Proof: d.Proof, Under: d.Under, Note: d.Note, Source: d.Source})
+				Markers: nonNil(d.Marker), Dirs: nonNil(d.Dirs), Deep: nonNil(d.Deep), Proof: d.Proof, Under: d.Under, Note: d.Note, Source: d.Source,
+				Links: d.Links})
 		}
 		return exitOK
 	}
@@ -257,6 +264,9 @@ func cmdRules(a args, p *rules.Pack, w io.Writer) int {
 		}
 		if d.Under != "" {
 			extra += " under=" + d.Under
+		}
+		if d.Links {
+			extra += " links"
 		}
 		fmt.Fprintf(w, "  %-18s marker %-40s dirs %s%s\n", d.ID, strings.Join(d.Marker, ","), strings.Join(append(append([]string{}, d.Dirs...), d.Deep...), ","), extra)
 		if d.Source != "" {
@@ -312,7 +322,11 @@ func cmdScan(ctx context.Context, a args, e env.Env, p *rules.Pack, stdout, stde
 	} else {
 		sink = out.NewTable(stdout, stderr)
 	}
-	opts := engine.Options{Categories: a.categories, MinSize: a.minSize}
+	if a.allDrives && len(a.paths) > 0 {
+		fmt.Fprintln(stderr, "ravager scan: --all-drives cannot be used with paths")
+		return exitUsage
+	}
+	opts := engine.Options{Categories: a.categories, MinSize: a.minSize, AllDrives: a.allDrives}
 	for _, s := range a.paths {
 		ap, err := absPath(s)
 		if err != nil {

@@ -47,6 +47,13 @@ type Rule struct {
 	// run for such a rule, because a package can have a name such as cookies-1.0. Only the embedded pack can
 	// set it.
 	Packages bool `yaml:"packages"`
+	// Links is true for a folder that can share files with other folders through hard links (a package store).
+	// The measure then opens each file for its attributes and puts the files with a link outside the folder in
+	// the field shared, not in the size.
+	Links bool `yaml:"links"`
+	// RunningApp is true when the folder above the matched folder has the name of the app (Electron apps). A
+	// process with that name blocks the candidate.
+	RunningApp bool `yaml:"running_app"`
 
 	// Patterns are the Paths with the variables expanded. The loader fills them.
 	Patterns []string `yaml:"-"`
@@ -65,6 +72,8 @@ type Project struct {
 	Group    string     `yaml:"group"`
 	Note     string     `yaml:"note"`
 	Source   string     `yaml:"source"`
+	// Links has the same meaning as in a rule.
+	Links bool `yaml:"links"`
 }
 
 // StringList reads a YAML text or a list of texts.

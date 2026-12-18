@@ -42,7 +42,7 @@ func TestNotImplementedCommands(t *testing.T) {
 
 func TestUsageErrors(t *testing.T) {
 	f := fakeProfile(t)
-	for _, a := range [][]string{{}, {"nope"}, {"scan", "--bogus"}, {"scan", "--category", "x"}, {"scan", "--min-size", "abc"}, {"explain"}} {
+	for _, a := range [][]string{{}, {"nope"}, {"scan", "--bogus"}, {"scan", "--category", "x"}, {"scan", "--min-size", "abc"}, {"explain"}, {"scan", "x", "--all-drives"}} {
 		if code, _, _ := runCmd(t, f, a...); code != 1 {
 			t.Errorf("%v: code %d", a, code)
 		}
@@ -52,7 +52,7 @@ func TestUsageErrors(t *testing.T) {
 func TestVersionAndRules(t *testing.T) {
 	f := fakeProfile(t)
 	code, o, _ := runCmd(t, f, "version")
-	if code != 0 || !strings.Contains(o, "models none") || !strings.Contains(o, "rules 2026.12.2") {
+	if code != 0 || !strings.Contains(o, "models none") || !strings.Contains(o, "rules 2026.12.3") {
 		t.Fatalf("%d %q", code, o)
 	}
 	code, o, _ = runCmd(t, f, "rules", "--json")

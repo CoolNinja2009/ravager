@@ -78,7 +78,7 @@ func (e *Engine) findHit(path string) (detect.Hit, bool) {
 	}
 	var anc *detect.Anc
 	for _, dir := range chain {
-		entries, _ := scan.ReadDir(dir)
+		entries, _ := e.readDir(dir)
 		hits, child := e.matcher.Examine(dir, entries, anc)
 		anc = child
 		if dir == parent {

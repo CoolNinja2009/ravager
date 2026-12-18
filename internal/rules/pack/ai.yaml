@@ -1,6 +1,6 @@
 # Data of AI tools. A session log, a model or a download is review, never safe, unless the tool makes it again.
 # Memory, settings and credentials of AI tools are Protected (see internal/protect). No rule names them.
-version: 2026.12.2
+version: 2026.12.3
 rules:
   - id: hf-hub-repos
     app: Hugging Face

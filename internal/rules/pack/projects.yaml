@@ -2,7 +2,7 @@
 # candidates. The Go language needs no detector: the Go caches are global (see pkgcache.yaml).
 # The markers and the folder names come from the table of kondo (MIT, see NOTICE.md). A row of kondo with a
 # path in place of a name is not used, because a detector names folders only.
-version: 2026.12.2
+version: 2026.12.3
 projects:
   - id: rust-cargo
     app: Rust (Cargo)
@@ -15,6 +15,7 @@ projects:
     marker: package.json
     dirs: [node_modules, .angular]
     category: build
+    links: true
     source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
   - id: node-framework-output
     app: Next.js and Nuxt
@@ -41,7 +42,7 @@ projects:
     note: Visual Studio generates the folder .vs. The template of git calls it a cache and options folder. It holds the options of the user, for example open files and breakpoints.
   - id: dotnet-project
     app: .NET
-    marker: ['*.csproj', '*.vcxproj', '*.fsproj']
+    marker: ['*.csproj', '*.fsproj']
     under: dotnet-solution
     dirs: [bin, obj]
     category: build
@@ -60,6 +61,7 @@ projects:
     dirs: [.venv, __pypackages__]
     category: build
     group: review
+    links: true
     source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
     note: An environment can hold packages that no file of the project lists.
   - id: gradle

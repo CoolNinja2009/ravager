@@ -1,7 +1,7 @@
 # Download caches of package managers and compilers. The tool downloads or builds the data again.
 # A rule with packages: true holds packages of other people. The content check for secret names does not run for it.
 # A review rule is a cache that is large to get again, or that holds data that the user made.
-version: 2026.12.2
+version: 2026.12.3
 rules:
   - id: npm-cache
     app: npm
@@ -31,6 +31,7 @@ rules:
     paths:
       - '%LOCALAPPDATA%\uv\cache'
     packages: true
+    links: true
     source: https://docs.astral.sh/uv/concepts/cache/
     note: uv downloads the packages again when a project needs them.
   - id: nuget-v3-cache
@@ -100,6 +101,7 @@ rules:
     paths:
       - '%USERPROFILE%\.bun\install\cache'
     packages: true
+    links: true
     source: https://bun.sh/docs/install/cache
     note: Bun downloads the packages again when a project needs them.
   - id: cargo-registry-src
