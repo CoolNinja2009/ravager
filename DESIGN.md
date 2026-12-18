@@ -424,7 +424,7 @@ version 1):
   `group_changed`, `kind_changed`, `review_needs_flag`, `blocked`, `reparse`, `cancelled`, a why code of explain
   (for example `contains_secret`, `too_new`, `no_proof`, `empty`) or a Protected code, and the codes of the bin:
   `not_fixed_drive`, `no_recycle_bin`, `too_large_for_bin`, `bin_full`, `bin_unknown`, `permanent_delete`,
-  `path_too_long`, `in_use` and `move_failed`.
+  `path_too_long`, `unexpected_item`, `no_hold_link`, `in_use` and `move_failed`.
 - An `error` line stops the run. Its `why` is `after_check` (the item is still there after a move that Windows
   reported, the item is gone without a record in the bin, or Windows reports a permanent delete) or
   `partial_move` (a move failed, and the folder has fewer files than before). The items after it are not
@@ -475,11 +475,13 @@ all items first):
    - The bin is on: the policy `NoRecycleFiles` (HKCU and HKLM `...\Policies\Explorer`) is not 1, and
      `NukeOnDelete` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\{GUID}` is not 1:
      else `no_recycle_bin`.
-   - The capacity is known: the policy `RecycleBinSize` (percent of the volume) or `MaxCapacity` (megabytes) of
-     the BitBucket key. Else `bin_unknown`.
-   - The item is not larger than the capacity (`too_large_for_bin`), and it fits in the free part of the bin,
-     with the used size from `SHQueryRecycleBinW` (`bin_full`). Without the last check, Windows removes older
-     items of the bin permanently to make space.
+   - The capacity is known: the policy `RecycleBinSize` (percent of the volume) and `MaxCapacity` (megabytes) of
+     the BitBucket key. When more than one value is found, the smallest counts. The used size comes from
+     `SHQueryRecycleBinW`. When the capacity or the used size is not known: `bin_unknown`.
+   - The item is not larger than the capacity (`too_large_for_bin`). The item fits in the free part of the bin
+     (capacity minus used size) with a margin of 1 % of the capacity or 16 MiB, the larger of the two (`bin_full`).
+     Without this check, Windows removes older items of the bin permanently to make space. The margin exists
+     because `MaxCapacity` is in megabytes and the comparison of Windows is not documented.
 6. Move the item (`recycle.Mover.Move`), then the checks after the move: the original path does not exist, and
    the bin has a `$I` record for the original path. If one of these fails, the run stops at once
    (`after_check`). If the move fails and a folder has fewer files than before, the run stops (`partial_move`).
@@ -487,12 +489,28 @@ all items first):
 
 `--dry-run` does steps 0 to 5 and writes `would_clean`. It does not change the disk.
 
+**Disk space comes back only when the bin is emptied.** A clean moves items to the Recycle Bin, so the drive
+has the same free space after the clean. The user gets the space back when the user empties the Recycle Bin.
+Ravager never empties it. An item that is larger than the free part of the bin is kept (`bin_full`), and an item
+that is larger than the bin is kept (`too_large_for_bin`). For `bin_full`, empty the Recycle Bin, then run
+`clean` again. For `too_large_for_bin`, make the bin larger in its Properties, or remove the item yourself.
+
+**The hold link of a file.** Before the move of a regular file, the mover makes a hard link to the file in the
+same folder (`<name>.ravager-hold-<hex>`). A file that cannot get a hold link (for example on a file system
+without hard links) is kept (`no_hold_link`). After a move with a good after-check, the mover removes the hold
+link (the data stays in the bin). After a failed move, when the file is still there, it removes the hold link.
+When the file is gone and the bin has no record of it (Windows deleted it permanently), the mover renames the
+hold link back to the original name and stops the run. The error tells that the file was restored, or names
+the hold file when the restore failed.
+
 **The move (`internal/recycle/shell`).** `IFileOperation::DeleteItem` with the flags `FOF_NO_UI`,
 `FOF_ALLOWUNDO`, `FOFX_RECYCLEONDELETE` and `FOFX_EARLYFAILURE`, then `PerformOperations`. The COM calls are in
 pure Go (`syscall.SyscallN`, `syscall.NewCallback`) on a new locked thread with `CoInitializeEx`
 (`COINIT_APARTMENTTHREADED`). A progress sink (`IFileOperationProgressSink`) returns `E_ABORT` from
 `PreDeleteItem` when the flag `TSF_DELETE_RECYCLE_IF_POSSIBLE` is not set: Windows then cancels this delete and
-all the operations that wait. `PostDeleteItem` gives the new item in the bin (`psiNewlyCreated`, `$R...`). Its
+all the operations that wait. It also returns `E_ABORT` for a delete of a path that is not the item or inside
+it, and for any rename, move, copy or new operation (no run of the real-bin tests announced one). Then the item
+is kept (`unexpected_item`). `PostDeleteItem` gives the new item in the bin (`psiNewlyCreated`, `$R...`). Its
 `$I` file must have the original path. When `psiNewlyCreated` is NULL after a success, Windows deleted the item
 permanently, and the run stops. The sources of the interface IDs, the method order and the flag values are the
 Windows SDK 10.0.26100.0 headers (`ShObjIdl_core.h`, `shellapi.h`, `sherrors.h`, `WTypesbase.h`, `objbase.h`,
@@ -504,8 +522,8 @@ learn.microsoft.com. The `$I` format is not documented: it was compared with the
 or a path that is too deep), Windows gives `PostDeleteItem` for the folder with `COPYENGINE_S_NOT_HANDLED` and
 no new item, then announces a permanent delete of the first child without the recycle flag. The sink stops it
 and nothing is lost. For a single file that is too large, Windows announces the delete with the recycle flag
-and then deletes the file permanently. The sink cannot see this before the delete. Thus the size barrier of
-step 5 is the only protection for a file, and the capacity must be known (`bin_unknown`).
+and then deletes the file permanently. The sink cannot see this before the delete. Thus a file has two
+protections: the size barrier of step 5, and the hold link, which restores the file when Windows deleted it.
 
 In Conqueror, the host does the removal through its own transfer engine, and uses `explain` for the checks of
 steps 1 to 4.
@@ -639,8 +657,8 @@ step that must do it.
 | 4 | **Too many small candidates.** One profile gave 1,248 `__pycache__` candidates. Add the field `project` (the project folder) to a candidate from a detector. The table for people shows one line for each project. A host can group in the same way | 3 (done 2026-12-18) |
 | 5 | **Licenses.** We write the rule pack from primary sources. Do not copy from BleachBit (GPL-3.0) or winapp2.ini (CC BY-SA 4.0). The marker table of kondo (MIT) can be used with a notice | 3 (done 2026-12-18) |
 | 6 | **Shader caches are large and in use.** On the reference PC, `D3DSCache` and the NVIDIA `DXCache` have 31 GiB together, with writes on the same day. `blocked_by` must work before `clean` exists. The sizes can be larger than the space on the disk if files are sparse: phase 2 must use the allocated size. Done in 4a: `size` is the allocated size, and `blocked_by` names the processes that run. Open: a shader cache can have files that a running game or driver keeps locked at clean time. Step 5 must handle the locked files (skip them and report them). Done in 5: a locked file makes the move fail, the item is kept (`in_use`), and a folder that lost files stops the run (`partial_move`) | 4 (4a done 2026-12-18), 5 (done 2026-12-18) |
-| 7 | **The Recycle Bin and very large folders.** Decision for version 1: `clean` always uses the Recycle Bin. There is no permanent delete after a retention time, and no quarantine folder. Results of step 5 (Windows 11 build 26300, fixture items only): (a) A folder with 100,000 files of 10 bytes took 25.1 s to move to the bin (the shell walks the tree; the creation of the files took 71 s). (b) Windows deletes permanently, without a question under `FOF_NO_UI`, an item that the bin cannot take. For a folder (too large, or a path deeper than 260 characters), the sink sees a delete without `TSF_DELETE_RECYCLE_IF_POSSIBLE` and stops it: nothing is lost (the npm cache of the fixture is kept as `permanent_delete`). For a single file that is larger than the capacity (a sparse file), the sink sees the recycle flag, and Windows deletes the file permanently: only the size barrier protects a file. (c) A file that is open without `FILE_SHARE_DELETE` makes the move of its folder fail (`COPYENGINE_E_SHARING_VIOLATION_DEST`), and no file is lost: the item is `in_use`. (d) The process of these tests reads a private copy of HKCU. The barriers and the shell in the same process read the same values, so they agree. The values of the owner can be different (for example MaxCapacity) | 5 (done 2026-12-18) |
+| 7 | **The Recycle Bin and very large folders.** Decision for version 1: `clean` always uses the Recycle Bin. There is no permanent delete after a retention time, and no quarantine folder. Results of step 5 (Windows 11 build 26300, fixture items only): (a) A folder with 100,000 files of 10 bytes took 25.1 s to move to the bin (the shell walks the tree; the creation of the files took 71 s). (b) Windows deletes permanently, without a question under `FOF_NO_UI`, an item that the bin cannot take. For a folder (too large, or a path deeper than 260 characters), the sink sees a delete without `TSF_DELETE_RECYCLE_IF_POSSIBLE` and stops it: nothing is lost (the npm cache of the fixture is kept as `permanent_delete`). For a single file that is larger than the capacity (a sparse file), the sink sees the recycle flag, and Windows deletes the file permanently. Thus the mover makes a hold link (a hard link) before the move of a file: with the barrier bypassed, the sparse fixture file came back with its full size, and the run stopped. (c) A file that is open without `FILE_SHARE_DELETE` makes the move of its folder fail (`COPYENGINE_E_SHARING_VIOLATION_DEST`), and no file is lost: the item is `in_use`. (e) No run announced a rename, move, copy or new operation, so the sink refuses them. (d) The process of these tests reads a private copy of HKCU. The barriers and the shell in the same process read the same values, so they agree. The values of the owner can be different (for example MaxCapacity) | 5 (done 2026-12-18) |
 | 8 | **Scan scope.** Without paths, the project walk reads the profile only, and it does not go into a Documents folder that is a reparse point (OneDrive). Add `--all-drives`, and follow a known-folder redirect when Windows itself gives the target as the known folder. Done in 4a: `--all-drives`, and each user-work known folder whose real path is outside the profile is a root (section 6). Open: the walk does not enter OneDrive placeholder folders (cloud reparse tags), so projects in a synchronised Documents folder are not found. A later step must decide how to enter them without a recall of online-only files | 4 (4a done 2026-12-18). Cloud folders: open |
 | 9 | **Small items from the review of step 3.** (a) `hasProof` in `internal/engine` calls `scan.ReadDir` directly. It must use the `ReadDir` of the engine, so a test with a fake reader also controls the proof. (b) The process names in `running` are not confirmed. Check each name against a real process before `blocked_by` uses it. (c) The marker `*.vcxproj` of `dotnet-project` is not in the table of kondo. Confirm that a C++ project puts its output in `bin` and `obj`, or remove the marker. Done in 4a: (a) `hasProof` and `findHit` use the reader of the engine. (b) The names were compared with a process list of a real PC (`docs/checks.md`, section "Process names"). (c) The marker `*.vcxproj` was removed | 4 (done 2026-12-18) |
 | 10 | **Open after step 4.** (a) Orphans in `%PROGRAMDATA%`: a clean there needs administrator rights, so the orphan detector does not look there. (b) Cloud folders: the walk does not enter OneDrive placeholder folders (item 8). (c) Old logs and the folders of Windows Error Reporting (`%LOCALAPPDATA%\Microsoft\Windows\WER`, `%PROGRAMDATA%\Microsoft\Windows\WER`) have no rule yet. (d) The orphan detector sees the registry that the process sees. A process in a sandbox with a private copy of HKCU can miss the apps that are installed for the user only, and report false orphans | open |
-| 11 | **Open after step 5.** (a) No test could make a volume without a Recycle Bin (no removable or network drive, no administrator rights). The barrier `not_fixed_drive` and `no_recycle_bin` are tested with the fake bin only. (b) The `$I` format is not documented. If Windows changes it, the after-check fails and the run stops (safe, but clean does not work). (c) The capacity of the bin when the BitBucket key is missing is not known, so clean keeps all items of that volume (`bin_unknown`). (d) For a folder that the bin cannot take, the experiments saw the refused delete at the first child. If Windows deletes a child before it announces a refused one, the partial-move check stops the run, but that child is lost. (e) A move of a folder with 100,000 files takes about 25 s and the run has no progress line. (f) 8.3 short names in a path give `reparse` (the final path is the long name) | open |
+| 11 | **Open after step 5.** (a) No test could make a volume without a Recycle Bin (no removable or network drive, no administrator rights). The barrier `not_fixed_drive` and `no_recycle_bin` are tested with the fake bin only. (b) The `$I` format is not documented. If Windows changes it, the after-check fails and the run stops (safe, but clean does not work). (c) The capacity of the bin when the BitBucket key is missing is not known, so clean keeps all items of that volume (`bin_unknown`). The same applies when `SHQueryRecycleBinW` fails. (g) A file system without hard links (for example FAT32 on a fixed drive) keeps all file items (`no_hold_link`). Folders do not get a hold link: the sink protects them. (h) A clean frees no disk space until the owner empties the bin. A host must tell the user this. (d) For a folder that the bin cannot take, the experiments saw the refused delete at the first child. If Windows deletes a child before it announces a refused one, the partial-move check stops the run, but that child is lost. (e) A move of a folder with 100,000 files takes about 25 s and the run has no progress line. (f) 8.3 short names in a path give `reparse` (the final path is the long name) | open |

@@ -38,6 +38,11 @@ stays, and its line tells why. After each move, clean checks that the Recycle Bi
 if it does not. `--dry-run` does all the checks and moves nothing. A folder with 100,000 files takes about 25
 seconds to move.
 
+A clean does not free disk space by itself: the items are in the Recycle Bin. You get the space back when you
+empty the Recycle Bin. Ravager never empties it. An item that does not fit in the free part of the bin is kept
+(`bin_full`), and an item that is larger than the bin is kept (`too_large_for_bin`). Then empty the Recycle Bin
+and run `clean` again.
+
 Status: in development. See `DESIGN.md`.
 
 ```powershell
