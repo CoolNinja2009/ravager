@@ -78,3 +78,12 @@ func TestSegments(t *testing.T) {
 		t.Fatalf("Segments = %v", got)
 	}
 }
+
+func TestLastAccessFromValue(t *testing.T) {
+	for v, want := range map[uint64]bool{0: true, 1: false, 2: true, 3: false, 0x80000000: true, 0x80000001: false,
+		0x80000002: true, 0x80000003: false, 4: false, 0x80000004: false} {
+		if got := LastAccessFromValue(v); got != want {
+			t.Errorf("LastAccessFromValue(%#x) = %v, want %v", v, got, want)
+		}
+	}
+}

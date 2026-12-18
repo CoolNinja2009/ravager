@@ -190,6 +190,9 @@ type walker struct {
 }
 
 func errWhy(err error) string {
+	if errors.Is(err, ErrFolderReparse) {
+		return WhyReparse
+	}
 	if errors.Is(err, fs.ErrPermission) {
 		return WhyDenied
 	}
@@ -256,7 +259,7 @@ func (w *walker) process(j job) {
 	}
 }
 
-// Measure adds up all files below one folder. It obeys the same rules as Walk: no reparse point is
+// Measure adds up all files below one folder with the fast reader (phase 1). It obeys the same rules as Walk: no reparse point is
 // entered. The walk starts at the folder and the record has the totals of the whole tree.
 func Measure(ctx context.Context, path string, cfg Config) (Rec, error) {
 	var mu sync.Mutex

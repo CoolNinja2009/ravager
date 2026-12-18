@@ -44,6 +44,11 @@ type Env interface {
 	Now() time.Time
 	// LookPath finds a program on PATH.
 	LookPath(name string) (string, error)
+	// LastAccessRecorded tells if the file system records the last access time of files
+	// (NtfsDisableLastAccessUpdate). When it is false, an access time is not a sign of use.
+	LastAccessRecorded() bool
+	// FixedDrives returns the root folders of the fixed drives (for example C:\).
+	FixedDrives() []string
 }
 
 // Real is the environment of the running program.
@@ -66,6 +71,12 @@ func (Real) Now() time.Time { return time.Now() }
 // LookPath searches PATH.
 func (Real) LookPath(name string) (string, error) { return exec.LookPath(name) }
 
+// LastAccessRecorded reads the setting of the system. A missing or unknown value gives false.
+func (Real) LastAccessRecorded() bool { return realLastAccess() }
+
+// FixedDrives asks the system for the fixed drives.
+func (Real) FixedDrives() []string { return realFixedDrives() }
+
 // Folder returns a known folder of the user.
 func (r Real) Folder(k Known) string {
 	if k == DataDir {
@@ -83,6 +94,10 @@ type Fake struct {
 	Folders map[Known]string
 	Clock   time.Time
 	Tools   map[string]string
+	// LastAccess is the answer of LastAccessRecorded. The default is false.
+	LastAccess bool
+	// Drives is the answer of FixedDrives. The default is no drive.
+	Drives []string
 }
 
 // NewFake makes a fake profile under root: root\Users\u, root\Windows, root\Program Files and root\ProgramData.
@@ -134,6 +149,12 @@ func (f *Fake) Folder(k Known) string { return f.Folders[k] }
 
 // Now returns the fake clock.
 func (f *Fake) Now() time.Time { return f.Clock }
+
+// LastAccessRecorded returns the fake setting.
+func (f *Fake) LastAccessRecorded() bool { return f.LastAccess }
+
+// FixedDrives returns the fake drives.
+func (f *Fake) FixedDrives() []string { return append([]string(nil), f.Drives...) }
 
 // LookPath returns a fake tool, or an error.
 func (f *Fake) LookPath(name string) (string, error) {

@@ -5,6 +5,7 @@ package scan
 import (
 	"io/fs"
 	"syscall"
+	"time"
 )
 
 // rawAttr reads the attributes of Windows from the find data. It does not use the mode bits of Go. When the
@@ -14,4 +15,12 @@ func rawAttr(fi fs.FileInfo) uint32 {
 		return d.FileAttributes
 	}
 	return AttrReparse
+}
+
+// accessTime reads the last access time from the find data. It gives the zero time when the data is not there.
+func accessTime(fi interface{ Sys() any }) time.Time {
+	if d, ok := fi.Sys().(*syscall.Win32FileAttributeData); ok && d != nil {
+		return time.Unix(0, d.LastAccessTime.Nanoseconds())
+	}
+	return time.Time{}
 }

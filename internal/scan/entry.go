@@ -11,11 +11,20 @@ import (
 type Entry struct {
 	Name    string
 	Dir     bool
-	Reparse bool // junction, symbolic link, mount point or other reparse point
-	Cloud   bool // online-only file: it has no size on the disk
-	Size    int64
-	Mod     time.Time
-	Err     error // set when the data of this entry could not be read
+	Reparse bool      // junction, symbolic link, mount point or other reparse point
+	Cloud   bool      // online-only file: it has no size on the disk
+	Size    int64     // the logical size (end of file)
+	Mod     time.Time // the last write time
+	Err     error     // set when the data of this entry could not be read
+
+	// Alloc is the allocated size on the disk. The fast reader does not know it and gives Size.
+	Alloc int64
+	// ID is the file ID on the volume. 0 means "not known": an entry with ID 0 is never joined with another.
+	ID uint64
+	// Access is the last access time. It is a sign of use only when the system records it (see env).
+	Access time.Time
+	// Exact is true when the exact reader (phase 2) made the entry.
+	Exact bool
 }
 
 func entryOf(name string, fi interface {
@@ -30,10 +39,12 @@ func entryOf(name string, fi interface {
 		Cloud:   attr&(AttrOffline|AttrRecallData|AttrRecallOpen) != 0,
 		Size:    fi.Size(),
 		Mod:     fi.ModTime(),
+		Alloc:   fi.Size(),
+		Access:  accessTime(fi),
 	}
 }
 
-// ReadDir lists a folder. It returns the entries that it could read, also when it returns an error.
+// ReadDir lists a folder with the fast reader (phase 1). Alloc is the same as Size and ID is 0. It returns the entries that it could read, also when it returns an error.
 func ReadDir(path string) ([]Entry, error) {
 	des, err := os.ReadDir(env.Long(path))
 	out := make([]Entry, 0, len(des))
