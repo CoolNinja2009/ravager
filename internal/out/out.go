@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -273,36 +274,68 @@ type row struct {
 	group, category, rule, path string
 }
 
-// rows makes one row for each candidate. Candidates of one project make one row: the project folder, the
-// number of folders, the total size and the most cautious group (review is more cautious than safe).
+// rows makes the rows of the table. Candidates of one project make one row when there are two or more: the
+// project folder, the total size, the detector ids and the number of folders. Candidates with no project that
+// have the same parent folder, the same app and the same group also make one row when there are two or more.
+// All other candidates have one row each. The group of a joined row is the most cautious one.
 func (t *Table) rows() []row {
-	var rows []row
-	byProject := map[string]int{}
-	count := map[string]int{}
+	type bucket struct {
+		items []Candidate
+		path  string // the project folder or the parent folder
+		proj  bool
+	}
+	var order []string
+	buckets := map[string]*bucket{}
 	for _, c := range t.items {
-		if c.Project == "" {
+		var key, path string
+		proj := c.Project != ""
+		if proj {
+			key, path = "p|"+env.Key(c.Project), env.Short(c.Project)
+		} else {
+			parent := filepath.Dir(env.Short(c.Path))
+			key = "d|" + env.Key(parent) + "|" + strings.ToLower(c.App) + "|" + c.Group
+			path = parent
+		}
+		if buckets[key] == nil {
+			buckets[key] = &bucket{path: path, proj: proj}
+			order = append(order, key)
+		}
+		buckets[key].items = append(buckets[key].items, c)
+	}
+	var rows []row
+	for _, k := range order {
+		bk := buckets[k]
+		if len(bk.items) == 1 {
+			c := bk.items[0]
 			rows = append(rows, row{c.Size, c.Group, c.Category, c.Rule, env.Short(c.Path)})
 			continue
 		}
-		k := env.Key(c.Project)
-		i, ok := byProject[k]
-		if !ok {
-			byProject[k] = len(rows)
-			rows = append(rows, row{0, c.Group, c.Category, "", env.Short(c.Project)})
-			i = len(rows) - 1
+		r := row{group: bk.items[0].Group, category: bk.items[0].Category, path: bk.path}
+		ids := map[string]bool{}
+		for _, c := range bk.items {
+			r.size += c.Size
+			if c.Group == "review" {
+				r.group = "review"
+			}
+			ids[c.Rule] = true
 		}
-		count[k]++
-		rows[i].size += c.Size
-		if c.Group == "review" {
-			rows[i].group = "review"
+		var list []string
+		for id := range ids {
+			list = append(list, id)
 		}
-	}
-	for k, i := range byProject {
-		if count[k] == 1 {
-			rows[i].rule = "1 folder"
-		} else {
-			rows[i].rule = fmt.Sprintf("%d folders", count[k])
+		sort.Strings(list)
+		switch {
+		case !bk.proj && len(list) == 1:
+			r.rule = list[0]
+		case !bk.proj:
+			r.rule = bk.items[0].App
+		case len(list) > 2:
+			r.rule = list[0] + "+" + list[1] + "..."
+		default:
+			r.rule = strings.Join(list, "+")
 		}
+		r.rule += fmt.Sprintf(" (%d folders)", len(bk.items))
+		rows = append(rows, r)
 	}
 	return rows
 }

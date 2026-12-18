@@ -349,10 +349,10 @@ func (b *builder) seedRules() error {
 	b.expect(filepath.Join(la, "CrashDumps"), "review", "leftover", "crash-dumps")
 	// Electron style caches in Roaming: a review group
 	app := filepath.Join(ap, "SlackLike")
-	for _, c := range []struct{ dir, rule string }{
-		{"Cache", "electron-cache"}, {"Code Cache", "electron-code-cache"}, {"GPUCache", "electron-gpu-cache"},
+	for _, c := range []struct{ dir, proof, rule string }{
+		{"Cache", `Cache_Data\x`, "electron-cache"}, {"Code Cache", `js\x`, "electron-code-cache"}, {"GPUCache", "data_1", "electron-gpu-cache"},
 	} {
-		if err := b.putAll(20*day, map[string]int{filepath.Join(app, c.dir, "data_0"): 1200 + len(c.dir)}); err != nil {
+		if err := b.putAll(20*day, map[string]int{filepath.Join(app, c.dir, c.proof): 1200 + len(c.dir)}); err != nil {
 			return err
 		}
 		b.expect(filepath.Join(app, c.dir), "review", "appcache", c.rule)
@@ -364,6 +364,11 @@ func (b *builder) seedRules() error {
 	}); err != nil {
 		return err
 	}
+	// A folder called Cache that has no Chromium proof is not a candidate.
+	if err := b.putAll(20*day, map[string]int{filepath.Join(ap, "PlainApp", "Cache", "pipelines", "x"): 500}); err != nil {
+		return err
+	}
+	b.not(filepath.Join(ap, "PlainApp", "Cache"))
 	b.not(filepath.Join(app, "Local Storage"))
 	b.not(filepath.Join(app, "IndexedDB"))
 	return nil
@@ -444,7 +449,7 @@ func (b *builder) seedProjects() error {
 	if err := src(p("dotnet", "app.sln"), p("dotnet", "App", "App.csproj"), p("dotnet", "App", "Program.cs")); err != nil {
 		return err
 	}
-	if err := build(p("dotnet", ".vs"), "safe", "dotnet-solution", map[string]int{p("dotnet", ".vs", "x"): 100}); err != nil {
+	if err := build(p("dotnet", ".vs"), "review", "dotnet-solution", map[string]int{p("dotnet", ".vs", "x"): 100}); err != nil {
 		return err
 	}
 	if err := build(p("dotnet", "App", "bin"), "safe", "dotnet-project", map[string]int{p("dotnet", "App", "bin", "Debug", "a.dll"): 500}); err != nil {
@@ -461,7 +466,7 @@ func (b *builder) seedProjects() error {
 	if err := src(p("pyproj", "pyproject.toml"), p("pyproj", "app.py")); err != nil {
 		return err
 	}
-	if err := build(p("pyproj", ".venv"), "safe", "python", map[string]int{p("pyproj", ".venv", "Lib", "x"): 900}); err != nil {
+	if err := build(p("pyproj", ".venv"), "review", "python-env", map[string]int{p("pyproj", ".venv", "Lib", "x"): 900}); err != nil {
 		return err
 	}
 	if err := build(p("pyproj", "pkg", "__pycache__"), "safe", "python", map[string]int{p("pyproj", "pkg", "__pycache__", "m.pyc"): 100}); err != nil {

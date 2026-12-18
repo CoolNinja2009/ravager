@@ -56,7 +56,10 @@ Protected paths (version 1):
 - **Content check.** The scanner counts the files and the folders with a secret name in the tree of a candidate.
   When the count is not 0 and the candidate comes from a rule, the candidate is Protected with the reason
   `contains_secret`. A candidate from a project detector does not get this check, because a package can have a name
-  such as `cookies`.
+  such as `cookies`. A rule of the embedded pack can have `packages: true` (see section 6). For such a rule the
+  count is not passed to the guard, and the candidate has the reason `packages`.
+- **Unread parts.** When the measure of a candidate cannot read a part of its tree (a skip that is not `reparse`),
+  the content check did not see the whole tree. The group is then `review` with the reason `unread_part`.
 - Game saves and virtual machine disks (`*.vhdx`, `*.vmdk`, `*.vdi`, `*.qcow2`).
 - Each `.git` folder. A folder that holds files that git tracks is not Protected: it is `review` with the reason
   `git_tracked` (section 6).
@@ -180,6 +183,14 @@ projects:
     category: build
 ```
 
+- **Proof for a rule.** A rule can have `proof: [names]` (plain names, wildcards allowed, no paths). One of the names
+  must be directly in the matched folder, or the folder is not a candidate (`explain` says `no_proof`). The
+  Electron and browser rules use it, because a folder called `Cache` can belong to an app that is not a Chromium
+  app (`Cache_Data`, `js` or `wasm`, `data_1` or `index` are the proof names).
+- **Packages.** A rule can have `packages: true` for a cache of packages of other people (npm, pip, cargo, Go,
+  Gradle, Maven and others). A package can have a name such as `cookies-1.0` or a test file `*.pem`, so the content
+  check for secret names does not run for the candidate. The name check of the path and all other checks stay. Only
+  the embedded pack can set the key: the loader refuses it in a user file of `rules.d`.
 - **Source.** Each rule and each detector of the embedded pack has the key `source`. The loader refuses an
   embedded rule without it. A source is an `https://` URL of a primary source (the documents or the source code of
   the tool), or `test:<check-id>`. A check is a read-only look at a real PC. Its id is one line in
@@ -241,8 +252,12 @@ error. The format has the version number `"v":1`. A change that breaks a reader 
 - The table for people has one line for each project: the project folder, the number of folders, the total size
   and the most cautious group (`review` before `safe`). A candidate with no project has one line. The JSON output
   has one line for each candidate.
+- The table for people also joins candidates with no project when they have the same parent folder, the same
+  `app` and the same group (two or more). The row has the parent folder, the total size, the rule id (or the app name
+  when the rules differ) and ` (N folders)`. A project row shows at most two detector ids joined with `+`, then
+  `...`, and ` (N folders)`. A project with one candidate is a normal row. JSON does not change.
 - `reasons` start with the source (`rule` or `detector`), then `regenerable`, then codes such as `project:<id>`,
-  `marker:<file>`, `proof:<file>`, `git_tracked`, `git_untracked`, `git_unknown`, `project_active`, `review_only` and
+  `marker:<file>`, `proof:<file>`, `git_tracked`, `git_untracked`, `git_unknown`, `project_active`, `review_only`, `packages`, `unread_part` and
   `age_days:<n>`.
 - `reasons` are codes for programs. `text` is one or two sentences for people, in plain English.
 - When no model is loaded, `score_safe` and `score_want` come from the rules: see section 9.
@@ -254,7 +269,7 @@ each name of a hard link, so `size` can be too large. Phase 2 (step 4) corrects 
 
 `explain --json` writes one line: `{"v":1,"type":"explain","path":...,"exists":...,"candidate":...,"protected":...,
 "why":...,"item":{...}}`. The `item` has the fields of a candidate line. `why` is a code: `missing`, `reparse`,
-`no_rule`, `empty`, `too_new` or a Protected code (`root`, `system`, `user_work`, `contains_protected`, `secret`,
+`no_rule`, `empty`, `too_new`, `no_proof` or a Protected code (`root`, `system`, `user_work`, `contains_protected`, `secret`,
 `contains_secret`, `game_save`, `vm_disk`, `git`, `ai_config`, `own_data`). `rules --json` writes a `rules` line, then a `rule` line for
 each rule and a `detector` line for each project detector. These lines have the field `source`.
 

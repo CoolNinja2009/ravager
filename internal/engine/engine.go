@@ -198,8 +198,7 @@ func (r *run) scanRules() map[string]bool {
 	for i := range r.e.Pack.Rules {
 		rule := &r.e.Pack.Rules[i]
 		for _, pat := range rule.Patterns {
-			segs := env.Segments(pat)
-			if len(segs) > 0 && env.HasWild(segs[len(segs)-1]) {
+			if rules.HasWildLast(pat) {
 				wild = append(wild, pr{rule, pat})
 			} else {
 				exact = append(exact, pr{rule, pat})
@@ -235,6 +234,22 @@ func (e *Engine) admit(path string, o protect.Origin, rec *scan.Rec) protect.Res
 	return e.Guard.Check(path, o, c)
 }
 
+// hasProof tells if one of the names is directly in the folder (a file or a folder, no reparse point).
+func hasProof(dir string, names []string) bool {
+	entries, _ := scan.ReadDir(dir)
+	for _, e := range entries {
+		if e.Err != nil || e.Reparse {
+			continue
+		}
+		for _, n := range names {
+			if env.MatchName(n, e.Name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // evaluate measures an item and decides its group, reasons and scores.
 func (r *run) evaluate(it item) result {
 	e := r.e
@@ -246,7 +261,20 @@ func (r *run) evaluate(it item) result {
 		res.protected = p
 		return res
 	}
-	rec, _ := scan.Measure(r.ctx, it.path, r.scanCfg())
+	if it.rule != nil && len(it.rule.Proof) > 0 && !hasProof(it.path, it.rule.Proof) {
+		res.why = "no_proof"
+		return res
+	}
+	cfg := r.scanCfg()
+	var unread atomic.Int64
+	base := cfg.OnSkip
+	cfg.OnSkip = func(p, why string, err error) {
+		if why != scan.WhyReparse {
+			unread.Add(1)
+		}
+		base(p, why, err)
+	}
+	rec, _ := scan.Measure(r.ctx, it.path, cfg)
 	if r.ctx.Err() != nil {
 		res.why = "cancelled"
 		return res
@@ -288,6 +316,10 @@ func (r *run) evaluate(it item) result {
 		d.Reasons = append(d.Reasons, r.projectChecks(it, d)...)
 		d.Project = env.Short(h.ProjectDir)
 	}
+	if unread.Load() > 0 {
+		d.Group = "review"
+		d.Reasons = append(d.Reasons, "unread_part")
+	}
 	if e.Guard.ReviewOnly(it.path) {
 		d.Group = "review"
 		d.Reasons = append(d.Reasons, "review_only")
@@ -295,7 +327,12 @@ func (r *run) evaluate(it item) result {
 	d.Reasons = append(d.Reasons, "age_days:"+itoa(age))
 	d.ScoreSafe, d.ScoreWant = rank.Scores(d.Group, d.Size, age)
 	d.Text = rank.Text(d.Category, d.App, d.Group, d.Reasons, age)
-	res.protected = e.admit(it.path, it.origin, &rec)
+	checked := rec
+	if it.rule != nil && it.rule.Packages {
+		checked.Secrets = 0
+		d.Reasons = append(d.Reasons, "packages")
+	}
+	res.protected = e.admit(it.path, it.origin, &checked)
 	return res
 }
 

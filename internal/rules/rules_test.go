@@ -289,3 +289,38 @@ func TestExpandWildcardAndMissing(t *testing.T) {
 		t.Fatal("MatchPath")
 	}
 }
+
+func TestPackagesOnlyInEmbeddedPackAndProofChecks(t *testing.T) {
+	l, _ := loader(t)
+	y := "rules:\n  - id: a-rule\n    app: App\n    category: pkgcache\n    group: review\n    paths: ['%LOCALAPPDATA%\\x']\n"
+	if _, err := l.Parse([]byte(y+"    packages: true\n"), false); err == nil || !strings.Contains(err.Error(), "packages") {
+		t.Errorf("a user file with packages: %v", err)
+	}
+	if _, err := l.Parse([]byte(y+"    packages: false\n"), false); err != nil {
+		t.Errorf("packages false: %v", err)
+	}
+	if _, err := l.Parse([]byte(y+"    proof: [Cache_Data, 'data_*']\n"), false); err != nil {
+		t.Errorf("proof: %v", err)
+	}
+	if _, err := l.Parse([]byte(y+"    proof: ['a\\\\b']\n"), false); err == nil || !strings.Contains(err.Error(), "proof") {
+		t.Errorf("a proof with a path: %v", err)
+	}
+	st := &strict{checks: map[string]bool{}}
+	if _, err := l.parse([]byte(y+"    packages: true\n    source: https://example.com/a\n"), false, st); err != nil {
+		t.Errorf("embedded packages: %v", err)
+	}
+	// The embedded pack sets packages on the package caches only.
+	p, err := l.LoadEmbedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, r := range p.Rules {
+		if r.Packages {
+			n++
+		}
+	}
+	if n != 12 {
+		t.Errorf("%d rules have packages: true, want 12", n)
+	}
+}

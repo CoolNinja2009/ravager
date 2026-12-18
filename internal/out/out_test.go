@@ -55,32 +55,53 @@ func TestHumanSize(t *testing.T) {
 func TestTableOneLineForEachProject(t *testing.T) {
 	var buf, errb bytes.Buffer
 	tb := NewTable(&buf, &errb)
-	tb.Candidate(Candidate{Detail: Detail{Path: `C:\p\a\node_modules`, Project: `C:\p\a`, Size: 100, Group: "safe", Category: "build"}})
-	tb.Candidate(Candidate{Detail: Detail{Path: `C:\p\a\.angular`, Project: `C:\p\a`, Size: 50, Group: "review", Category: "build"}})
-	tb.Candidate(Candidate{Detail: Detail{Path: `C:\p\b\target`, Project: `C:\p\b`, Size: 10, Group: "safe", Category: "build"}})
-	tb.Candidate(Candidate{Detail: Detail{Path: `C:\cache`, Size: 1000, Group: "safe", Category: "pkgcache", Rule: "npm-cache"}})
-	tb.Done(Done{Candidates: 4})
+	c := func(path, project, rule, app, group string, size int64) {
+		tb.Candidate(Candidate{Detail: Detail{Path: path, Project: project, Rule: rule, App: app, Group: group, Category: "build", Size: size}})
+	}
+	c(`C:\p\a\node_modules`, `C:\p\a`, "node", "Node.js", "safe", 100)
+	c(`C:\p\a\.angular`, `C:\p\a`, "node", "Node.js", "review", 50)
+	c(`C:\p\c\target`, `C:\p\c`, "rust-cargo", "Rust", "safe", 40)
+	c(`C:\p\c\node_modules`, `C:\p\c`, "node", "Node.js", "safe", 40)
+	c(`C:\p\c\.venv`, `C:\p\c`, "python-env", "Python", "safe", 40)
+	c(`C:\p\b\target`, `C:\p\b`, "rust-cargo", "Rust", "safe", 10)
+	c(`C:\cache`, "", "npm-cache", "npm", "safe", 1000)
+	// Same parent, app and group: one row. Different rules: the app name.
+	c(`C:\r\x\Cache`, "", "electron-cache", "Electron app", "review", 7)
+	c(`C:\r\x\GPUCache`, "", "electron-gpu-cache", "Electron app", "review", 7)
+	c(`C:\t\one`, "", "temp-old", "Windows", "review", 5)
+	c(`C:\t\two`, "", "temp-old", "Windows", "review", 5)
+	tb.Done(Done{Candidates: 11})
 	o := buf.String()
-	for _, p := range []string{`C:\p\a\node_modules`, `C:\p\a\.angular`, `C:\p\b\target`} {
+	for _, p := range []string{`C:\p\a\node_modules`, `C:\p\a\.angular`, `C:\p\c\target`, `C:\r\x\Cache`, `C:\t\one`} {
 		if strings.Contains(o, p) {
 			t.Errorf("the table has the folder %s:\n%s", p, o)
 		}
 	}
-	lines := strings.Split(strings.TrimSpace(o), "\n")
-	var a string
-	for _, l := range lines {
-		if strings.Contains(l, `C:\p\a`) {
-			a = l
+	line := func(sub string) string {
+		for _, l := range strings.Split(o, "\n") {
+			if strings.Contains(l, sub) {
+				return l
+			}
 		}
+		return ""
 	}
-	if !strings.Contains(a, "2 folders") || !strings.Contains(a, "150 B") || !strings.Contains(a, "review") {
-		t.Errorf("line of project a: %q\n%s", a, o)
+	if l := line(`C:\p\a`); !strings.Contains(l, "node (2 folders)") || !strings.Contains(l, "150 B") || !strings.Contains(l, "review") {
+		t.Errorf("project a: %q", l)
 	}
-	if !strings.Contains(o, "1 folder") || !strings.Contains(o, `C:\cache`) || !strings.Contains(o, "npm-cache") {
+	if l := line(`C:\p\c`); !strings.Contains(l, "node+python-env... (3 folders)") {
+		t.Errorf("project c: %q", l)
+	}
+	if l := line(`C:\p\b\target`); !strings.Contains(l, "rust-cargo") {
+		t.Errorf("project b must be a normal row: %q", l)
+	}
+	if l := line(`C:\r\x`); !strings.Contains(l, "Electron app (2 folders)") || !strings.Contains(l, "14 B") {
+		t.Errorf("electron: %q", l)
+	}
+	if l := line(`C:\t`); !strings.Contains(l, "temp-old (2 folders)") {
+		t.Errorf("temp: %q", l)
+	}
+	if !strings.Contains(o, `C:\cache`) || strings.Index(o, `C:\cache`) > strings.Index(o, `C:\p\a`) {
 		t.Errorf("table:\n%s", o)
-	}
-	if strings.Index(o, `C:\cache`) > strings.Index(o, `C:\p\a`) {
-		t.Errorf("not sorted by size:\n%s", o)
 	}
 }
 

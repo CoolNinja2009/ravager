@@ -93,12 +93,21 @@ func MatchPath(pattern, path string) bool {
 	return true
 }
 
-// Find finds the rule that names a path (the first one), or nil.
+// HasWildLast tells if the last name of a pattern has a wildcard.
+func HasWildLast(pattern string) bool {
+	segs := env.Segments(pattern)
+	return len(segs) > 0 && env.HasWild(segs[len(segs)-1])
+}
+
+// Find finds the rule that names a path, or nil. A pattern without a wildcard in its last name wins over a
+// pattern with one. This is the same order that scan uses. Else the first rule wins.
 func (p *Pack) Find(path string) *Rule {
-	for i := range p.Rules {
-		for _, pat := range p.Rules[i].Patterns {
-			if MatchPath(pat, path) {
-				return &p.Rules[i]
+	for _, wild := range []bool{false, true} {
+		for i := range p.Rules {
+			for _, pat := range p.Rules[i].Patterns {
+				if HasWildLast(pat) == wild && MatchPath(pat, path) {
+					return &p.Rules[i]
+				}
 			}
 		}
 	}

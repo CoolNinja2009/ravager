@@ -259,3 +259,22 @@ func TestSecretNamesAreCounted(t *testing.T) {
 		}
 	}
 }
+
+func TestLinkWithSecretNameIsCounted(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "elsewhere")
+	write(t, filepath.Join(target, "k"), 5)
+	cand := filepath.Join(root, "cand")
+	write(t, filepath.Join(cand, "own.bin"), 10)
+	out, err := exec.Command("cmd", "/c", "mklink", "/J", filepath.Join(cand, ".ssh"), target).CombinedOutput()
+	if err != nil {
+		t.Skipf("mklink /J failed (%v): %s", err, out)
+	}
+	rec, err := Measure(context.Background(), cand, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Secrets != 1 || rec.Files != 1 {
+		t.Fatalf("rec = %+v", rec)
+	}
+}

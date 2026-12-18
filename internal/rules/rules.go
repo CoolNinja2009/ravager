@@ -40,6 +40,13 @@ type Rule struct {
 	Note        string   `yaml:"note"`
 	// Source is an https URL of a primary source, or "test:<check-id>" (a row of docs/checks.md).
 	Source string `yaml:"source"`
+	// Proof lists names (wildcards allowed) of files or folders. One of them must be directly in the matched
+	// folder, or the folder is not a candidate (why no_proof).
+	Proof StringList `yaml:"proof"`
+	// Packages is true for a cache of packages of other people. The content check for secret names does not
+	// run for such a rule, because a package can have a name such as cookies-1.0. Only the embedded pack can
+	// set it.
+	Packages bool `yaml:"packages"`
 
 	// Patterns are the Paths with the variables expanded. The loader fills them.
 	Patterns []string `yaml:"-"`
@@ -170,7 +177,7 @@ func (l Loader) load(fsys fs.FS, dir string, needVersion bool, st *strict) (*Pac
 		if err != nil {
 			return nil, err
 		}
-		one, err := l.Parse(data, needVersion)
+		one, err := l.parse(data, needVersion, st)
 		if err != nil {
 			return nil, fmt.Errorf("rules: %s: %w", n, err)
 		}
@@ -212,6 +219,8 @@ func (l Loader) parse(data []byte, needVersion bool, st *strict) (*Pack, error) 
 			if err := st.checkSource(r.Source); err != nil {
 				return nil, fmt.Errorf("rule %q: %w", r.ID, err)
 			}
+		} else if r.Packages {
+			return nil, fmt.Errorf("rule %q: only the embedded pack can set packages", r.ID)
 		}
 		if ids[r.ID] {
 			return nil, fmt.Errorf("duplicate id %q", r.ID)
@@ -339,6 +348,11 @@ func (l Loader) checkRule(r *Rule) error {
 	}
 	if len(r.Paths) == 0 {
 		return errors.New("a rule needs at least one path")
+	}
+	for _, n := range r.Proof {
+		if !env.ValidName(n) || strings.Contains(n, "**") {
+			return fmt.Errorf("proof %q is not a plain name or a name with wildcards", n)
+		}
 	}
 	r.Patterns = r.Patterns[:0]
 	for _, raw := range r.Paths {
