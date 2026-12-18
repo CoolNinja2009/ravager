@@ -15,10 +15,20 @@ Rules: the program has a rule pack inside it (`internal/rules/pack`). Each rule 
 field `project` for a candidate from a project detector. The licenses of the data that Ravager took are in
 `NOTICE.md`.
 
+Sizes: `size` is the space on the disk that a clean gives back. A file with two names in the folder counts one
+time. For package stores, `shared` has the bytes of files that a hard link in another folder keeps. `blocked_by`
+names the processes that run now and use the item (the table shows them in the column `BLOCKED BY`).
+`last_used` uses the last access time when Windows records it.
+
+Scope: without paths, `scan` searches for projects in the user profile folder and in the folders Desktop,
+Documents, Pictures, Music and Videos when they are outside the profile. `scan --all-drives` also searches each
+fixed drive.
+
 Status: in development. See `DESIGN.md`.
 
 ```powershell
 go build -o bin/ravager.exe ./cmd/ravager
 bin\ravager.exe scan
 bin\ravager.exe scan --json
+bin\ravager.exe scan --all-drives
 ```

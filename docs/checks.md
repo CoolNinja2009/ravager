@@ -12,6 +12,22 @@ of a file. The ids are also in `internal/rules/pack/checks.txt`, and a test chec
 | electron-chromium-cache | 2026-12-18 | `%APPDATA%\Code\Cache`, `Code Cache`, `GPUCache`, `DawnGraphiteCache`, `DawnWebGPUCache`. Also `GrShaderCache`, `DawnCache` and `ShaderCache` in the folders of other Electron apps in `%APPDATA%`. | The first level of each folder, and one level more for `Cache` and `Code Cache`. | `Cache` has the folder `Cache_Data` (with `data_0` to `data_3` and files `f_*`) and `No_Vary_Search`. `Code Cache` has the folders `js` and `wasm`. The other folders have `data_1` to `data_3` and mostly `index`, and sometimes `f_*` files. These are the formats of the Chromium disk cache. Proof names for the rules: `Cache_Data` for `Cache`, `js` or `wasm` for `Code Cache`, `data_1` or `index` for the GPU and shader folders. Folders called `Cache` of other kinds of apps (for example one with the folders `dstorage`, `images`, `pipelines`) do not have these names, so the proof refuses them. | Chromium caches. The rules are review, because the owner app and its process are not known. | https://www.electronjs.org/docs/latest/api/app |
 | chromium-profile-cache | 2026-12-18 | `%LOCALAPPDATA%\Microsoft\Edge\User Data\<profile>` and `%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\<profile>`: `Cache\Cache_Data`, `Code Cache\js`, `GPUCache`. The same rules are made for `%LOCALAPPDATA%\Google\Chrome\User Data\<profile>`. | The file names and the number of files. One profile of each browser. | The same formats and the same proof names as in the check electron-chromium-cache. `Code Cache\js` has thousands of files with names of 16 hex digits and a suffix `_0`. The Chromium document names the user data folder of Chrome. Chrome uses the same engine and the same cache formats as Edge and Brave. Chrome itself was not installed on the check PC, so its folders were not looked at. | Chromium caches. The rules are review, name a browser process and need the proof names. The rule for Chrome rests on the document and on the check of Edge and Brave. | https://chromium.googlesource.com/chromium/src/+/main/docs/user_data_dir.md |
 
+## Process names
+
+The rules use the names in `running` for `blocked_by`. On 2026-12-18 the process list of the check PC was read
+one time (read-only, names only). The check compared each name of the rule pack with that list.
+
+- Seen running: `claude.exe` (Claude Code), `brave.exe` (Brave), `Code.exe` (VS Code, which the Electron rules find
+  with `running_app`). The names agree with the rules.
+- Not running on the check PC, so the name rests on the documents of the vendor only: `msedge.exe` (Edge; only
+  `msedgewebview2.exe` ran, and it is a different process), `chrome.exe`, `dotnet.exe`, `devenv.exe`, `MSBuild.exe`,
+  `cargo.exe`, `rustc.exe` and `UnrealEditor.exe`.
+- No name was clearly wrong, so no rule changed.
+- Limits. Claude Code installed with npm runs as `node.exe`. The rules do not name `node.exe`, because many other
+  programs use it. With `running_app`, a process name that starts with the name of the app folder also blocks. On
+  the check PC, `codex-windows-sandbox-service.exe` blocked the caches of the folder `Code`. This makes more
+  blocks, never fewer.
+
 ## Open
 
 These items have no rule. The facts are not confirmed, or the item is not safe.

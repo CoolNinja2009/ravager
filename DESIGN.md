@@ -79,13 +79,15 @@ Protected paths (version 1):
 
 ```
 cmd/ravager/        The commands. No logic here: parse the arguments, call the packages, write the output.
-internal/env/       The environment: variables, known folders, the clock. Tests give a fake one.
+internal/env/       The environment: variables, known folders, the clock, the fixed drives, and the setting
+                    for the last access time (registry). Tests give a fake one.
 internal/scan/      The walker. Phase 1: a fast parallel walk. Phase 2: the exact size of a candidate.
 internal/rules/     The rule pack: load, check, match known locations. rules/pack/*.yaml is embedded.
 internal/detect/    Project detectors, the orphan detector, the staleness detector.
 internal/engine/    The candidate pipeline: rules and detectors, measure, git and age checks, scores, the one call of
                     protect, the sink. Also `explain`. (Added in step 2: cmd/ has no logic.)
 internal/apps/      The installed apps (Uninstall registry keys, Store packages) and the processes that run.
+                    (Now: only the names of the processes that run. Step 4b adds the installed apps.)
 internal/protect/   The Protected check. The last gate before the output.
 internal/rank/      Features, the neural network, the tree model, the reason text. Models are embedded.
                     (Now: only the fixed score table of section 9 and the text of a candidate.)
@@ -132,11 +134,33 @@ Phase 1 is a parallel walk with a fixed number of workers (default: the number o
   gigabytes of memory.
 - The scanner can stop when the context is cancelled (Ctrl+C, or the host program closes the pipe).
 
-Phase 2 runs only on candidate folders. It finds the exact size: it counts a file with more than one hard link
-one time (by volume serial number and file index), and it uses the allocated size where Windows gives it.
+Phase 2 (built in step 4a) runs only on candidate folders. `evaluate` in `internal/engine` measures each candidate
+one time with `scan.MeasureExact`. The project search walk keeps the fast reader of phase 1.
 
-The last-use time: read the last access time only when the volume records it (`NtfsDisableLastAccessUpdate`).
-Else use the newest write time.
+- **The exact reader** (`scan.ReadDirExact`). It opens one handle on the folder (`FILE_LIST_DIRECTORY`,
+  `FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT`, all share modes) and reads the records of
+  `FileIdBothDirectoryInfo` in a loop. Each entry has the name, the attributes, the logical size, the allocated
+  size, the write time, the last access time and the file ID. No file is opened. The reader refuses a folder
+  handle that is itself a reparse point (a `skipped` line with `reparse`). The file ID is used only when the
+  volume supports hard links (`FILE_SUPPORTS_HARD_LINKS`). Else it is 0.
+- **Fall back.** When the call fails (a file system that does not support it), the reader uses the fast reader:
+  the allocated size is the logical size and the file ID is 0. The reparse, cloud and error rules above stay
+  the same. `Config.ReadDir` replaces the reader in tests.
+- **The size.** `size` is the sum of the allocated sizes. A file ID counts one time in the tree of the candidate:
+  two names of one file inside the tree are one file. The tree never crosses a reparse point, so it is on one
+  volume and the file ID alone is the key. An entry with the ID 0 is never joined. The set of IDs exists only
+  during the measure of one candidate. `files` counts the names.
+- **Hard links to the outside** (the key `links`, section 6). The measure also opens each file
+  (`FILE_READ_ATTRIBUTES` only, all share modes, `FILE_FLAG_OPEN_REPARSE_POINT`) on the workers of the walk, and
+  reads the number of links. It never reads the content. A file with more links than the names in the tree is
+  kept alive by a link outside. Its allocated bytes go to `shared`, not to `size`. Thus `size` is the space that a
+  clean gives back. A file that cannot be opened counts as not shared. A sharing error, an access error or a file
+  that went away gives no line. Another error gives one `skipped` line for the candidate and the reason
+  `unread_part`.
+- **The last use.** `env` reads `NtfsDisableLastAccessUpdate` (the low bit 0 means "recorded", also with the flag
+  `0x80000000`). When the system records the last access time, `last_used` is the newest of the newest write and the
+  newest access in the tree, and the candidate has the reason `last_access`. Else `last_used` is the newest write.
+  `age_days` and `min_age_days` always use the write time.
 
 ## 6. The rule pack
 
@@ -145,7 +169,7 @@ user file `rules.d\*.yaml` in the data folder of Ravager can add rules. A user r
 path a candidate.
 
 ```yaml
-version: 2026.12.2
+version: 2026.12.3
 rules:
   - id: nvidia-shader-cache
     app: NVIDIA driver
@@ -156,6 +180,8 @@ rules:
       - '%LOCALAPPDATA%\NVIDIA\DXCache'
       - '%LOCALAPPDATA%\NVIDIA\GLCache'
     running: []              # process names. If one runs, write blocked_by and do not clean
+    running_app: false       # optional. The folder above the matched folder has the name of the app
+    links: false             # optional. The folder can share files with other folders through hard links
     min_age_days: 0          # optional. The newest write in the folder must be older than this
     source: test:nvidia-shader-cache   # an https URL of a primary source, or test:<check-id>. See below
     note: The driver makes these files again when a game starts.
@@ -172,7 +198,7 @@ projects:
     proof: CMakeCache.txt    # a folder is a candidate only when this file is in it
     category: build
   - id: dotnet-project
-    marker: ['*.csproj', '*.vcxproj', '*.fsproj']
+    marker: ['*.csproj', '*.fsproj']
     under: dotnet-solution   # the project is valid only at or below a folder that has the marker of this project
     dirs: [bin, obj]
     category: build
@@ -191,6 +217,17 @@ projects:
   Gradle, Maven and others). A package can have a name such as `cookies-1.0` or a test file `*.pem`, so the content
   check for secret names does not run for the candidate. The name check of the path and all other checks stay. Only
   the embedded pack can set the key: the loader refuses it in a user file of `rules.d`.
+- **Running.** `running` lists process names. When one of them runs, the candidate gets the names in `blocked_by`
+  and the reason `blocked` (compare without case). The group does not change. The engine takes one snapshot of the
+  processes for each scan and for each `explain` (`internal/apps`).
+- **Running app.** A rule with `running_app: true` (the Electron rules) blocks a candidate when a process name
+  (without `.exe`, spaces removed, lower case) is equal to the name of the folder above the matched folder
+  (normalised in the same way) or starts with it. A folder name of fewer than 3 characters never blocks. This check
+  can only add a block. User files can set the key.
+- **Links.** A rule or a detector with `links: true` is a folder that can share files with other folders through
+  hard links (a package store, or a project folder that a package manager fills from a store). The measure puts
+  the files that a link outside keeps alive in `shared` (section 5). The pack sets it on `bun-cache`, `uv-cache`,
+  `node` and `python-env`. User files can set the key.
 - **Source.** Each rule and each detector of the embedded pack has the key `source`. The loader refuses an
   embedded rule without it. A source is an `https://` URL of a primary source (the documents or the source code of
   the tool), or `test:<check-id>`. A check is a read-only look at a real PC. Its id is one line in
@@ -220,9 +257,13 @@ projects:
   `review`, with the reason `project_active`.
 - The project walk does not enter: a matched regenerable folder (a separate walk with the same reparse rule
   measures it), `.git`, `%SystemRoot%`, `$Recycle.Bin`, `System Volume Information`, and the folders that the rules
-  matched. When `scan` has no paths, the walk starts in the user profile folder and it also does not enter
-  `AppData` (installed apps have `node_modules` too), the folders of the profile that start with a dot (for
-  example `.vscode\extensions`) and `scoop`.
+  matched. When `scan` has no paths, the walk starts in the user profile folder and in each user-work known folder
+  (Desktop, Documents, Pictures, Music, Videos) whose real path is outside the profile. With `--all-drives`, it also
+  starts in the root of each fixed drive (`env` gives the drives: `GetLogicalDrives` and `DRIVE_FIXED`). No root is
+  inside another root: a drive root replaces the profile root on that drive. A root that does not exist is left
+  out. Without paths, the walk also does not enter `AppData` (installed apps have `node_modules` too), the folders
+  of the profile that start with a dot (for example `.vscode\extensions`), `scoop`, the Program Files folders and
+  `%PROGRAMDATA%`.
 
 ## 7. The output (version 1)
 
@@ -230,7 +271,7 @@ projects:
 error. The format has the version number `"v":1`. A change that breaks a reader needs a new number.
 
 ```json
-{"v":1,"type":"hello","tool":"ravager","version":"0.1.0","rules":"2026.12.2","models":"none"}
+{"v":1,"type":"hello","tool":"ravager","version":"0.1.0","rules":"2026.12.3","models":"none"}
 {"v":1,"type":"progress","dirs":1200,"files":48211,"bytes":9120331222,"path":"C:\\Users\\u\\AppData"}
 {"v":1,"type":"candidate","id":"c1","path":"C:\\Users\\u\\AppData\\Local\\NVIDIA\\DXCache","kind":"dir",
  "size":734003200,"files":812,"group":"safe","category":"shader","app":"NVIDIA driver","rule":"nvidia-dxcache",
@@ -239,8 +280,8 @@ error. The format has the version number `"v":1`. A change that breaks a reader 
  "newest_write":"2026-05-20T10:11:12Z","last_used":"2026-05-20T10:11:12Z",
  "score_safe":0.99,"score_want":0.91,"blocked_by":[]}
 {"v":1,"type":"skipped","path":"C:\\Users\\u\\link","why":"reparse"}
-{"v":1,"type":"done","candidates":41,"bytes_safe":18200000000,"bytes_review":7300000000,"elapsed_ms":8400,
- "skipped":3}
+{"v":1,"type":"done","candidates":41,"bytes_safe":18200000000,"bytes_review":7300000000,
+ "bytes_blocked":734003200,"elapsed_ms":8400,"skipped":3}
 ```
 
 (The candidate object is one line in the real output.)
@@ -257,15 +298,26 @@ error. The format has the version number `"v":1`. A change that breaks a reader 
   when the rules differ) and ` (N folders)`. A project row shows at most two detector ids joined with `+`, then
   `...`, and ` (N folders)`. A project with one candidate is a normal row. JSON does not change.
 - `reasons` start with the source (`rule` or `detector`), then `regenerable`, then codes such as `project:<id>`,
-  `marker:<file>`, `proof:<file>`, `git_tracked`, `git_untracked`, `git_unknown`, `project_active`, `review_only`, `packages`, `unread_part` and
-  `age_days:<n>`.
+  `marker:<file>`, `proof:<file>`, `git_tracked`, `git_untracked`, `git_unknown`, `project_active`, `review_only`,
+  `unread_part`, `age_days:<n>`, `last_access`, `shared_links`, `blocked` and `packages`.
+- `size` is the allocated size that a clean gives back (section 5). `shared` (optional, omitted when 0) is the
+  allocated size of the files that a hard link outside the folder keeps alive. These bytes are not in `size`. A
+  candidate with `shared` has the reason `shared_links`.
+- `last_used` is the newest of the write and the access times when the system records the last access time
+  (reason `last_access`). Else it is the newest write.
+- `blocked_by` lists the processes that run now and use the item (`running` and `running_app`, section 6). A
+  blocked candidate has the reason `blocked`. Its group does not change.
+- The `done` line has `bytes_blocked`: the sum of `size` of the blocked candidates. These bytes are in `bytes_safe`
+  or `bytes_review` too. The sums use the new `size`.
+- The table for people has a last column `BLOCKED BY` when at least one row has a process name. A joined row
+  shows the union of the names.
 - `reasons` are codes for programs. `text` is one or two sentences for people, in plain English.
 - When no model is loaded, `score_safe` and `score_want` come from the rules: see section 9.
 - Without `--json`, `scan` writes a table for people, sorted by size.
 
 Exit codes: `0` success, `1` wrong usage, `2` success but some folders could not be read (a `skipped` line with
-`denied` or `error`), `3` failure. A `skipped` line with `reparse` does not change the exit code. Phase 1 counts
-each name of a hard link, so `size` can be too large. Phase 2 (step 4) corrects this.
+`denied` or `error`), `3` failure. A `skipped` line with `reparse` does not change the exit code. The `progress`
+lines come from phase 1, which counts each name of a hard link. The `size` of a candidate comes from phase 2.
 
 `explain --json` writes one line: `{"v":1,"type":"explain","path":...,"exists":...,"candidate":...,"protected":...,
 "why":...,"item":{...}}`. The `item` has the fields of a candidate line. `why` is a code: `missing`, `reparse`,
@@ -277,7 +329,7 @@ Commands:
 
 | Command | Job |
 |---|---|
-| `scan [paths] [--json] [--category c,...] [--min-size n]` | Find the candidates. Without paths, scan the known locations of the rules and the user profile folder for projects (the other fixed drives are not read yet). With paths, the project search is limited to them, and a rule reports only the folders inside them |
+| `scan [paths] [--json] [--category c,...] [--min-size n] [--all-drives]` | Find the candidates. Without paths, scan the known locations of the rules, and search for projects in the user profile folder and in the user-work known folders outside it. `--all-drives` also searches each fixed drive (not with paths). With paths, the project search is limited to them, and a rule reports only the folders inside them |
 | `explain <path> [--json]` | Give the group, the scores and the reasons for one path, also when it is not a candidate |
 | `clean --from <file> [--dry-run] [--json]` | Move the listed candidates to the Recycle Bin |
 | `feedback <keep or clean or keep-always> <path>` | Record a decision of the user |
@@ -396,7 +448,7 @@ candidate.
 | 1 | The module, `env`, `out`, the scanner (phase 1), `protect`, the fixture maker, `scan --json` | normal. Done |
 | 2 | The rule pack loader and the first rules. The project detectors. `rules`, `explain` | normal. Done |
 | 3 | The research note becomes rules: shader, app, browser, package manager and AI tool locations | normal. Done (2026-12-18) |
-| 4 | Phase 2 sizes (hard links, allocated size). Installed apps, orphans, staleness, `blocked_by` | hard |
+| 4 | 4a: phase 2 sizes (hard links, allocated size, last access), `blocked_by`, the scan scope (`--all-drives`). 4b: installed apps, orphans, staleness | hard. 4a done (2026-12-18). 4b open |
 | 5 | `clean` with the Recycle Bin, the re-checks and the junction test | hard |
 | 6 | `train/`: the label generator, the network, the trees, the export. Go inference and the parity test | hard |
 | 7 | `feedback`, the exclusion list, the feedback inputs | normal |
@@ -418,7 +470,7 @@ step that must do it.
 | 3 | **Protected additions.** `%USERPROFILE%\.ollama` (it has a private key), the state files of `%USERPROFILE%\.codex`, and the `virtualenvs` folder inside the Poetry cache (it has the environments of projects: `review`, never `safe`) | 3 (done 2026-12-18) |
 | 4 | **Too many small candidates.** One profile gave 1,248 `__pycache__` candidates. Add the field `project` (the project folder) to a candidate from a detector. The table for people shows one line for each project. A host can group in the same way | 3 (done 2026-12-18) |
 | 5 | **Licenses.** We write the rule pack from primary sources. Do not copy from BleachBit (GPL-3.0) or winapp2.ini (CC BY-SA 4.0). The marker table of kondo (MIT) can be used with a notice | 3 (done 2026-12-18) |
-| 6 | **Shader caches are large and in use.** On the reference PC, `D3DSCache` and the NVIDIA `DXCache` have 31 GiB together, with writes on the same day. `blocked_by` must work before `clean` exists. The sizes can be larger than the space on the disk if files are sparse: phase 2 must use the allocated size | 4 |
+| 6 | **Shader caches are large and in use.** On the reference PC, `D3DSCache` and the NVIDIA `DXCache` have 31 GiB together, with writes on the same day. `blocked_by` must work before `clean` exists. The sizes can be larger than the space on the disk if files are sparse: phase 2 must use the allocated size. Done in 4a: `size` is the allocated size, and `blocked_by` names the processes that run. Open: a shader cache can have files that a running game or driver keeps locked at clean time. Step 5 must handle the locked files (skip them and report them) | 4 (4a done 2026-12-18). The locked files at clean time: 5 |
 | 7 | **The Recycle Bin and very large folders.** A move of a folder with 100,000 files to the Recycle Bin is slow, and Windows can delete an item permanently when it is too large for the bin (not confirmed). Test this in a fixture before `internal/recycle` is written. `clean` must refuse an item that Windows would delete permanently. An alternative is a quarantine folder on the same volume (a rename, which is fast). The owner must decide if `safe` items can be deleted permanently after a retention time | 5 |
-| 8 | **Scan scope.** Without paths, the project walk reads the profile only, and it does not go into a Documents folder that is a reparse point (OneDrive). Add `--all-drives`, and follow a known-folder redirect when Windows itself gives the target as the known folder | 4 |
-| 9 | **Small items from the review of step 3.** (a) `hasProof` in `internal/engine` calls `scan.ReadDir` directly. It must use the `ReadDir` of the engine, so a test with a fake reader also controls the proof. (b) The process names in `running` are not confirmed. Check each name against a real process before `blocked_by` uses it. (c) The marker `*.vcxproj` of `dotnet-project` is not in the table of kondo. Confirm that a C++ project puts its output in `bin` and `obj`, or remove the marker | 4 |
+| 8 | **Scan scope.** Without paths, the project walk reads the profile only, and it does not go into a Documents folder that is a reparse point (OneDrive). Add `--all-drives`, and follow a known-folder redirect when Windows itself gives the target as the known folder. Done in 4a: `--all-drives`, and each user-work known folder whose real path is outside the profile is a root (section 6). Open: the walk does not enter OneDrive placeholder folders (cloud reparse tags), so projects in a synchronised Documents folder are not found. A later step must decide how to enter them without a recall of online-only files | 4 (4a done 2026-12-18). Cloud folders: open |
+| 9 | **Small items from the review of step 3.** (a) `hasProof` in `internal/engine` calls `scan.ReadDir` directly. It must use the `ReadDir` of the engine, so a test with a fake reader also controls the proof. (b) The process names in `running` are not confirmed. Check each name against a real process before `blocked_by` uses it. (c) The marker `*.vcxproj` of `dotnet-project` is not in the table of kondo. Confirm that a C++ project puts its output in `bin` and `obj`, or remove the marker. Done in 4a: (a) `hasProof` and `findHit` use the reader of the engine. (b) The names were compared with a process list of a real PC (`docs/checks.md`, section "Process names"). (c) The marker `*.vcxproj` was removed | 4 (done 2026-12-18) |
