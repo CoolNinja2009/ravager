@@ -128,9 +128,11 @@ type sinkState struct {
 	target  string // the key of the item to move
 	pre     []preCall
 	post    []postCall
-	refused bool     // the sink refused a delete without TSF_DELETE_RECYCLE_IF_POSSIBLE
-	other   []string // the names of other announcements (rename, move, copy, new)
-	name    *uint16  // the out value of GetDisplayName
+	refused bool // the sink refused a delete without TSF_DELETE_RECYCLE_IF_POSSIBLE
+	// unexpected is true when the sink refused a delete of another item, or an operation that is not a delete.
+	unexpected bool
+	other      []string // the names of other announcements (rename, move, copy, new)
+	name       *uint16  // the out value of GetDisplayName
 }
 
 var (
@@ -167,8 +169,13 @@ func initVtbl() {
 	ok0 := func(this *sinkObj) uintptr { return sOK }
 	ok1 := func(this *sinkObj, a uintptr) uintptr { return sOK }
 	ok2 := func(this *sinkObj, a, b uintptr) uintptr { return sOK }
+	// A recycle announces only deletes (seen in all the runs of the real-bin tests). Any other operation is
+	// not expected: the sink refuses it, and the item is kept.
 	other := func(name string) func(*sinkObj) {
-		return func(this *sinkObj) { this.st.other = append(this.st.other, name) }
+		return func(this *sinkObj) {
+			this.st.other = append(this.st.other, name)
+			this.st.unexpected = true
+		}
 	}
 	preRename, postRename := other("PreRenameItem"), other("PostRenameItem")
 	preMove, postMove := other("PreMoveItem"), other("PostMoveItem")
@@ -197,17 +204,22 @@ func initVtbl() {
 		}),
 		3:  syscall.NewCallback(ok0), // StartOperations
 		4:  syscall.NewCallback(ok1), // FinishOperations(hrResult)
-		5:  syscall.NewCallback(func(this *sinkObj, a, b, c uintptr) uintptr { preRename(this); return sOK }),
-		6:  syscall.NewCallback(func(this *sinkObj, a, b, c, d, e uintptr) uintptr { postRename(this); return sOK }),
-		7:  syscall.NewCallback(func(this *sinkObj, a, b, c, d uintptr) uintptr { preMove(this); return sOK }),
-		8:  syscall.NewCallback(func(this *sinkObj, a, b, c, d, e, f uintptr) uintptr { postMove(this); return sOK }),
-		9:  syscall.NewCallback(func(this *sinkObj, a, b, c, d uintptr) uintptr { preCopy(this); return sOK }),
-		10: syscall.NewCallback(func(this *sinkObj, a, b, c, d, e, f uintptr) uintptr { postCopy(this); return sOK }),
+		5:  syscall.NewCallback(func(this *sinkObj, a, b, c uintptr) uintptr { preRename(this); return eAbort }),
+		6:  syscall.NewCallback(func(this *sinkObj, a, b, c, d, e uintptr) uintptr { postRename(this); return eAbort }),
+		7:  syscall.NewCallback(func(this *sinkObj, a, b, c, d uintptr) uintptr { preMove(this); return eAbort }),
+		8:  syscall.NewCallback(func(this *sinkObj, a, b, c, d, e, f uintptr) uintptr { postMove(this); return eAbort }),
+		9:  syscall.NewCallback(func(this *sinkObj, a, b, c, d uintptr) uintptr { preCopy(this); return eAbort }),
+		10: syscall.NewCallback(func(this *sinkObj, a, b, c, d, e, f uintptr) uintptr { postCopy(this); return eAbort }),
 		// PreDeleteItem(DWORD dwFlags, IShellItem *psiItem)
 		11: syscall.NewCallback(func(this *sinkObj, flags uintptr, psi *comObj) uintptr {
 			st := this.st
 			f := uint32(flags)
-			st.pre = append(st.pre, preCall{flags: f, path: displayName(psi, &st.name)})
+			p := displayName(psi, &st.name)
+			st.pre = append(st.pre, preCall{flags: f, path: p})
+			if !insideTarget(p, st.target) {
+				st.unexpected = true
+				return eAbort
+			}
 			ans := preDeleteAnswer(f)
 			if ans != sOK {
 				st.refused = true
@@ -221,8 +233,8 @@ func initVtbl() {
 				newPath: displayName(psiNew, &st.name)})
 			return sOK
 		}),
-		13: syscall.NewCallback(func(this *sinkObj, a, b, c uintptr) uintptr { preNew(this); return sOK }),
-		14: syscall.NewCallback(func(this *sinkObj, a, b, c, d, e, f, g uintptr) uintptr { postNew(this); return sOK }),
+		13: syscall.NewCallback(func(this *sinkObj, a, b, c uintptr) uintptr { preNew(this); return eAbort }),
+		14: syscall.NewCallback(func(this *sinkObj, a, b, c, d, e, f, g uintptr) uintptr { postNew(this); return eAbort }),
 		15: syscall.NewCallback(ok2), // UpdateProgress(iWorkTotal, iWorkSoFar)
 		16: syscall.NewCallback(ok0), // ResetTimer
 		17: syscall.NewCallback(ok0), // PauseTimer

@@ -25,7 +25,8 @@ const driveFixed = 3 // winbase.h DRIVE_FIXED
 // Volume reads the settings of the Recycle Bin of the volume of a path. The values come from:
 //   - GetVolumePathNameW and GetDriveTypeW: the root of the volume and the type of the drive.
 //   - The policies NoRecycleFiles and RecycleBinSize (percent of the volume) in
-//     Software\Microsoft\Windows\CurrentVersion\Policies\Explorer of HKCU and HKLM. A policy has priority.
+//     Software\Microsoft\Windows\CurrentVersion\Policies\Explorer of HKCU and HKLM. When more than one
+//     capacity is found, the smallest one counts.
 //   - NukeOnDelete and MaxCapacity (megabytes) in
 //     HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\{GUID of the volume}. These are
 //     the values of the Properties sheet of the Recycle Bin. Windows does not document them. When the key is
@@ -57,8 +58,8 @@ func (s *Shell) Volume(path string) (recycle.Volume, error) {
 			v.NoBin = true
 			src = append(src, hive+" policy NoRecycleFiles")
 		}
-		if pc, _, err := h.GetIntegerValue("RecycleBinSize"); err == nil && v.Capacity == 0 {
-			v.Capacity = int64(total / 100 * pc)
+		if pc, _, err := h.GetIntegerValue("RecycleBinSize"); err == nil {
+			v.Capacity = smaller(v.Capacity, int64(total/100*pc))
 			src = append(src, fmt.Sprintf("%s policy RecycleBinSize=%d%%", hive, pc))
 		}
 		h.Close()
@@ -73,8 +74,8 @@ func (s *Shell) Volume(path string) (recycle.Volume, error) {
 			v.NoBin = true
 			src = append(src, "HKCU BitBucket NukeOnDelete")
 		}
-		if mb, _, err := h.GetIntegerValue("MaxCapacity"); err == nil && v.Capacity == 0 {
-			v.Capacity = int64(mb) << 20
+		if mb, _, err := h.GetIntegerValue("MaxCapacity"); err == nil {
+			v.Capacity = smaller(v.Capacity, int64(mb)<<20)
 			src = append(src, fmt.Sprintf("HKCU BitBucket MaxCapacity=%d MB", mb))
 		}
 		h.Close()
@@ -155,15 +156,18 @@ type operation struct {
 
 // Result tells what happened in one move. Tests and the experiments of DESIGN.md section 12 read it.
 type Result struct {
-	HR       uint32 // the HRESULT of PerformOperations
-	Aborted  bool   // GetAnyOperationsAborted
-	Refused  bool   // the sink refused a permanent delete
-	Pre      []string
-	Post     []string
-	Other    []string
-	BinPath  string
-	PostSeen bool // PostDeleteItem came for the item
-	PostHR   uint32
+	HR      uint32 // the HRESULT of PerformOperations
+	Aborted bool   // GetAnyOperationsAborted
+	Refused bool   // the sink refused a permanent delete
+	// Unexpected is true when the sink refused an announcement for another item, or an operation that is
+	// not a delete.
+	Unexpected bool
+	Pre        []string
+	Post       []string
+	Other      []string
+	BinPath    string
+	PostSeen   bool // PostDeleteItem came for the item
+	PostHR     uint32
 }
 
 // Move moves one item to the Recycle Bin with IFileOperation.
@@ -173,6 +177,10 @@ func (s *Shell) Move(path string) (recycle.Receipt, error) {
 		return recycle.Receipt{}, err
 	}
 	switch {
+	case res.Unexpected:
+		return recycle.Receipt{}, recycle.Keep(recycle.WhyUnexpected,
+			fmt.Errorf("Windows announced an operation that Ravager did not expect (%s), and Ravager stopped it",
+				strings.Join(append(append([]string{}, res.Other...), res.Pre...), "; ")))
 	case res.Refused:
 		return recycle.Receipt{}, recycle.Keep(recycle.WhyPermanent,
 			errors.New("Windows was about to delete the item permanently, and Ravager stopped it"))
@@ -256,6 +264,7 @@ func moveOnThread(path string) (Result, error) {
 	res.Aborted = op.aborted != 0
 	st := op.sink.st
 	res.Refused = st.refused
+	res.Unexpected = st.unexpected
 	res.Other = st.other
 	for _, p := range st.pre {
 		res.Pre = append(res.Pre, fmt.Sprintf("0x%X %s", p.flags, p.path))

@@ -451,7 +451,8 @@ func TestCleanKeepsWhatTheBinRefuses(t *testing.T) {
 	}{
 		{recycle.Volume{Fixed: true, NoBin: true, Capacity: 1 << 30}, recycle.WhyNoBin},
 		{recycle.Volume{Fixed: true, Capacity: 100}, recycle.WhyTooLarge},
-		{recycle.Volume{Fixed: true, Capacity: 1 << 20, Used: 1<<20 - 100}, recycle.WhyBinFull},
+		{recycle.Volume{Fixed: true, Capacity: 1 << 30, Used: 1<<30 - 16<<20}, recycle.WhyBinFull},
+		{recycle.Volume{Fixed: true, Capacity: 1 << 30, Used: -1}, recycle.WhyBinUnknown},
 		{recycle.Volume{Fixed: true}, recycle.WhyBinUnknown},
 	} {
 		b := newBin(t)
@@ -501,5 +502,31 @@ func TestCleanStopsWhenCancelled(t *testing.T) {
 	sum := newEngine(t, f.Env, out.Discard{}).Clean(ctx, items, recycle.New(bin), CleanOptions{}, out.NewJSON(&buf, nil))
 	if !sum.Stopped || len(bin.Moved()) != 0 {
 		t.Fatalf("%+v", sum)
+	}
+}
+
+// TestCleanRestoresANukedFile: a bin that deletes a file (as Windows does with a file that is too large for
+// the bin) stops the run, and the file comes back with the same content.
+func TestCleanRestoresANukedFile(t *testing.T) {
+	f := build(t)
+	rel := "Users/u/Downloads/LiveApp-Setup-2.3.1.exe"
+	p := fxPath(f.Root).abs(rel)
+	before, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := pick(t, f, scanLines(t, f), rel, "Users/u/AppData/Local/D3DSCache")
+	bin := newBin(t)
+	bin.Nuke = true
+	res := runClean(t, f, lines, CleanOptions{Review: true}, bin, nil)
+	if !res.sum.Stopped || len(res.errs) != 1 || !strings.Contains(res.errs[0].Error, "restored") {
+		t.Fatalf("%+v %+v", res.done, res.errs)
+	}
+	after, err := os.ReadFile(p)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("the file was not restored: %v", err)
+	}
+	if !exists(fxPath(f.Root).abs("Users/u/AppData/Local/D3DSCache")) {
+		t.Fatal("the run did not stop")
 	}
 }

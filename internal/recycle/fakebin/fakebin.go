@@ -25,6 +25,9 @@ type Bin struct {
 	Lie bool
 	// Forget makes Move move the item, but Record finds no record.
 	Forget bool
+	// Nuke makes Move delete the item and report success, as Windows does with a file that is too large for
+	// the bin. Record finds no record.
+	Nuke bool
 
 	mu    sync.Mutex
 	moved map[string]string // key of the original path -> path in Dir
@@ -49,6 +52,12 @@ func (b *Bin) Move(path string) (recycle.Receipt, error) {
 		return recycle.Receipt{}, err
 	}
 	if b.Lie {
+		return recycle.Receipt{}, nil
+	}
+	if b.Nuke {
+		if err := os.RemoveAll(env.Long(path)); err != nil {
+			return recycle.Receipt{}, recycle.Keep(recycle.WhyMoveFailed, err)
+		}
 		return recycle.Receipt{}, nil
 	}
 	b.n++

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 	"unicode/utf16"
@@ -23,17 +24,24 @@ func item(t *testing.T) string {
 }
 
 func TestMoverBarriers(t *testing.T) {
+	const g = int64(1) << 30
 	cases := []struct {
 		vol  recycle.Volume
 		size int64
 		why  string
 	}{
-		{recycle.Volume{Fixed: true, Capacity: 1000, Used: 0}, 1000, ""},
-		{recycle.Volume{Fixed: false, Capacity: 1000}, 10, recycle.WhyNotFixed},
-		{recycle.Volume{Fixed: true, NoBin: true, Capacity: 1000}, 10, recycle.WhyNoBin},
-		{recycle.Volume{Fixed: true, Capacity: 1000}, 1001, recycle.WhyTooLarge},
-		{recycle.Volume{Fixed: true, Capacity: 1000, Used: 991}, 10, recycle.WhyBinFull},
-		{recycle.Volume{Fixed: true, Capacity: 1000, Used: -1}, 999, ""}, // the used size is not known
+		{recycle.Volume{Fixed: true, Capacity: 10 * g, Used: 0}, 9 * g, ""},
+		{recycle.Volume{Fixed: false, Capacity: 10 * g}, 10, recycle.WhyNotFixed},
+		{recycle.Volume{Fixed: true, NoBin: true, Capacity: 10 * g}, 10, recycle.WhyNoBin},
+		{recycle.Volume{Fixed: true, Capacity: 10 * g}, 10*g + 1, recycle.WhyTooLarge},
+		{recycle.Volume{Fixed: true, Capacity: 10 * g, Used: 5 * g}, 5 * g, recycle.WhyBinFull},
+		// The margin is 1 % of the capacity: 10 GiB has a margin of 107374182 bytes.
+		{recycle.Volume{Fixed: true, Capacity: 10 * g, Used: 5 * g}, 5*g - 107374182, ""},
+		{recycle.Volume{Fixed: true, Capacity: 10 * g, Used: 5 * g}, 5*g - 107374181, recycle.WhyBinFull},
+		// A small bin has a margin of 16 MiB.
+		{recycle.Volume{Fixed: true, Capacity: 100 << 20, Used: 0}, 84 << 20, ""},
+		{recycle.Volume{Fixed: true, Capacity: 100 << 20, Used: 0}, 84<<20 + 1, recycle.WhyBinFull},
+		{recycle.Volume{Fixed: true, Capacity: 10 * g, Used: -1}, 10, recycle.WhyBinUnknown},
 		{recycle.Volume{Fixed: true, Capacity: 0}, 1, recycle.WhyBinUnknown},
 	}
 	for _, c := range cases {
@@ -140,5 +148,72 @@ func TestParseIRecord(t *testing.T) {
 	binary.LittleEndian.PutUint32(b[24:], 1000)
 	if _, err := recycle.ParseIRecord(b); err == nil {
 		t.Error("accepted a bad length")
+	}
+}
+
+func file(t *testing.T, content string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "setup.exe")
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func holdFiles(t *testing.T, dir string) []string {
+	t.Helper()
+	m, _ := filepath.Glob(filepath.Join(dir, "*.ravager-hold-*"))
+	return m
+}
+
+// TestHoldLinkRestoresANukedFile: the bin deletes the file and reports success (as Windows does with a file
+// that is too large). The mover restores the file from the hold link and stops the run.
+func TestHoldLinkRestoresANukedFile(t *testing.T) {
+	p := file(t, "precious content")
+	b := fakebin.New(filepath.Join(t.TempDir(), "bin"))
+	b.Nuke = true
+	err := recycle.New(b).Move(p)
+	if !recycle.IsFatal(err) || recycle.WhyOf(err) != recycle.WhyAfterCheck || !strings.Contains(err.Error(), "restored") {
+		t.Fatalf("%v", err)
+	}
+	got, rerr := os.ReadFile(p)
+	if rerr != nil || string(got) != "precious content" {
+		t.Fatalf("the file was not restored: %v", rerr)
+	}
+	if h := holdFiles(t, filepath.Dir(p)); len(h) != 0 {
+		t.Fatalf("hold files left: %v", h)
+	}
+}
+
+func TestHoldLinkIsRemoved(t *testing.T) {
+	// A normal move.
+	p := file(t, "x")
+	b := fakebin.New(filepath.Join(t.TempDir(), "bin"))
+	if err := recycle.New(b).Move(p); err != nil {
+		t.Fatal(err)
+	}
+	if h := holdFiles(t, filepath.Dir(p)); len(h) != 0 {
+		t.Fatalf("hold files after a move: %v", h)
+	}
+	if got, err := os.ReadFile(b.Where(p)); err != nil || string(got) != "x" {
+		t.Fatalf("the file in the bin: %v", err)
+	}
+	// A failed move.
+	p = file(t, "y")
+	b.Refuse[env.Key(p)] = recycle.Keep(recycle.WhyInUse, errors.New("open"))
+	if err := recycle.New(b).Move(p); recycle.IsFatal(err) || recycle.WhyOf(err) != recycle.WhyInUse {
+		t.Fatalf("%v", err)
+	}
+	if h := holdFiles(t, filepath.Dir(p)); len(h) != 0 {
+		t.Fatalf("hold files after a failed move: %v", h)
+	}
+	// A bin that lies (the file stays): the run stops, and no hold file is left.
+	p = file(t, "z")
+	b.Lie = true
+	if err := recycle.New(b).Move(p); !recycle.IsFatal(err) {
+		t.Fatalf("%v", err)
+	}
+	if h := holdFiles(t, filepath.Dir(p)); len(h) != 0 {
+		t.Fatalf("hold files after a lie: %v", h)
 	}
 }

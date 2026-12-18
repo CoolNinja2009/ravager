@@ -11,6 +11,8 @@ package shell
 import (
 	"fmt"
 
+	"ravager/internal/env"
+
 	"ravager/internal/recycle"
 )
 
@@ -40,6 +42,7 @@ const (
 	// sherrors.h
 	hrUserCancelled    = 0x80270000 // COPYENGINE_E_USER_CANCELLED
 	hrSharingSrc       = 0x80270027 // COPYENGINE_E_SHARING_VIOLATION_SRC
+	hrSharingDest      = 0x80270028 // COPYENGINE_E_SHARING_VIOLATION_DEST (seen for a locked file in a folder)
 	hrRecycleForceNuke = 0x80270036 // COPYENGINE_E_RECYCLE_FORCE_NUKE
 	hrRecycleTooBig    = 0x80270037 // COPYENGINE_E_RECYCLE_SIZE_TOO_BIG
 	hrRecyclePathLong  = 0x80270038 // COPYENGINE_E_RECYCLE_PATH_TOO_LONG
@@ -63,10 +66,20 @@ func preDeleteAnswer(flags uint32) uint32 {
 	return eAbort
 }
 
+// insideTarget tells if the path that Windows announced is the target (a key) or inside it. An empty path
+// (Windows gave no file system path) is accepted: the flags still decide.
+func insideTarget(announced, target string) bool {
+	if announced == "" {
+		return true
+	}
+	k := env.Key(announced)
+	return k == target || env.Strictly(k, target)
+}
+
 // whyOfHR gives the why code of a failed delete.
 func whyOfHR(hr uint32) string {
 	switch hr {
-	case hrSharing, hrLock, hrSharingSrc:
+	case hrSharing, hrLock, hrSharingSrc, hrSharingDest:
 		return recycle.WhyInUse
 	case hrRecycleForceNuke, hrRecycleNoBin:
 		return recycle.WhyNoBin
@@ -79,3 +92,11 @@ func whyOfHR(hr uint32) string {
 }
 
 func hrErr(what string, hr uint32) error { return fmt.Errorf("%s: HRESULT 0x%08X", what, hr) }
+
+// smaller gives the smaller capacity. 0 means "not known yet".
+func smaller(have, c int64) int64 {
+	if have <= 0 || (c > 0 && c < have) {
+		return c
+	}
+	return have
+}

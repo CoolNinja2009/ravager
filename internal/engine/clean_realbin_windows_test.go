@@ -53,6 +53,9 @@ func TestCleanRealBin(t *testing.T) {
 	if c := res.items["Users/u/Downloads/LiveApp-Setup-2.3.1.exe"]; c.Result != out.ResultCleaned {
 		t.Errorf("installer: %+v", c)
 	}
+	if m, _ := filepath.Glob(filepath.Join(f.Root, `Users\u\Downloads\*.ravager-hold-*`)); len(m) != 0 {
+		t.Errorf("hold files left: %v", m)
+	}
 	after, err := os.ReadFile(f.PreciousFile)
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatalf("the precious file changed: %v", err)

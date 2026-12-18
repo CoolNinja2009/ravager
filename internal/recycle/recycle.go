@@ -14,6 +14,8 @@
 package recycle
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -39,6 +41,10 @@ const (
 	WhyPermanent = "permanent_delete"
 	// WhyPathTooLong: a path in the item is too long for the Recycle Bin.
 	WhyPathTooLong = "path_too_long"
+	// WhyNoHold: the hold link of a file (a hard link that keeps the data while the file moves) cannot be made.
+	WhyNoHold = "no_hold_link"
+	// WhyUnexpected: Windows announced an operation on another item, or an operation that is not a delete.
+	WhyUnexpected = "unexpected_item"
 	// WhyInUse: a process keeps a file of the item open.
 	WhyInUse = "in_use"
 	// WhyMoveFailed: the move failed for another reason. Error has the details.
@@ -136,6 +142,16 @@ type Mover struct {
 // New makes a mover for a bin.
 func New(b Bin) *Mover { return &Mover{Bin: b, Now: time.Now} }
 
+// Margin gives the space that must stay free in the bin after the move: 1 % of the capacity or 16 MiB, the
+// larger of the two. MaxCapacity is in megabytes, and Windows does not document its comparison.
+func Margin(capacity int64) int64 {
+	m := capacity / 100
+	if m < 16<<20 {
+		m = 16 << 20
+	}
+	return m
+}
+
 // Check runs the barriers before the move. size is the larger of the logical and the allocated size of the
 // item. It changes nothing. A dry run calls it too.
 func (m *Mover) Check(path string, size int64) error {
@@ -150,50 +166,117 @@ func (m *Mover) Check(path string, size int64) error {
 		return Keep(WhyNoBin, fmt.Errorf("the Recycle Bin of the volume deletes items immediately (%s)", v.Source))
 	case v.Capacity <= 0:
 		// For a file that is too large for the bin, Windows announces a recycle and then deletes the file
-		// permanently (DESIGN.md section 12, item 7). Only this barrier stops it, so it needs the capacity.
+		// permanently (DESIGN.md section 12, item 7). The barriers need the capacity.
 		return Keep(WhyBinUnknown, fmt.Errorf("the capacity of the Recycle Bin is not known (%s)", v.Source))
+	case v.Used < 0:
+		return Keep(WhyBinUnknown, fmt.Errorf("the used size of the Recycle Bin is not known (%s)", v.Source))
 	case size > v.Capacity:
 		return Keep(WhyTooLarge, fmt.Errorf("%d bytes, the bin takes %d bytes (%s)", size, v.Capacity, v.Source))
-	case v.Used >= 0 && size > v.Capacity-v.Used:
-		return Keep(WhyBinFull, fmt.Errorf("%d bytes, the bin has %d free bytes (%s)", size, v.Capacity-v.Used, v.Source))
+	}
+	if free := v.Capacity - v.Used - Margin(v.Capacity); size > free {
+		return Keep(WhyBinFull, fmt.Errorf("%d bytes, the bin has %d free bytes after a margin of %d bytes (%s)",
+			size, v.Capacity-v.Used, Margin(v.Capacity), v.Source))
 	}
 	return nil
 }
 
 // Move moves the item and runs the checks after the move. An error with Fatal set means that the result on
 // the disk is not the expected one: the caller must stop the complete run.
+//
+// For a regular file, Move first makes a hold link: a hard link to the file in the same folder. When the file
+// is gone after the move and the bin has no record of it (Windows deleted it permanently), the hold link still
+// has the data, and Move renames it back to the original name. The sink of the shell cannot stop the
+// permanent delete of a single file that is too large for the bin (DESIGN.md section 8).
 func (m *Mover) Move(path string) error {
 	now := time.Now
 	if m.Now != nil {
 		now = m.Now
 	}
+	fi, err := os.Lstat(env.Long(path))
+	if err != nil {
+		return Keep(WhyMoveFailed, err)
+	}
+	hold := ""
+	if fi.Mode().IsRegular() {
+		hold, err = makeHold(path)
+		if err != nil {
+			return Keep(WhyNoHold, err)
+		}
+	}
 	// The time of a record can be a little before the time here (other clocks, rounding).
 	since := now().Add(-2 * time.Second)
-	r, err := m.Bin.Move(path)
+	r, moveErr := m.Bin.Move(path)
 	_, statErr := os.Lstat(env.Long(path))
 	gone := errors.Is(statErr, os.ErrNotExist)
+	var result error
+	recorded := false
+	switch {
+	case statErr != nil && !gone:
+		result = Fatal(WhyAfterCheck, fmt.Errorf("cannot read the original path after the move: %w", statErr))
+	case moveErr != nil && IsFatal(moveErr):
+		result = moveErr
+	case moveErr != nil && gone:
+		// The bin refused the item, but the item is gone: maybe Windows deleted it.
+		result = Fatal(WhyAfterCheck, fmt.Errorf("the move failed (%v), but the item is gone", moveErr))
+	case moveErr != nil:
+		result = moveErr
+	case !gone:
+		result = Fatal(WhyAfterCheck, errors.New("the move reported success, but the item is still there"))
+	default:
+		ok, err := m.Bin.Record(path, r, since)
+		switch {
+		case err != nil:
+			result = Fatal(WhyAfterCheck, fmt.Errorf("cannot read the Recycle Bin: %w", err))
+		case !ok:
+			result = Fatal(WhyAfterCheck, errors.New("the item is gone, but the Recycle Bin has no record of it"))
+		default:
+			recorded = true
+		}
+	}
+	if hold == "" {
+		return result
+	}
 	if statErr != nil && !gone {
-		return Fatal(WhyAfterCheck, fmt.Errorf("cannot read the original path after the move: %w", statErr))
+		// The state of the file is not known: keep the hold link.
+		return Fatal(WhyAfterCheck, fmt.Errorf("%v. The hold link %s keeps the data", result, hold))
 	}
-	if err != nil {
-		if IsFatal(err) {
-			return err
+	return releaseHold(path, hold, gone, recorded, result)
+}
+
+// makeHold makes the hold link of a file: <name>.ravager-hold-<hex> in the same folder.
+func makeHold(path string) (string, error) {
+	b := make([]byte, 6)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	hold := path + ".ravager-hold-" + hex.EncodeToString(b)
+	if err := os.Link(env.Long(path), env.Long(hold)); err != nil {
+		return "", fmt.Errorf("cannot make the hold link %s: %w", hold, err)
+	}
+	return hold, nil
+}
+
+// releaseHold removes the hold link when the file is in the bin or still in its place. When the file is gone
+// and the bin has no record of it, it renames the hold link back to the original name.
+func releaseHold(path, hold string, gone, recorded bool, result error) error {
+	if !gone || recorded {
+		if err := os.Remove(env.Long(hold)); err != nil {
+			if result == nil {
+				result = Fatal(WhyAfterCheck, fmt.Errorf("the item is in the Recycle Bin, but the hold link %s cannot be removed: %w", hold, err))
+			}
 		}
-		if gone {
-			// The bin refused the item, but the item is gone: maybe Windows deleted it.
-			return Fatal(WhyAfterCheck, fmt.Errorf("the move failed (%v), but the item is gone", err))
-		}
-		return err
+		return result
 	}
-	if !gone {
-		return Fatal(WhyAfterCheck, errors.New("the move reported success, but the item is still there"))
+	if result == nil {
+		result = Fatal(WhyAfterCheck, errors.New("the item is gone without a record in the Recycle Bin"))
 	}
-	ok, err := m.Bin.Record(path, r, since)
-	if err != nil {
-		return Fatal(WhyAfterCheck, fmt.Errorf("cannot read the Recycle Bin: %w", err))
+	why := WhyOf(result)
+	var re *Error
+	if errors.As(result, &re) && re.Err != nil {
+		result = re.Err
 	}
-	if !ok {
-		return Fatal(WhyAfterCheck, errors.New("the item is gone, but the Recycle Bin has no record of it"))
+	if err := os.Rename(env.Long(hold), env.Long(path)); err != nil {
+		return Fatal(why, fmt.Errorf("%v. Ravager could not restore the file: the data is in %s (%v)", result, hold, err))
 	}
-	return nil
+	return Fatal(why, fmt.Errorf("%v. Ravager restored the file from its hold link", result))
 }

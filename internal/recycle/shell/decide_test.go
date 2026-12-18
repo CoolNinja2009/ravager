@@ -3,6 +3,8 @@ package shell
 import (
 	"testing"
 
+	"ravager/internal/env"
+
 	"ravager/internal/recycle"
 )
 
@@ -51,4 +53,18 @@ func TestNewPanicsInTests(t *testing.T) {
 		}
 	}()
 	New()
+}
+
+func TestInsideTarget(t *testing.T) {
+	target := env.Key(`C:\x\cache`)
+	for p, want := range map[string]bool{
+		``: true, `C:\x\cache`: true, `c:\X\Cache\sub\a`: true, `C:\x\cache2`: false, `C:\x`: false, `D:\other`: false,
+	} {
+		if got := insideTarget(p, target); got != want {
+			t.Errorf("%q: %v", p, got)
+		}
+	}
+	if smaller(0, 5) != 5 || smaller(5, 3) != 3 || smaller(3, 5) != 3 || smaller(5, 0) != 5 {
+		t.Error("smaller")
+	}
 }

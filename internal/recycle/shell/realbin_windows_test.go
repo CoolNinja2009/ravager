@@ -141,7 +141,8 @@ func TestRealBinTooLargeBarrier(t *testing.T) {
 //
 // The result on Windows 11 (2026-12-18): for a file, PreDeleteItem came with TSF_DELETE_RECYCLE_IF_POSSIBLE,
 // and Windows then deleted the file permanently (PostDeleteItem: psiNewlyCreated NULL). The sink cannot see
-// this before the delete. The test records the result of a file and of a folder that holds the file.
+// this before the delete. The hold link of the mover restores the file. For a folder and for a file with a
+// long path, the sink stops the delete.
 func TestRealBinTooLargeExperiment(t *testing.T) {
 	s := realBin(t)
 	if os.Getenv("RAVAGER_REAL_BIN_NUKE") != "1" {
@@ -168,11 +169,28 @@ func TestRealBinTooLargeExperiment(t *testing.T) {
 	}
 	longFile := filepath.Join(long, "deep.bin")
 	write(t, longFile, 100)
-	for _, p := range []string{file, dir, longFile} {
+	for _, p := range []string{dir, longFile} {
 		res, err := s.move(p)
 		_, statErr := os.Lstat(env.Long(p))
 		left, _ := os.ReadDir(dir)
 		t.Logf("%s: %+v err %v; exists: %v; files left in the folder: %d", filepath.Base(p), res, err, statErr == nil, len(left))
+		if statErr != nil {
+			t.Errorf("%s is gone", p)
+		}
+	}
+	// The single file: the barrier is not used, so Windows deletes the file permanently. The hold link of
+	// the mover must bring it back.
+	err = recycle.New(s).Move(file)
+	t.Logf("Move of the file: %v", err)
+	fi, statErr := os.Stat(file)
+	if statErr != nil || fi.Size() != size {
+		t.Fatalf("the file was not restored: %v", statErr)
+	}
+	if !recycle.IsFatal(err) || !strings.Contains(err.Error(), "restored") {
+		t.Fatalf("the error must be fatal and tell that the file was restored: %v", err)
+	}
+	if m, _ := filepath.Glob(filepath.Join(root, "*.ravager-hold-*")); len(m) != 0 {
+		t.Fatalf("hold files left: %v", m)
 	}
 }
 
