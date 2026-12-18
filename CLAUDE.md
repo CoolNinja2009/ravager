@@ -1,0 +1,40 @@
+# Claude guide to Ravager
+
+Ravager is a command-line disk cleaner in Go. Read `DESIGN.md` before you change code. It has the
+architecture, the output format, the safety rules and the sequence of the work.
+
+## Safety rules (these have priority over all other rules)
+
+- **Never run `ravager clean` on real folders of the owner during development.** Use a fixture folder only.
+  The reason: a bug can move real files of the owner to the Recycle Bin.
+- **Never let a test use the real user profile.** Each test sets a fake environment (`internal/env`).
+- Only `internal/recycle` can delete, move or rename a file of the user.
+- Ravager never deletes permanently, and it never follows a junction or a symbolic link.
+- A model can never put an item in the `safe` group. Only a rule or a detector can do this.
+- A real scan of the PC of the owner (`ravager scan`) only reads, and is permitted. Do not put its output in
+  git, because it contains personal folder names.
+
+## Build and test
+
+```powershell
+go build -o bin/ravager.exe ./cmd/ravager
+go vet ./...
+go test ./...
+```
+
+## Work rules
+
+- Fable does not write code (the owner pays for the tokens). Fable plans difficult designs only. Sonnet writes
+  the normal steps. Opus writes the steps that `DESIGN.md` marks as hard.
+- Commit each finished piece that builds and passes its tests. Do not push unless the owner asks.
+- Dependencies: the Go standard library, `golang.org/x/sys` and `gopkg.in/yaml.v3`. Ask the owner before you
+  add another dependency.
+- Write all English text (documents, comments, commit messages, the text of the tool) in ASD-STE100 Simplified
+  Technical English: short sentences, the active voice, one word for one meaning. Use "folder", not
+  "directory".
+- Keep this file and `DESIGN.md` correct when the code changes.
+
+## Map
+
+The map of the packages is in section 4 of `DESIGN.md`. `docs/research.md` has the sources of the rules and
+the licenses of other tools.
