@@ -214,6 +214,9 @@ func (w *walker) process(j job) {
 	d := Dir{Path: j.path, Entries: entries, Inherit: j.inherit}
 	for i := range entries {
 		e := &entries[i]
+		if e.Err == nil && !e.Reparse && IsSecretName(e.Name) {
+			d.Rec.Secrets++
+		}
 		switch {
 		case e.Err != nil:
 			w.skip(env.Join(j.path, e.Name), errWhy(e.Err), e.Err)

@@ -346,7 +346,7 @@ func (b *builder) seedRules() error {
 	if err := b.putAll(300*day, map[string]int{filepath.Join(la, "CrashDumps", "app.dmp"): 3000}); err != nil {
 		return err
 	}
-	b.expect(filepath.Join(la, "CrashDumps"), "safe", "leftover", "crash-dumps")
+	b.expect(filepath.Join(la, "CrashDumps"), "review", "leftover", "crash-dumps")
 	// Electron style caches in Roaming: a review group
 	app := filepath.Join(ap, "SlackLike")
 	for _, c := range []struct{ dir, rule string }{
@@ -413,7 +413,7 @@ func (b *builder) seedProjects() error {
 	if err := build(p("nodeproj", "node_modules"), "safe", "node", map[string]int{p("nodeproj", "node_modules", "left-pad", "index.js"): 300}); err != nil {
 		return err
 	}
-	if err := build(p("nodeproj", ".next"), "safe", "node", map[string]int{p("nodeproj", ".next", "cache", "x"): 400}); err != nil {
+	if err := build(p("nodeproj", ".next"), "safe", "node-framework-output", map[string]int{p("nodeproj", ".next", "cache", "x"): 400}); err != nil {
 		return err
 	}
 	for _, f := range []string{p("nodeactive", "package.json"), p("nodeactive", "index.js")} {

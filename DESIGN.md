@@ -51,12 +51,25 @@ Protected paths (version 1):
 - User work: Desktop, Documents, Pictures, Music, Videos and their contents, unless a project detector matches a
   regenerable folder of a project in them. In that case only that folder can be a candidate.
 - Secrets: `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, password stores, crypto wallets, browser profile data
-  that is not a cache (`Login Data`, `Cookies`, `Bookmarks`, `Local Storage`, `IndexedDB`).
+  that is not a cache (`Login Data`, `Cookies`, `Bookmarks`, `Local Storage`, `IndexedDB`), and key files
+  (`id_rsa*`, `id_ed25519*`, `*.pem`, `*.pfx`, `*.p12`, `*.kdbx`). The list is in `internal/scan/secret.go`.
+- **Content check.** The scanner counts the files and the folders with a secret name in the tree of a candidate.
+  When the count is not 0 and the candidate comes from a rule, the candidate is Protected with the reason
+  `contains_secret`. A candidate from a project detector does not get this check, because a package can have a name
+  such as `cookies`.
 - Game saves and virtual machine disks (`*.vhdx`, `*.vmdk`, `*.vdi`, `*.qcow2`).
 - Each `.git` folder. A folder that holds files that git tracks is not Protected: it is `review` with the reason
   `git_tracked` (section 6).
 - The memory, settings and credential files of AI tools (for example `.claude\*.json`, `CLAUDE.md`, `memory`).
-  The session logs of AI tools are `review`, not `safe`.
+  The AI roots are `.claude`, `.codex`, `.gemini`, `.cursor`, `.continue`, `.aider*` and `.ollama`. Below an AI root,
+  these names are Protected at any depth (reason `ai_config`): `config.toml`, `auth.lock`, `cap_sid`,
+  `.sandbox-secrets`, `installation_id`, `memories`, `memories_*`, `*.sqlite` and `*.sqlite-*`. `.ollama\models` is
+  allowed (a review rule uses it). The session logs of AI tools are `review`, not `safe`.
+- **Review-only folders.** A folder in this list can be offered only as `review`. The list has one entry:
+  `%LOCALAPPDATA%\pypoetry\Cache\virtualenvs` (it holds the virtual environments of projects). A strict parent of
+  such a folder is Protected (`contains_protected`), so `pypoetry\Cache` is never offered as a whole. The loader
+  refuses a `group: safe` rule on a review-only path. The engine sets the group to `review` and adds the reason
+  `review_only` for each candidate at or below the folder, whatever its rule or detector says.
 - The data folder of Ravager itself.
 
 ## 4. Architecture
@@ -129,7 +142,7 @@ user file `rules.d\*.yaml` in the data folder of Ravager can add rules. A user r
 path a candidate.
 
 ```yaml
-version: 2026.12.1
+version: 2026.12.2
 rules:
   - id: nvidia-shader-cache
     app: NVIDIA driver
@@ -141,6 +154,7 @@ rules:
       - '%LOCALAPPDATA%\NVIDIA\GLCache'
     running: []              # process names. If one runs, write blocked_by and do not clean
     min_age_days: 0          # optional. The newest write in the folder must be older than this
+    source: test:nvidia-shader-cache   # an https URL of a primary source, or test:<check-id>. See below
     note: The driver makes these files again when a game starts.
 projects:
   - id: rust-cargo
@@ -148,6 +162,7 @@ projects:
     marker: Cargo.toml       # a file that identifies the project folder. A text or a list. Wildcards are allowed
     dirs: [target]           # the regenerable folders next to the marker. Wildcards are allowed
     category: build
+    source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
   - id: cmake
     marker: CMakeLists.txt
     dirs: ['build*']
@@ -165,6 +180,14 @@ projects:
     category: build
 ```
 
+- **Source.** Each rule and each detector of the embedded pack has the key `source`. The loader refuses an
+  embedded rule without it. A source is an `https://` URL of a primary source (the documents or the source code of
+  the tool), or `test:<check-id>`. A check is a read-only look at a real PC. Its id is one line in
+  `internal/rules/pack/checks.txt`, and its row (path, what was found, verdict) is in `docs/checks.md`. A test
+  checks that both lists are equal. A user file in `rules.d` can leave the source out. Ravager does not copy data
+  from BleachBit or winapp2.ini. The marker table of kondo is in `NOTICE.md`.
+- When two patterns name the same folder, the pattern without a wildcard in its last name wins (so
+  `%TEMP%\NuGetScratch` is not taken by `%TEMP%\*`). A rule matches folders only, never a loose file.
 - A path can use environment variables and the wildcards `*` and `?` in one path segment. `**` is not allowed.
 - The loader refuses a pack with an unknown key, a relative path, a path that is Protected, a duplicate `id`,
   a version that differs between the files of the pack, or an `under` that names no project.
@@ -196,7 +219,7 @@ projects:
 error. The format has the version number `"v":1`. A change that breaks a reader needs a new number.
 
 ```json
-{"v":1,"type":"hello","tool":"ravager","version":"0.1.0","rules":"2026.12.1","models":"none"}
+{"v":1,"type":"hello","tool":"ravager","version":"0.1.0","rules":"2026.12.2","models":"none"}
 {"v":1,"type":"progress","dirs":1200,"files":48211,"bytes":9120331222,"path":"C:\\Users\\u\\AppData"}
 {"v":1,"type":"candidate","id":"c1","path":"C:\\Users\\u\\AppData\\Local\\NVIDIA\\DXCache","kind":"dir",
  "size":734003200,"files":812,"group":"safe","category":"shader","app":"NVIDIA driver","rule":"nvidia-dxcache",
@@ -213,8 +236,13 @@ error. The format has the version number `"v":1`. A change that breaks a reader 
 
 - `id` is stable for one path: "c" and the first 12 hex digits of the SHA-256 of the normalised path (lower case,
   no `\\?\` prefix). A host uses it in `clean --from`. Paths in the output never have the prefix `\\?\`.
+- `project` is optional. A candidate from a project detector has the project folder in it (the folder with the
+  marker). Candidates from a rule have no `project`. This is a compatible addition, so the format stays version 1.
+- The table for people has one line for each project: the project folder, the number of folders, the total size
+  and the most cautious group (`review` before `safe`). A candidate with no project has one line. The JSON output
+  has one line for each candidate.
 - `reasons` start with the source (`rule` or `detector`), then `regenerable`, then codes such as `project:<id>`,
-  `marker:<file>`, `proof:<file>`, `git_tracked`, `git_untracked`, `git_unknown`, `project_active` and
+  `marker:<file>`, `proof:<file>`, `git_tracked`, `git_untracked`, `git_unknown`, `project_active`, `review_only` and
   `age_days:<n>`.
 - `reasons` are codes for programs. `text` is one or two sentences for people, in plain English.
 - When no model is loaded, `score_safe` and `score_want` come from the rules: see section 9.
@@ -227,8 +255,8 @@ each name of a hard link, so `size` can be too large. Phase 2 (step 4) corrects 
 `explain --json` writes one line: `{"v":1,"type":"explain","path":...,"exists":...,"candidate":...,"protected":...,
 "why":...,"item":{...}}`. The `item` has the fields of a candidate line. `why` is a code: `missing`, `reparse`,
 `no_rule`, `empty`, `too_new` or a Protected code (`root`, `system`, `user_work`, `contains_protected`, `secret`,
-`game_save`, `vm_disk`, `git`, `ai_config`, `own_data`). `rules --json` writes a `rules` line, then a `rule` line for
-each rule and a `detector` line for each project detector.
+`contains_secret`, `game_save`, `vm_disk`, `git`, `ai_config`, `own_data`). `rules --json` writes a `rules` line, then a `rule` line for
+each rule and a `detector` line for each project detector. These lines have the field `source`.
 
 Commands:
 
@@ -350,9 +378,9 @@ candidate.
 
 | Step | Content | Difficulty |
 |---|---|---|
-| 1 | The module, `env`, `out`, the scanner (phase 1), `protect`, the fixture maker, `scan --json` | normal |
-| 2 | The rule pack loader and the first rules. The project detectors. `rules`, `explain` | normal |
-| 3 | The research note becomes rules: shader, app, browser, package manager and AI tool locations | normal |
+| 1 | The module, `env`, `out`, the scanner (phase 1), `protect`, the fixture maker, `scan --json` | normal. Done |
+| 2 | The rule pack loader and the first rules. The project detectors. `rules`, `explain` | normal. Done |
+| 3 | The research note becomes rules: shader, app, browser, package manager and AI tool locations | normal. Done (2026-12-18) |
 | 4 | Phase 2 sizes (hard links, allocated size). Installed apps, orphans, staleness, `blocked_by` | hard |
 | 5 | `clean` with the Recycle Bin, the re-checks and the junction test | hard |
 | 6 | `train/`: the label generator, the network, the trees, the export. Go inference and the parity test | hard |
@@ -370,11 +398,11 @@ step that must do it.
 
 | # | Item | Step |
 |---|---|---|
-| 1 | **Content check for rule candidates.** The Protected check looks at the names in the path of a candidate, not at what the folder holds. A user rule for a complete browser profile can thus offer `Login Data`. The scanner must count entries with a secret name in the tree of a candidate (the names of section 3, and `id_rsa*`, `id_ed25519*`, `*.pem`, `*.pfx`, `*.p12`, `*.kdbx`). If the count is not 0, a candidate from a rule is Protected with the reason `contains_secret`. This does not apply to a project folder, because a package can have a name such as `cookies` | 3 |
-| 2 | **Only confirmed paths become rules.** Each rule of the embedded pack gets the key `source` (a URL of a primary source, or `test:` and the name of a check on a real installation). The loader refuses an embedded rule that has no `source`. Many paths in the research note have the mark "not confirmed" | 3 |
-| 3 | **Protected additions.** `%USERPROFILE%\.ollama` (it has a private key), the state files of `%USERPROFILE%\.codex`, and the `virtualenvs` folder inside the Poetry cache (it has the environments of projects: `review`, never `safe`) | 3 |
-| 4 | **Too many small candidates.** One profile gave 1,248 `__pycache__` candidates. Add the field `project` (the project folder) to a candidate from a detector. The table for people shows one line for each project. A host can group in the same way | 3 |
-| 5 | **Licenses.** We write the rule pack from primary sources. Do not copy from BleachBit (GPL-3.0) or winapp2.ini (CC BY-SA 4.0). The marker table of kondo (MIT) can be used with a notice | 3 |
+| 1 | **Content check for rule candidates.** The Protected check looks at the names in the path of a candidate, not at what the folder holds. A user rule for a complete browser profile can thus offer `Login Data`. The scanner must count entries with a secret name in the tree of a candidate (the names of section 3, and `id_rsa*`, `id_ed25519*`, `*.pem`, `*.pfx`, `*.p12`, `*.kdbx`). If the count is not 0, a candidate from a rule is Protected with the reason `contains_secret`. This does not apply to a project folder, because a package can have a name such as `cookies` | 3 (done 2026-12-18) |
+| 2 | **Only confirmed paths become rules.** Each rule of the embedded pack gets the key `source` (a URL of a primary source, or `test:` and the name of a check on a real installation). The loader refuses an embedded rule that has no `source`. Many paths in the research note have the mark "not confirmed" | 3 (done 2026-12-18) |
+| 3 | **Protected additions.** `%USERPROFILE%\.ollama` (it has a private key), the state files of `%USERPROFILE%\.codex`, and the `virtualenvs` folder inside the Poetry cache (it has the environments of projects: `review`, never `safe`) | 3 (done 2026-12-18) |
+| 4 | **Too many small candidates.** One profile gave 1,248 `__pycache__` candidates. Add the field `project` (the project folder) to a candidate from a detector. The table for people shows one line for each project. A host can group in the same way | 3 (done 2026-12-18) |
+| 5 | **Licenses.** We write the rule pack from primary sources. Do not copy from BleachBit (GPL-3.0) or winapp2.ini (CC BY-SA 4.0). The marker table of kondo (MIT) can be used with a notice | 3 (done 2026-12-18) |
 | 6 | **Shader caches are large and in use.** On the reference PC, `D3DSCache` and the NVIDIA `DXCache` have 31 GiB together, with writes on the same day. `blocked_by` must work before `clean` exists. The sizes can be larger than the space on the disk if files are sparse: phase 2 must use the allocated size | 4 |
 | 7 | **The Recycle Bin and very large folders.** A move of a folder with 100,000 files to the Recycle Bin is slow, and Windows can delete an item permanently when it is too large for the bin (not confirmed). Test this in a fixture before `internal/recycle` is written. `clean` must refuse an item that Windows would delete permanently. An alternative is a quarantine folder on the same volume (a rename, which is fast). The owner must decide if `safe` items can be deleted permanently after a retention time | 5 |
 | 8 | **Scan scope.** Without paths, the project walk reads the profile only, and it does not go into a Documents folder that is a reparse point (OneDrive). Add `--all-drives`, and follow a known-folder redirect when Windows itself gives the target as the known folder | 4 |

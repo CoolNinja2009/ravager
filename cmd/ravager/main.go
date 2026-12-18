@@ -234,17 +234,20 @@ func cmdRules(a args, p *rules.Pack, w io.Writer) int {
 		j.Line(out.RulesHead{Head: out.NewHead("rules"), Rules: p.Version, RuleCount: len(p.Rules), Detectors: len(p.Projects)})
 		for _, r := range p.Rules {
 			j.Line(out.RuleLine{Head: out.NewHead("rule"), ID: r.ID, App: r.App, Category: r.Category, Group: r.Group,
-				Regenerable: r.Regenerable, Paths: nonNil(r.Paths), Running: nonNil(r.Running), MinAgeDays: r.MinAgeDays, Note: r.Note})
+				Regenerable: r.Regenerable, Paths: nonNil(r.Paths), Running: nonNil(r.Running), MinAgeDays: r.MinAgeDays, Note: r.Note, Source: r.Source})
 		}
 		for _, d := range p.Projects {
 			j.Line(out.DetectorLine{Head: out.NewHead("detector"), ID: d.ID, App: d.App, Category: d.Category, Group: d.Group,
-				Markers: nonNil(d.Marker), Dirs: nonNil(d.Dirs), Deep: nonNil(d.Deep), Proof: d.Proof, Under: d.Under, Note: d.Note})
+				Markers: nonNil(d.Marker), Dirs: nonNil(d.Dirs), Deep: nonNil(d.Deep), Proof: d.Proof, Under: d.Under, Note: d.Note, Source: d.Source})
 		}
 		return exitOK
 	}
 	fmt.Fprintf(w, "Rule pack %s: %d rules, %d detectors\n\nRULES\n", p.Version, len(p.Rules), len(p.Projects))
 	for _, r := range p.Rules {
 		fmt.Fprintf(w, "  %-22s %-9s %-7s %s\n", r.ID, r.Category, r.Group, strings.Join(r.Paths, "  "))
+		if r.Source != "" {
+			fmt.Fprintf(w, "      source: %s\n", r.Source)
+		}
 	}
 	fmt.Fprintf(w, "\nDETECTORS\n")
 	for _, d := range p.Projects {
@@ -256,6 +259,9 @@ func cmdRules(a args, p *rules.Pack, w io.Writer) int {
 			extra += " under=" + d.Under
 		}
 		fmt.Fprintf(w, "  %-18s marker %-40s dirs %s%s\n", d.ID, strings.Join(d.Marker, ","), strings.Join(append(append([]string{}, d.Dirs...), d.Deep...), ","), extra)
+		if d.Source != "" {
+			fmt.Fprintf(w, "      source: %s\n", d.Source)
+		}
 	}
 	return exitOK
 }

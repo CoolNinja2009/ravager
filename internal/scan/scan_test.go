@@ -237,3 +237,25 @@ func TestNewestWriteStopsEarly(t *testing.T) {
 		t.Fatalf("newest = %v err = %v", n, err)
 	}
 }
+
+func TestSecretNamesAreCounted(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "a", "Login Data"), 10)
+	write(t, filepath.Join(root, "a", ".ssh", "known_hosts"), 10)
+	write(t, filepath.Join(root, "b", "SERVER.PEM"), 10)
+	write(t, filepath.Join(root, "b", "id_rsa.pub"), 10)
+	write(t, filepath.Join(root, "b", "plain.txt"), 10)
+	rec, err := Measure(context.Background(), root, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Secrets != 4 {
+		t.Fatalf("secrets = %d", rec.Secrets)
+	}
+	for name, want := range map[string]bool{"Cookies": true, "cookies-journal": true, "x.p12": true, "My.KDBX": true,
+		"id_ed25519": true, "Local Storage": true, "notes.txt": false, "cookie.txt": false, "key.pem.txt": false} {
+		if IsSecretName(name) != want {
+			t.Errorf("IsSecretName(%q) = %v", name, !want)
+		}
+	}
+}

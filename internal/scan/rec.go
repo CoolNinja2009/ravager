@@ -52,12 +52,14 @@ func IsVMDiskName(name string) bool {
 // Rec is the compact record of a folder. It never has one entry for each file: only totals and a small
 // sample of names.
 type Rec struct {
-	Size   int64 // bytes of the files (online-only files count 0)
-	Files  int64
-	Dirs   int64 // sub folders
-	Newest time.Time
-	Ext    [NumGroups]int64
-	Sample []string // at most SampleMax file names
+	Size  int64 // bytes of the files (online-only files count 0)
+	Files int64
+	Dirs  int64 // sub folders
+	// Secrets counts the files and the folders in this folder with a secret name (see IsSecretName).
+	Secrets int64
+	Newest  time.Time
+	Ext     [NumGroups]int64
+	Sample  []string // at most SampleMax file names
 }
 
 // AddFile adds one file to the record.
@@ -78,6 +80,7 @@ func (r *Rec) Merge(o *Rec) {
 	r.Size += o.Size
 	r.Files += o.Files
 	r.Dirs += o.Dirs
+	r.Secrets += o.Secrets
 	if o.Newest.After(r.Newest) {
 		r.Newest = o.Newest
 	}

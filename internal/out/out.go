@@ -60,6 +60,8 @@ type Detail struct {
 	ScoreSafe   float64  `json:"score_safe"`
 	ScoreWant   float64  `json:"score_want"`
 	BlockedBy   []string `json:"blocked_by"`
+	// Project is the project folder (the folder with the marker) of a candidate from a project detector.
+	Project string `json:"project,omitempty"`
 }
 
 // Candidate is one item that the user can get back.
@@ -109,6 +111,7 @@ type RuleLine struct {
 	Running     []string `json:"running"`
 	MinAgeDays  int      `json:"min_age_days"`
 	Note        string   `json:"note"`
+	Source      string   `json:"source"`
 }
 
 // DetectorLine describes one project detector.
@@ -124,6 +127,7 @@ type DetectorLine struct {
 	Proof    string   `json:"proof"`
 	Under    string   `json:"under"`
 	Note     string   `json:"note"`
+	Source   string   `json:"source"`
 }
 
 // RulesHead is the first line of the output of the rules command.
@@ -249,11 +253,12 @@ func (t *Table) Skipped(s Skipped) {
 func (t *Table) Done(d Done) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	sort.SliceStable(t.items, func(i, k int) bool { return t.items[i].Size > t.items[k].Size })
+	rows := t.rows()
+	sort.SliceStable(rows, func(i, k int) bool { return rows[i].size > rows[k].size })
 	tw := tabwriter.NewWriter(t.w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "SIZE\tGROUP\tCATEGORY\tRULE\tPATH")
-	for _, c := range t.items {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", HumanSize(c.Size), c.Group, c.Category, c.Rule, env.Short(c.Path))
+	for _, r := range rows {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", HumanSize(r.size), r.group, r.category, r.rule, r.path)
 	}
 	tw.Flush()
 	fmt.Fprintf(t.w, "\n%d items. Safe: %s. Review: %s. Time: %.1f s.\n", d.Candidates,
@@ -261,6 +266,45 @@ func (t *Table) Done(d Done) {
 	if d.Skipped > 0 {
 		fmt.Fprintf(t.errw, "%d folders were not read. Use --json to see which.\n", d.Skipped)
 	}
+}
+
+type row struct {
+	size                        int64
+	group, category, rule, path string
+}
+
+// rows makes one row for each candidate. Candidates of one project make one row: the project folder, the
+// number of folders, the total size and the most cautious group (review is more cautious than safe).
+func (t *Table) rows() []row {
+	var rows []row
+	byProject := map[string]int{}
+	count := map[string]int{}
+	for _, c := range t.items {
+		if c.Project == "" {
+			rows = append(rows, row{c.Size, c.Group, c.Category, c.Rule, env.Short(c.Path)})
+			continue
+		}
+		k := env.Key(c.Project)
+		i, ok := byProject[k]
+		if !ok {
+			byProject[k] = len(rows)
+			rows = append(rows, row{0, c.Group, c.Category, "", env.Short(c.Project)})
+			i = len(rows) - 1
+		}
+		count[k]++
+		rows[i].size += c.Size
+		if c.Group == "review" {
+			rows[i].group = "review"
+		}
+	}
+	for k, i := range byProject {
+		if count[k] == 1 {
+			rows[i].rule = "1 folder"
+		} else {
+			rows[i].rule = fmt.Sprintf("%d folders", count[k])
+		}
+	}
+	return rows
 }
 
 // HumanSize writes a size in bytes in a short form.

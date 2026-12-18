@@ -32,6 +32,7 @@ const (
 	WhyGit       = "git"
 	WhyAIConfig  = "ai_config"
 	WhyOwnData   = "own_data"
+	WhySecretIn  = "contains_secret"
 	WhyBadOrigin = "unknown_origin"
 )
 
@@ -44,6 +45,7 @@ type Result struct {
 // Content tells what a candidate folder holds. It comes from the record of the scanner.
 type Content struct {
 	VMDisks int64 // the number of virtual machine disk files in the tree
+	Secrets int64 // the number of files and folders with a secret name in the tree
 }
 
 // Guard checks paths against the Protected list of DESIGN.md section 3.
@@ -52,6 +54,8 @@ type Guard struct {
 	trees    []string // keys of folders that are Protected with all that they hold
 	userWork []string // keys of the folders of user work
 	own      string
+	// reviewOnly has keys of folders that can be offered only as review.
+	reviewOnly []string
 }
 
 // New makes the guard for an environment.
@@ -74,22 +78,20 @@ func New(e env.Env) *Guard {
 	if p := e.Folder(env.DataDir); p != "" {
 		g.own = env.Key(p)
 	}
+	// The virtual environments of Poetry are inside its cache folder.
+	if p := e.Folder(env.LocalAppData); p != "" {
+		g.reviewOnly = append(g.reviewOnly, env.Key(p+`\pypoetry\Cache\virtualenvs`))
+	}
 	return g
-}
-
-var secretNames = []string{
-	".ssh", ".gnupg", ".aws", ".azure", ".kube",
-	// password stores
-	"keepass*", "*.kdbx", "*.kdb", "bitwarden*", "1password*", "lastpass*", "dashlane*",
-	// crypto wallets
-	"wallet.dat", "*.wallet", "wallets", "exodus*", "electrum*", "monero*", "bitcoin", "ethereum",
-	// browser profile data that is not a cache
-	"login data*", "cookies*", "bookmarks*", "local storage", "indexeddb", "web data*",
 }
 
 var gameSaveNames = []string{"saved games", "my games", "savedgames", "savegames"}
 
-var aiRoots = []string{".claude", ".codex", ".gemini", ".cursor", ".continue", ".aider*"}
+var aiRoots = []string{".claude", ".codex", ".gemini", ".cursor", ".continue", ".aider*", ".ollama"}
+
+// aiStateNames are names that are Protected at any depth below an AI root: credentials, memory and state.
+var aiStateNames = []string{"config.toml", "auth.lock", "cap_sid", ".sandbox-secrets", "installation_id",
+	"memories", "memories_*", "*.sqlite", "*.sqlite-*"}
 
 var aiFiles = []string{"claude.md", "agents.md", "gemini.md", ".claude.json", "settings.json", "settings.local.json",
 	".credentials.json", "credentials.json", "auth.json"}
@@ -97,6 +99,17 @@ var aiFiles = []string{"claude.md", "agents.md", "gemini.md", ".claude.json", "s
 func matchAny(patterns []string, name string) bool {
 	for _, p := range patterns {
 		if env.MatchName(p, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// ReviewOnly tells if a path is at or below a folder that can be offered only as review.
+func (g *Guard) ReviewOnly(path string) bool {
+	k := env.Key(path)
+	for _, r := range g.reviewOnly {
+		if k == r || env.Strictly(k, r) {
 			return true
 		}
 	}
@@ -144,8 +157,16 @@ func (g *Guard) Check(path string, o Origin, c Content) Result {
 	if g.own != "" && env.Strictly(g.own, k) {
 		return Result{true, WhyContains}
 	}
+	for _, r := range g.reviewOnly {
+		if env.Strictly(r, k) {
+			return Result{true, WhyContains}
+		}
+	}
 	if why := checkNames(lowerAll(env.Segments(k))); why != "" {
 		return Result{true, why}
+	}
+	if o == FromRule && c.Secrets > 0 {
+		return Result{true, WhySecretIn}
 	}
 	if c.VMDisks > 0 || scan.IsVMDiskName(filepath.Base(k)) {
 		return Result{true, WhyVMDisk}
@@ -160,7 +181,7 @@ func checkNames(segs []string) string {
 		switch {
 		case s == ".git":
 			return WhyGit
-		case matchAny(secretNames, s):
+		case scan.IsSecretName(s):
 			return WhySecret
 		case matchAny(gameSaveNames, s):
 			return WhyGameSave
@@ -179,7 +200,7 @@ func checkNames(segs []string) string {
 		}
 		if aiAt >= 0 {
 			for _, s := range segs[aiAt+1:] {
-				if s == "memory" {
+				if s == "memory" || matchAny(aiStateNames, s) {
 					return WhyAIConfig
 				}
 			}

@@ -1,5 +1,6 @@
 # Download caches of package managers and compilers. The tool downloads or builds the data again.
-version: 2026.12.1
+# A review rule is a cache that is large to get again, or that holds data that the user made.
+version: 2026.12.2
 rules:
   - id: npm-cache
     app: npm
@@ -8,6 +9,7 @@ rules:
     regenerable: true
     paths:
       - '%LOCALAPPDATA%\npm-cache\_cacache'
+    source: https://docs.npmjs.com/cli/v10/commands/npm-cache
     note: npm downloads the packages again when a project needs them.
   - id: pip-cache
     app: pip
@@ -16,6 +18,7 @@ rules:
     regenerable: true
     paths:
       - '%LOCALAPPDATA%\pip\Cache'
+    source: https://pip.pypa.io/en/stable/topics/caching/
     note: pip downloads the packages again when a project needs them.
   - id: uv-cache
     app: uv
@@ -24,6 +27,7 @@ rules:
     regenerable: true
     paths:
       - '%LOCALAPPDATA%\uv\cache'
+    source: https://docs.astral.sh/uv/concepts/cache/
     note: uv downloads the packages again when a project needs them.
   - id: nuget-v3-cache
     app: NuGet
@@ -32,7 +36,38 @@ rules:
     regenerable: true
     paths:
       - '%LOCALAPPDATA%\NuGet\v3-cache'
+    source: https://learn.microsoft.com/en-us/nuget/consume-packages/managing-the-global-packages-and-cache-folders
     note: NuGet downloads the metadata again when a project needs it.
+  - id: nuget-global-packages
+    app: NuGet
+    category: pkgcache
+    group: safe
+    regenerable: true
+    paths:
+      - '%USERPROFILE%\.nuget\packages'
+    running: [dotnet.exe, devenv.exe, MSBuild.exe]
+    source: https://learn.microsoft.com/en-us/nuget/consume-packages/managing-the-global-packages-and-cache-folders
+    note: NuGet downloads the packages again at the next restore. Close Visual Studio first.
+  - id: nuget-scratch
+    app: NuGet
+    category: pkgcache
+    group: safe
+    regenerable: true
+    paths:
+      - '%TEMP%\NuGetScratch'
+    running: [dotnet.exe, devenv.exe, MSBuild.exe]
+    source: https://learn.microsoft.com/en-us/nuget/consume-packages/managing-the-global-packages-and-cache-folders
+    note: NuGet keeps temporary files and locks here. Do not clean while a restore runs.
+  - id: nuget-plugins-cache
+    app: NuGet
+    category: pkgcache
+    group: safe
+    regenerable: true
+    paths:
+      - '%LOCALAPPDATA%\NuGet\plugins-cache'
+    running: [dotnet.exe, devenv.exe, MSBuild.exe]
+    source: https://learn.microsoft.com/en-us/nuget/consume-packages/managing-the-global-packages-and-cache-folders
+    note: NuGet makes the plugin cache again when it needs it.
   - id: go-build-cache
     app: Go
     category: pkgcache
@@ -40,4 +75,174 @@ rules:
     regenerable: true
     paths:
       - '%LOCALAPPDATA%\go-build'
+    source: https://pkg.go.dev/cmd/go
     note: The Go compiler builds the packages again when a project needs them.
+  - id: go-module-cache
+    app: Go
+    category: pkgcache
+    group: review
+    regenerable: true
+    paths:
+      - '%USERPROFILE%\go\pkg\mod'
+    source: https://pkg.go.dev/cmd/go
+    note: Downloaded modules. The files are read-only, so a plain delete can fail. Use the command go clean -modcache.
+  - id: bun-cache
+    app: Bun
+    category: pkgcache
+    group: safe
+    regenerable: true
+    paths:
+      - '%USERPROFILE%\.bun\install\cache'
+    source: https://bun.sh/docs/install/cache
+    note: Bun downloads the packages again when a project needs them.
+  - id: cargo-registry-src
+    app: Cargo
+    category: pkgcache
+    group: safe
+    regenerable: true
+    paths:
+      - '%USERPROFILE%\.cargo\registry\src'
+    running: [cargo.exe, rustc.exe]
+    source: https://doc.rust-lang.org/cargo/guide/cargo-home.html
+    note: Cargo unpacks the crates again from registry\cache.
+  - id: cargo-git-checkouts
+    app: Cargo
+    category: pkgcache
+    group: safe
+    regenerable: true
+    paths:
+      - '%USERPROFILE%\.cargo\git\checkouts'
+    running: [cargo.exe, rustc.exe]
+    source: https://doc.rust-lang.org/cargo/guide/cargo-home.html
+    note: Cargo makes the checkouts again from git\db.
+  - id: cargo-registry-cache
+    app: Cargo
+    category: pkgcache
+    group: review
+    regenerable: true
+    paths:
+      - '%USERPROFILE%\.cargo\registry\cache'
+    running: [cargo.exe, rustc.exe]
+    source: https://doc.rust-lang.org/cargo/guide/cargo-home.html
+    note: Downloaded crates. A build with no network needs them.
+  - id: cargo-registry-index
+    app: Cargo
+    category: pkgcache
+    group: review
+    regenerable: true
+    paths:
+      - '%USERPROFILE%\.cargo\registry\index'
+    running: [cargo.exe, rustc.exe]
+    source: https://doc.rust-lang.org/cargo/guide/cargo-home.html
+    note: The index of the crate registry. Cargo downloads it again, but this needs the network.
+  - id: cargo-git-db
+    app: Cargo
+    category: pkgcache
+    group: review
+    regenerable: true
+    paths:
+      - '%USERPROFILE%\.cargo\git\db'
+    running: [cargo.exe, rustc.exe]
+    source: https://doc.rust-lang.org/cargo/guide/cargo-home.html
+    note: Git databases of dependencies. Cargo fetches them again, but this needs the network.
+  - id: gradle-caches
+    app: Gradle
+    category: pkgcache
+    group: safe
+    regenerable: true
+    paths:
+      - '%USERPROFILE%\.gradle\caches'
+    source: https://docs.gradle.org/current/userguide/directory_layout.html
+    note: Gradle downloads and builds this data again. The first build is slow. A Gradle daemon can hold the files, so run gradle --stop first.
+  - id: gradle-wrapper-dists
+    app: Gradle
+    category: pkgcache
+    group: review
+    regenerable: true
+    paths:
+      - '%USERPROFILE%\.gradle\wrapper\dists'
+    source: https://docs.gradle.org/current/userguide/directory_layout.html
+    note: Downloaded Gradle distributions. They are large. Gradle removes the ones that it no longer uses.
+  - id: gradle-daemon
+    app: Gradle
+    category: pkgcache
+    group: review
+    regenerable: false
+    paths:
+      - '%USERPROFILE%\.gradle\daemon'
+    source: https://docs.gradle.org/current/userguide/directory_layout.html
+    note: Logs and the registry of Gradle daemons. Run gradle --stop first.
+  - id: gradle-jdks
+    app: Gradle
+    category: pkgcache
+    group: review
+    regenerable: true
+    paths:
+      - '%USERPROFILE%\.gradle\jdks'
+    source: https://docs.gradle.org/current/userguide/directory_layout.html
+    note: JDKs that the toolchains of Gradle downloaded. Gradle downloads them again.
+  - id: maven-repository
+    app: Maven
+    category: pkgcache
+    group: review
+    regenerable: false
+    paths:
+      - '%USERPROFILE%\.m2\repository'
+    source: https://maven.apache.org/settings.html
+    note: The local repository of Maven. It holds artifacts that mvn install made, and nothing makes these again.
+  - id: playwright-browsers
+    app: Playwright
+    category: pkgcache
+    group: safe
+    regenerable: true
+    paths:
+      - '%LOCALAPPDATA%\ms-playwright'
+    source: https://playwright.dev/docs/browsers
+    note: Browsers that Playwright downloaded. It downloads them again. The files are large.
+  - id: puppeteer-browsers
+    app: Puppeteer
+    category: pkgcache
+    group: safe
+    regenerable: true
+    paths:
+      - '%USERPROFILE%\.cache\puppeteer'
+    source: https://pptr.dev/guides/configuration
+    note: Browsers that Puppeteer downloaded. It downloads them again. The files are large.
+  - id: vcpkg-archives
+    app: vcpkg
+    category: pkgcache
+    group: review
+    regenerable: true
+    paths:
+      - '%LOCALAPPDATA%\vcpkg\archives'
+      - '%APPDATA%\vcpkg\archives'
+    source: https://learn.microsoft.com/en-us/vcpkg/users/binarycaching
+    note: The binary cache of vcpkg. A rebuild from source takes a long time.
+  - id: ccache
+    app: ccache
+    category: pkgcache
+    group: safe
+    regenerable: true
+    paths:
+      - '%LOCALAPPDATA%\ccache'
+      - '%USERPROFILE%\.ccache'
+    source: https://ccache.dev/manual/latest.html
+    note: ccache builds the objects again. The next build is slow.
+  - id: poetry-virtualenvs
+    app: Poetry
+    category: pkgcache
+    group: review
+    regenerable: false
+    paths:
+      - '%LOCALAPPDATA%\pypoetry\Cache\virtualenvs'
+    source: https://python-poetry.org/docs/configuration/
+    note: The virtual environments of projects. They are in the cache folder of Poetry. Offer this folder only as review. Poetry can make them again from poetry.lock, but this takes time.
+  - id: jetbrains-logs
+    app: JetBrains
+    category: leftover
+    group: review
+    regenerable: false
+    paths:
+      - '%LOCALAPPDATA%\JetBrains\*\log'
+    source: https://www.jetbrains.com/help/idea/directories-used-by-the-ide-to-store-settings-caches-plugins-and-logs.html
+    note: Logs of the IDE. Nothing makes old logs again.

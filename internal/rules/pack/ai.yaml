@@ -1,0 +1,96 @@
+# Data of AI tools. A session log, a model or a download is review, never safe, unless the tool makes it again.
+# Memory, settings and credentials of AI tools are Protected (see internal/protect). No rule names them.
+version: 2026.12.2
+rules:
+  - id: hf-hub-repos
+    app: Hugging Face
+    category: ai
+    group: review
+    regenerable: false
+    paths:
+      - '%USERPROFILE%\.cache\huggingface\hub\models--*'
+      - '%USERPROFILE%\.cache\huggingface\hub\datasets--*'
+      - '%USERPROFILE%\.cache\huggingface\hub\spaces--*'
+    source: https://huggingface.co/docs/huggingface_hub/guides/manage-cache
+    note: One downloaded repo. A gated or private repo can need a token to get it again. Offer the whole repo folder only. The tool has its own command, hf cache rm. The variable HF_HOME can move the cache.
+  - id: hf-xet-cache
+    app: Hugging Face
+    category: ai
+    group: safe
+    regenerable: true
+    paths:
+      - '%USERPROFILE%\.cache\huggingface\xet'
+    source: https://huggingface.co/docs/huggingface_hub/guides/manage-cache
+    note: The Xet cache is for uploads. The documents say to remove this folder to get the space back.
+  - id: ollama-models
+    app: Ollama
+    category: ai
+    group: review
+    regenerable: false
+    paths:
+      - '%USERPROFILE%\.ollama\models'
+    source: https://docs.ollama.com/faq
+    note: Downloaded models. They are large. A partial delete breaks a model. The variable OLLAMA_MODELS can move this folder.
+  - id: claude-shell-snapshots
+    app: Claude Code
+    category: ai
+    group: safe
+    regenerable: true
+    paths:
+      - '%USERPROFILE%\.claude\shell-snapshots'
+    running: [claude.exe]
+    source: https://code.claude.com/docs/en/claude-directory
+    note: Claude Code removes these files when it exits. A crash leaves them.
+  - id: claude-legacy
+    app: Claude Code
+    category: ai
+    group: safe
+    regenerable: true
+    paths:
+      - '%USERPROFILE%\.claude\todos'
+      - '%USERPROFILE%\.claude\statsig'
+      - '%USERPROFILE%\.claude\logs'
+    running: [claude.exe]
+    source: https://code.claude.com/docs/en/claude-directory
+    note: Old folders that Claude Code no longer writes. The documents say that nothing is lost.
+  - id: claude-debug
+    app: Claude Code
+    category: ai
+    group: review
+    regenerable: false
+    paths:
+      - '%USERPROFILE%\.claude\debug'
+    running: [claude.exe]
+    source: https://code.claude.com/docs/en/claude-directory
+    note: Debug logs. Claude Code writes them only when debug is on.
+  - id: claude-paste-cache
+    app: Claude Code
+    category: ai
+    group: review
+    regenerable: false
+    paths:
+      - '%USERPROFILE%\.claude\paste-cache'
+      - '%USERPROFILE%\.claude\image-cache'
+    running: [claude.exe]
+    source: https://code.claude.com/docs/en/claude-directory
+    note: Pasted text and old images. A recalled prompt can need them.
+  - id: claude-file-history
+    app: Claude Code
+    category: ai
+    group: review
+    regenerable: false
+    paths:
+      - '%USERPROFILE%\.claude\file-history'
+    running: [claude.exe]
+    source: https://code.claude.com/docs/en/claude-directory
+    note: Snapshots for the restore of a checkpoint. A restore needs them.
+  - id: claude-temp
+    app: Claude Code
+    category: ai
+    group: review
+    regenerable: false
+    paths:
+      - '%TEMP%\claude'
+    running: [claude.exe]
+    source: https://code.claude.com/docs/en/claude-directory
+    note: Scratch data of Claude Code. It lasts as long as the transcript.

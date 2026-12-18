@@ -1,11 +1,23 @@
 # Files that the system or an app left, and that nothing uses.
-version: 2026.12.1
+# Rules match folders only (see Expand in internal/rules/expand.go), so temp-old never names a loose file.
+version: 2026.12.2
 rules:
   - id: crash-dumps
     app: Windows
     category: leftover
-    group: safe
-    regenerable: true
+    group: review
+    regenerable: false
     paths:
       - '%LOCALAPPDATA%\CrashDumps'
-    note: Windows wrote these dump files after a crash. Only a developer reads them.
+    source: https://learn.microsoft.com/en-us/windows/win32/wer/collecting-user-mode-dumps
+    note: Windows wrote these dump files after a crash. Only a developer reads them. They are diagnostic data and nothing makes them again.
+  - id: temp-old
+    app: Windows
+    category: leftover
+    group: review
+    regenerable: false
+    min_age_days: 7
+    paths:
+      - '%TEMP%\*'
+    source: https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-gettemppath2w
+    note: A folder in the temporary folder that nobody wrote to for 7 days. A program that is not open can still need it. Rules match folders only, so no loose file is listed.

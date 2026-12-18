@@ -18,21 +18,159 @@ func loader(t *testing.T) (Loader, *env.Fake) {
 	return Loader{Env: f, Guard: protect.New(f)}, f
 }
 
+// fullEnv is a fake environment that has every variable that the pack uses.
+func fullEnv(t *testing.T) *env.Fake {
+	t.Helper()
+	f := env.NewFake(t.TempDir())
+	for _, v := range []string{"TEMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "PROGRAMDATA"} {
+		if f.Getenv(v) == "" {
+			t.Fatalf("the fake environment has no %s", v)
+		}
+	}
+	return f
+}
+
 func TestEmbeddedPackLoads(t *testing.T) {
+	f := fullEnv(t)
+	g := protect.New(f)
+	p, err := Loader{Env: f, Guard: g}.LoadEmbedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Version != "2026.12.2" || len(p.Rules) < 40 || len(p.Projects) < 20 || len(p.Projects) > 64 {
+		t.Fatalf("version %s rules %d projects %d", p.Version, len(p.Rules), len(p.Projects))
+	}
+	for _, r := range p.Rules {
+		if r.Source == "" {
+			t.Errorf("rule %s has no source", r.ID)
+		}
+		for _, pat := range r.Patterns {
+			probe := strings.NewReplacer("*", "x", "?", "x").Replace(pat)
+			if res := g.Check(probe, protect.FromRule, protect.Content{}); res.Protected {
+				t.Errorf("rule %s: %s is Protected (%s)", r.ID, pat, res.Why)
+			}
+			if r.Group == "safe" && g.ReviewOnly(probe) {
+				t.Errorf("rule %s: safe rule on a review-only path %s", r.ID, pat)
+			}
+		}
+	}
+	for _, d := range p.Projects {
+		if d.Source == "" {
+			t.Errorf("detector %s has no source", d.ID)
+		}
+	}
+}
+
+func TestSourceIsRequiredForEmbeddedPack(t *testing.T) {
+	l, _ := loader(t)
+	checks := map[string]bool{"known-check": true}
+	st := &strict{checks: checks}
+	rule := func(src string) string {
+		y := "version: 2026.12.2\nrules:\n  - id: a-rule\n    app: App\n    category: shader\n    group: safe\n    regenerable: true\n    paths: ['%LOCALAPPDATA%\\x']\n"
+		if src != "" {
+			y += "    source: " + src + "\n"
+		}
+		return y
+	}
+	cases := []struct{ src, want string }{
+		{"", "source is missing"},
+		{"http://example.com/a", "must be an https URL"},
+		{"example.com", "must be an https URL"},
+		{"test:Bad_Id", "must be an https URL"},
+		{"test:not-in-the-list", "not in checks.txt"},
+		{"test:known-check", ""},
+		{"https://docs.example.com/page", ""},
+	}
+	for _, c := range cases {
+		_, err := l.parse([]byte(rule(c.src)), true, st)
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%q: %v", c.src, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+			t.Errorf("%q: error %v does not have %q", c.src, err, c.want)
+		}
+	}
+	// A detector too.
+	proj := "version: 2026.12.2\nprojects:\n  - id: p\n    marker: a.txt\n    dirs: [x]\n    category: build\n"
+	if _, err := l.parse([]byte(proj), true, st); err == nil || !strings.Contains(err.Error(), "source") {
+		t.Errorf("detector without source: %v", err)
+	}
+	// A user file can leave the source out.
+	if _, err := l.Parse([]byte(rule("")), false); err != nil {
+		t.Errorf("user rule: %v", err)
+	}
+}
+
+func TestSafeRuleCannotUseReviewOnlyPath(t *testing.T) {
+	l, _ := loader(t)
+	y := func(group, path string) string {
+		return "rules:\n  - id: a-rule\n    app: App\n    category: pkgcache\n    group: " + group + "\n    regenerable: true\n    paths: ['" + path + "']\n"
+	}
+	v := `%LOCALAPPDATA%\pypoetry\Cache\virtualenvs`
+	if _, err := l.Parse([]byte(y("safe", v)), false); err == nil || !strings.Contains(err.Error(), "review") {
+		t.Errorf("safe: %v", err)
+	}
+	if _, err := l.Parse([]byte(y("safe", v+`\*`)), false); err == nil || !strings.Contains(err.Error(), "review") {
+		t.Errorf("safe below: %v", err)
+	}
+	if _, err := l.Parse([]byte(y("review", v)), false); err != nil {
+		t.Errorf("review: %v", err)
+	}
+	if _, err := l.Parse([]byte(y("review", `%LOCALAPPDATA%\pypoetry\Cache`)), false); err == nil || !strings.Contains(err.Error(), "Protected") {
+		t.Errorf("the parent must be Protected: %v", err)
+	}
+}
+
+// checkIDs reads the ids of the table in docs/checks.md.
+func docChecks(t *testing.T) map[string]bool {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "checks.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]bool{}
+	for _, line := range strings.Split(string(data), "\n") {
+		if !strings.HasPrefix(line, "| ") {
+			continue
+		}
+		cell := strings.TrimSpace(strings.SplitN(line[2:], "|", 2)[0])
+		if cell != "id" && idPattern.MatchString(cell) {
+			out[cell] = true
+		}
+	}
+	return out
+}
+
+func TestChecksListMatchesDocument(t *testing.T) {
+	list, err := ReadChecks(embedded, "pack/checks.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := docChecks(t)
+	for id := range list {
+		if !doc[id] {
+			t.Errorf("check %s is in checks.txt and has no row in docs/checks.md", id)
+		}
+	}
+	for id := range doc {
+		if !list[id] {
+			t.Errorf("check %s has a row in docs/checks.md and is not in checks.txt", id)
+		}
+	}
+	// Each check is used by a rule.
 	l, f := loader(t)
+	_ = f
 	p, err := l.LoadEmbedded()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Version != "2026.12.1" || len(p.Rules) < 10 || len(p.Projects) != 7 {
-		t.Fatalf("version %s rules %d projects %d", p.Version, len(p.Rules), len(p.Projects))
-	}
+	used := map[string]bool{}
 	for _, r := range p.Rules {
-		for _, pat := range r.Patterns {
-			if !strings.HasPrefix(env.Key(pat), env.Key(f.Folder(env.LocalAppData))) &&
-				!strings.HasPrefix(env.Key(pat), env.Key(f.Folder(env.AppData))) {
-				t.Errorf("rule %s: pattern %s is not under AppData", r.ID, pat)
-			}
+		used[strings.TrimPrefix(r.Source, "test:")] = true
+	}
+	for id := range list {
+		if !used[id] {
+			t.Errorf("check %s is not used by a rule", id)
 		}
 	}
 }

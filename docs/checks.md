@@ -1,0 +1,28 @@
+# Checks of the rule pack
+
+A rule with the source `test:<id>` rests on one check in this list. Each check is a read-only look at a real
+PC. The person that made it listed folders and file names. The person did not open, copy or print the content
+of a file. The ids are also in `internal/rules/pack/checks.txt`, and a test checks that both lists are equal.
+
+| id | date | path | what was looked at | what was found | verdict | supporting URLs |
+|---|---|---|---|---|---|---|
+| d3d-shader-cache | 2026-12-18 | `%LOCALAPPDATA%\D3DSCache` | The folder and the first level of one sub folder. | 129 sub folders with names of 14 to 16 hex digits and no loose file. The sub folder that was opened holds 3 files with the extension `.dxcache`. The file names have a GUID or a GUID and a PCI device id. | Cache of DirectX shaders. The rule is safe. | https://microsoft.github.io/DirectX-Specs/d3d/ShaderCache.html |
+| nvidia-shader-cache | 2026-12-18 | `%LOCALAPPDATA%\NVIDIA\DXCache` and `%LOCALAPPDATA%\NVIDIA\GLCache` | The first level of both folders, and the file names and the sizes of `GLCache` at all depths. | `DXCache` has 330 files with the extension `.nvph`. The names are 16 hex digits. The sizes are 64 KiB or 1 MiB. `GLCache` has two folders with hash names, and pairs of `.bin` and `.toc` files with hash names. | Cache of shaders of the driver. The rule is safe. | https://download.nvidia.com/XFree86/Linux-x86_64/570.133.07/README/openglenvvariables.html (the Linux driver, for the meaning of the cache) |
+| amd-shader-cache | 2026-12-18 | `%LOCALAPPDATA%\AMD\DxCache`, `DxcCache`, `VkCache` | The first level of each folder. | Each folder has only files with the extension `.parc` and hash names. The sizes are 4 KiB to 32 KiB. The folder `GLCache` does not exist on this PC, so no rule uses it. | Cache of shaders of the driver. The rule is safe. | https://community.amd.com/t5/pc-drivers-software/missing-shader-cache-folders-since-23-3-2-rx-570/m-p/664336/highlight/true |
+| electron-chromium-cache | 2026-12-18 | `%APPDATA%\Code\Cache`, `Code Cache`, `GPUCache`, `DawnGraphiteCache`, `DawnWebGPUCache`. Also `GrShaderCache`, `DawnCache` and `ShaderCache` in the folders of other Electron apps in `%APPDATA%`. | The first level of each folder, and one level more for `Cache` and `Code Cache`. | `Cache\Cache_Data` has `data_0` to `data_3` and files `f_*`. `Code Cache` has the folders `js` and `wasm` with an `index` file and an `index-dir` folder. The other folders have `index`, `data_0` to `data_3`, and sometimes `f_*` files. These are the formats of the Chromium disk cache. | Chromium caches. The rules are review, because the owner app and its process are not known. | https://www.electronjs.org/docs/latest/api/app |
+| chromium-profile-cache | 2026-12-18 | `%LOCALAPPDATA%\Microsoft\Edge\User Data\<profile>` and `%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\<profile>`: `Cache\Cache_Data`, `Code Cache\js`, `GPUCache` | The file names and the number of files. One profile of each browser. | The same formats as in the check electron-chromium-cache. `Code Cache\js` has thousands of files with names of 16 hex digits and a suffix `_0`. | Chromium caches. The rules are review and name a browser process. Chrome is not installed on this PC, so there is no rule for it. | https://chromium.googlesource.com/chromium/src/+/main/docs/user_data_dir.md |
+
+## Open
+
+These items have no rule. The facts are not confirmed, or the item is not safe.
+
+- Intel shader cache `%LOCALAPPDATA%\Intel\ShaderCache`, NVIDIA `LocalLow\NVIDIA\PerDriverVersion\DXCache`, NVIDIA
+  `%PROGRAMDATA%\NVIDIA Corporation\NV_Cache`: the folders are not on this PC and no vendor page names them.
+- AMD `%LOCALAPPDATA%\AMD\GLCache`: not on this PC. The folders `AMD\DX9Cache` and `AMD\cl.cache` are on this PC,
+  but no research source names them.
+- Chrome (`%LOCALAPPDATA%\Google\Chrome\User Data`): not installed on this PC, so no check was possible.
+- pnpm, Yarn classic, Yarn Berry, conda, sccache, the Electron download cache, node-gyp, yt-dlp, Android, Docker and
+  the Visual Studio `ComponentModelCache`: the paths or the meaning are not confirmed.
+- The folders of VS Code other than the Chromium caches (`CachedExtensionVSIXs`, `workspaceStorage`, `Backups`).
+- The Steam shader cache and the Godot shader cache: the research has no primary source.
+- `.vs` of Visual Studio: the only source is the template of git. No `.vs` folder on this PC was available for a check.

@@ -1,0 +1,6 @@
+# Ids of the checks in docs/checks.md. One id on each line. A source of the form test:<id> names one of them.
+d3d-shader-cache
+nvidia-shader-cache
+amd-shader-cache
+electron-chromium-cache
+chromium-profile-cache

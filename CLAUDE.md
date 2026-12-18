@@ -37,4 +37,5 @@ go test ./...
 ## Map
 
 The map of the packages is in section 4 of `DESIGN.md`. `docs/research.md` has the sources of the rules and
-the licenses of other tools.
+the licenses of other tools. `docs/checks.md` has the checks that a rule can name as `source: test:<id>`; the same ids are in
+`internal/rules/pack/checks.txt`. `NOTICE.md` has the notice of kondo. The list of secret names is in `internal/scan/secret.go`.

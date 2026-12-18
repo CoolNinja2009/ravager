@@ -1,5 +1,6 @@
-# Caches of apps. The owner app and its process are not known yet, so these items need a review.
-version: 2026.12.1
+# Caches of apps. The owner app and its process are not known for the Electron rules, so these items need a review.
+# Rules match folders only. A web storage folder (Local Storage, IndexedDB, Network, Service Worker) is never named here.
+version: 2026.12.2
 rules:
   - id: electron-cache
     app: Electron app
@@ -8,6 +9,7 @@ rules:
     regenerable: true
     paths:
       - '%APPDATA%\*\Cache'
+    source: test:electron-chromium-cache
     note: The app makes the cache again. The app can be open now.
   - id: electron-code-cache
     app: Electron app
@@ -16,6 +18,7 @@ rules:
     regenerable: true
     paths:
       - '%APPDATA%\*\Code Cache'
+    source: test:electron-chromium-cache
     note: The app makes the cache again. The app can be open now.
   - id: electron-gpu-cache
     app: Electron app
@@ -24,4 +27,42 @@ rules:
     regenerable: true
     paths:
       - '%APPDATA%\*\GPUCache'
+    source: test:electron-chromium-cache
     note: The app makes the cache again. The app can be open now.
+  - id: electron-shader-cache
+    app: Electron app
+    category: appcache
+    group: review
+    regenerable: true
+    paths:
+      - '%APPDATA%\*\GrShaderCache'
+      - '%APPDATA%\*\DawnCache'
+      - '%APPDATA%\*\DawnGraphiteCache'
+      - '%APPDATA%\*\DawnWebGPUCache'
+      - '%APPDATA%\*\ShaderCache'
+    source: test:electron-chromium-cache
+    note: The app makes the shader caches again. The app can be open now.
+  - id: edge-cache
+    app: Microsoft Edge
+    category: appcache
+    group: review
+    regenerable: true
+    paths:
+      - '%LOCALAPPDATA%\Microsoft\Edge\User Data\*\Cache'
+      - '%LOCALAPPDATA%\Microsoft\Edge\User Data\*\Code Cache'
+      - '%LOCALAPPDATA%\Microsoft\Edge\User Data\*\GPUCache'
+    running: [msedge.exe]
+    source: test:chromium-profile-cache
+    note: The browser makes the cache again. Pages load slower for a short time. Close the browser first.
+  - id: brave-cache
+    app: Brave
+    category: appcache
+    group: review
+    regenerable: true
+    paths:
+      - '%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\*\Cache'
+      - '%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\*\Code Cache'
+      - '%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\*\GPUCache'
+    running: [brave.exe]
+    source: test:chromium-profile-cache
+    note: The browser makes the cache again. Pages load slower for a short time. Close the browser first.

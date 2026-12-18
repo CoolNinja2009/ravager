@@ -90,7 +90,7 @@ func TestDetectors(t *testing.T) {
 	touch(t, filepath.Join(root, "go", "bin", "x"))
 	got := names(walkAll(t, matcher(t), root), root)
 	want := map[string]string{
-		"rs/target": "rust-cargo", "web/node_modules": "node", "web/.next": "node",
+		"rs/target": "rust-cargo", "web/node_modules": "node", "web/.next": "node-framework-output",
 		"cm/build": "cmake", "cm/build-rel": "cmake", "sol/.vs": "dotnet-solution",
 		"sol/App/bin": "dotnet-project", "sol/App/obj": "dotnet-project",
 		"py/.venv": "python", "py/pkg/__pycache__": "python", "gr/build": "gradle", "gr/.gradle": "gradle",

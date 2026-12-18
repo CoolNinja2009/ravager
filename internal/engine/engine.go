@@ -188,17 +188,32 @@ func (r *run) inScope(path string) bool {
 func (r *run) scanRules() map[string]bool {
 	matched := map[string]bool{}
 	var items []item
+	// A pattern with a wildcard in its last name (for example %TEMP%\*) goes last, so a rule for one
+	// exact folder keeps the folder.
+	type pr struct {
+		rule *rules.Rule
+		pat  string
+	}
+	var exact, wild []pr
 	for i := range r.e.Pack.Rules {
 		rule := &r.e.Pack.Rules[i]
 		for _, pat := range rule.Patterns {
-			for _, p := range rules.Expand(pat, func(p, why string) { r.onSkip(p, why, nil) }) {
-				k := env.Key(p)
-				if matched[k] || !r.inScope(p) {
-					continue
-				}
-				matched[k] = true
-				items = append(items, item{path: p, origin: protect.FromRule, rule: rule})
+			segs := env.Segments(pat)
+			if len(segs) > 0 && env.HasWild(segs[len(segs)-1]) {
+				wild = append(wild, pr{rule, pat})
+			} else {
+				exact = append(exact, pr{rule, pat})
 			}
+		}
+	}
+	for _, x := range append(exact, wild...) {
+		for _, p := range rules.Expand(x.pat, func(p, why string) { r.onSkip(p, why, nil) }) {
+			k := env.Key(p)
+			if matched[k] || !r.inScope(p) {
+				continue
+			}
+			matched[k] = true
+			items = append(items, item{path: p, origin: protect.FromRule, rule: x.rule})
 		}
 	}
 	for _, it := range items {
@@ -215,6 +230,7 @@ func (e *Engine) admit(path string, o protect.Origin, rec *scan.Rec) protect.Res
 	var c protect.Content
 	if rec != nil {
 		c.VMDisks = rec.Ext[scan.GroupVMDisk]
+		c.Secrets = rec.Secrets
 	}
 	return e.Guard.Check(path, o, c)
 }
@@ -270,6 +286,11 @@ func (r *run) evaluate(it item) result {
 			d.Reasons = append(d.Reasons, "proof:"+h.Proof)
 		}
 		d.Reasons = append(d.Reasons, r.projectChecks(it, d)...)
+		d.Project = env.Short(h.ProjectDir)
+	}
+	if e.Guard.ReviewOnly(it.path) {
+		d.Group = "review"
+		d.Reasons = append(d.Reasons, "review_only")
 	}
 	d.Reasons = append(d.Reasons, "age_days:"+itoa(age))
 	d.ScoreSafe, d.ScoreWant = rank.Scores(d.Group, d.Size, age)

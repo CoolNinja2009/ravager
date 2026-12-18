@@ -21,7 +21,7 @@ import (
 	"ravager/internal/protect"
 )
 
-//go:embed pack/*.yaml
+//go:embed pack/*.yaml pack/checks.txt
 var embedded embed.FS
 
 // Categories that a rule can have.
@@ -38,6 +38,8 @@ type Rule struct {
 	Running     []string `yaml:"running"`
 	MinAgeDays  int      `yaml:"min_age_days"`
 	Note        string   `yaml:"note"`
+	// Source is an https URL of a primary source, or "test:<check-id>" (a row of docs/checks.md).
+	Source string `yaml:"source"`
 
 	// Patterns are the Paths with the variables expanded. The loader fills them.
 	Patterns []string `yaml:"-"`
@@ -55,6 +57,7 @@ type Project struct {
 	Category string     `yaml:"category"`
 	Group    string     `yaml:"group"`
 	Note     string     `yaml:"note"`
+	Source   string     `yaml:"source"`
 }
 
 // StringList reads a YAML text or a list of texts.
@@ -102,11 +105,57 @@ type Loader struct {
 
 // LoadEmbedded loads the pack that is inside the program.
 func (l Loader) LoadEmbedded() (*Pack, error) {
-	return l.LoadFS(embedded, "pack", true)
+	checks, err := ReadChecks(embedded, "pack/checks.txt")
+	if err != nil {
+		return nil, err
+	}
+	return l.load(embedded, "pack", true, &strict{checks: checks})
+}
+
+// strict tells the loader to require the key source. checks has the ids that "test:" can name.
+type strict struct{ checks map[string]bool }
+
+// ReadChecks reads a list of check ids: one id on each line. A line that starts with # is a comment.
+func ReadChecks(fsys fs.FS, name string) (map[string]bool, error) {
+	data, err := fs.ReadFile(fsys, name)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if !idPattern.MatchString(line) {
+			return nil, fmt.Errorf("rules: %s: %q is not a check id", name, line)
+		}
+		out[line] = true
+	}
+	return out, nil
+}
+
+var sourcePattern = regexp.MustCompile(`^(https://[^\s/]+\S*|test:[a-z0-9][a-z0-9-]*)$`)
+
+func (st *strict) checkSource(src string) error {
+	if src == "" {
+		return errors.New("source is missing")
+	}
+	if !sourcePattern.MatchString(src) {
+		return fmt.Errorf("source %q must be an https URL or test:<check-id>", src)
+	}
+	if id, ok := strings.CutPrefix(src, "test:"); ok && !st.checks[id] {
+		return fmt.Errorf("source %q: the check %q is not in checks.txt", src, id)
+	}
+	return nil
 }
 
 // LoadFS loads all .yaml files of a folder. When needVersion is true, each file must have the same version.
 func (l Loader) LoadFS(fsys fs.FS, dir string, needVersion bool) (*Pack, error) {
+	return l.load(fsys, dir, needVersion, nil)
+}
+
+func (l Loader) load(fsys fs.FS, dir string, needVersion bool, st *strict) (*Pack, error) {
 	names, err := fs.Glob(fsys, dir+"/*.yaml")
 	if err != nil {
 		return nil, err
@@ -137,6 +186,10 @@ func (l Loader) LoadFS(fsys fs.FS, dir string, needVersion bool) (*Pack, error) 
 
 // Parse reads one YAML document and checks all its rules.
 func (l Loader) Parse(data []byte, needVersion bool) (*Pack, error) {
+	return l.parse(data, needVersion, nil)
+}
+
+func (l Loader) parse(data []byte, needVersion bool, st *strict) (*Pack, error) {
 	var f file
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
@@ -155,6 +208,11 @@ func (l Loader) Parse(data []byte, needVersion bool) (*Pack, error) {
 		if err := l.checkRule(r); err != nil {
 			return nil, fmt.Errorf("rule %q: %w", r.ID, err)
 		}
+		if st != nil {
+			if err := st.checkSource(r.Source); err != nil {
+				return nil, fmt.Errorf("rule %q: %w", r.ID, err)
+			}
+		}
 		if ids[r.ID] {
 			return nil, fmt.Errorf("duplicate id %q", r.ID)
 		}
@@ -164,6 +222,11 @@ func (l Loader) Parse(data []byte, needVersion bool) (*Pack, error) {
 		d := &p.Projects[i]
 		if err := l.checkProject(d); err != nil {
 			return nil, fmt.Errorf("project %q: %w", d.ID, err)
+		}
+		if st != nil {
+			if err := st.checkSource(d.Source); err != nil {
+				return nil, fmt.Errorf("project %q: %w", d.ID, err)
+			}
 		}
 		if ids[d.ID] {
 			return nil, fmt.Errorf("duplicate id %q", d.ID)
@@ -283,7 +346,7 @@ func (l Loader) checkRule(r *Rule) error {
 		if err != nil {
 			return fmt.Errorf("path %q: %w", raw, err)
 		}
-		if err := l.checkPattern(pat); err != nil {
+		if err := l.checkPattern(pat, r.Group == "safe"); err != nil {
 			return fmt.Errorf("path %q: %w", raw, err)
 		}
 		r.Patterns = append(r.Patterns, pat)
@@ -311,7 +374,7 @@ func (l Loader) expand(raw string) (string, error) {
 }
 
 // checkPattern checks an expanded path pattern.
-func (l Loader) checkPattern(pat string) error {
+func (l Loader) checkPattern(pat string, safe bool) error {
 	if !env.IsAbs(pat) {
 		return errors.New("the path is not absolute")
 	}
@@ -337,6 +400,9 @@ func (l Loader) checkPattern(pat string) error {
 	}
 	if r := l.Guard.Check(probe, protect.FromRule, protect.Content{}); r.Protected {
 		return fmt.Errorf("the path is Protected (%s)", r.Why)
+	}
+	if safe && l.Guard.ReviewOnly(probe) {
+		return errors.New("the path can be offered only as review, so the group cannot be safe")
 	}
 	return nil
 }

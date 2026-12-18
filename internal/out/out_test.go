@@ -51,3 +51,46 @@ func TestHumanSize(t *testing.T) {
 		t.Fatal(HumanSize(512), HumanSize(1536), HumanSize(3<<30))
 	}
 }
+
+func TestTableOneLineForEachProject(t *testing.T) {
+	var buf, errb bytes.Buffer
+	tb := NewTable(&buf, &errb)
+	tb.Candidate(Candidate{Detail: Detail{Path: `C:\p\a\node_modules`, Project: `C:\p\a`, Size: 100, Group: "safe", Category: "build"}})
+	tb.Candidate(Candidate{Detail: Detail{Path: `C:\p\a\.angular`, Project: `C:\p\a`, Size: 50, Group: "review", Category: "build"}})
+	tb.Candidate(Candidate{Detail: Detail{Path: `C:\p\b\target`, Project: `C:\p\b`, Size: 10, Group: "safe", Category: "build"}})
+	tb.Candidate(Candidate{Detail: Detail{Path: `C:\cache`, Size: 1000, Group: "safe", Category: "pkgcache", Rule: "npm-cache"}})
+	tb.Done(Done{Candidates: 4})
+	o := buf.String()
+	for _, p := range []string{`C:\p\a\node_modules`, `C:\p\a\.angular`, `C:\p\b\target`} {
+		if strings.Contains(o, p) {
+			t.Errorf("the table has the folder %s:\n%s", p, o)
+		}
+	}
+	lines := strings.Split(strings.TrimSpace(o), "\n")
+	var a string
+	for _, l := range lines {
+		if strings.Contains(l, `C:\p\a`) {
+			a = l
+		}
+	}
+	if !strings.Contains(a, "2 folders") || !strings.Contains(a, "150 B") || !strings.Contains(a, "review") {
+		t.Errorf("line of project a: %q\n%s", a, o)
+	}
+	if !strings.Contains(o, "1 folder") || !strings.Contains(o, `C:\cache`) || !strings.Contains(o, "npm-cache") {
+		t.Errorf("table:\n%s", o)
+	}
+	if strings.Index(o, `C:\cache`) > strings.Index(o, `C:\p\a`) {
+		t.Errorf("not sorted by size:\n%s", o)
+	}
+}
+
+func TestJSONHasProjectField(t *testing.T) {
+	var buf bytes.Buffer
+	j := NewJSON(&buf, nil)
+	j.Candidate(Candidate{Detail: Detail{Path: `C:\p\a\target`, Project: `C:\p\a`}})
+	j.Candidate(Candidate{Detail: Detail{Path: `C:\cache`}})
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], `"project":"C:\\p\\a"`) || strings.Contains(lines[1], `"project"`) {
+		t.Fatalf("lines: %v", lines)
+	}
+}

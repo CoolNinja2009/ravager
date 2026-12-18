@@ -1,42 +1,189 @@
 # Project detectors. A marker file shows a project folder. The regenerable folders of the project are
 # candidates. The Go language needs no detector: the Go caches are global (see pkgcache.yaml).
-version: 2026.12.1
+# The markers and the folder names come from the table of kondo (MIT, see NOTICE.md). A row of kondo with a
+# path in place of a name is not used, because a detector names folders only.
+version: 2026.12.2
 projects:
   - id: rust-cargo
     app: Rust (Cargo)
     marker: Cargo.toml
-    dirs: [target]
+    dirs: [target, .xwin-cache]
     category: build
+    source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
   - id: node
     app: Node.js
     marker: package.json
-    dirs: [node_modules, .next, .nuxt]
+    dirs: [node_modules, .angular]
     category: build
+    source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
+  - id: node-framework-output
+    app: Next.js and Nuxt
+    marker: package.json
+    dirs: [.next, .nuxt]
+    category: build
+    source: https://nextjs.org/docs/app/api-reference/config/next-config-js/distDir
+    note: Next.js owns the folder .next and can delete its content. Nuxt makes the folder .nuxt again when it runs.
   - id: cmake
     app: CMake
     marker: CMakeLists.txt
+    proof: CMakeCache.txt
     dirs: ['build*']
-    proof: CMakeCache.txt      # a folder is only a candidate when this file is in it
     category: build
+    source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
+    note: A folder is only a candidate when the file CMakeCache.txt is in it. This also covers the folders cmake-build-debug and cmake-build-release.
   - id: dotnet-solution
     app: Visual Studio
     marker: '*.sln'
     dirs: [.vs]
     category: build
+    source: https://raw.githubusercontent.com/github/gitignore/main/VisualStudio.gitignore
+    note: Visual Studio generates the folder .vs. The template of git calls it a cache and options folder.
   - id: dotnet-project
     app: .NET
     marker: ['*.csproj', '*.vcxproj', '*.fsproj']
-    under: dotnet-solution     # a solution folder is at or above the project folder
+    under: dotnet-solution
     dirs: [bin, obj]
     category: build
+    source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
   - id: python
     app: Python
     marker: [pyproject.toml, requirements.txt]
-    dirs: [.venv, __pycache__, .pytest_cache, .mypy_cache, .ruff_cache]
-    deep: [__pycache__]        # also at any depth below the project folder
+    dirs: [.venv, __pycache__, .pytest_cache, .mypy_cache, .ruff_cache, .nox, .tox, __pypackages__]
+    deep: [__pycache__]
     category: build
+    source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
+    note: The markers pyproject.toml and requirements.txt are used in place of *.py, because one loose script is a weak marker.
   - id: gradle
     app: Gradle
     marker: [build.gradle, build.gradle.kts]
     dirs: [build, .gradle]
     category: build
+    source: https://docs.gradle.org/current/userguide/directory_layout.html
+    note: The folder layout of a Gradle project is in the Gradle documents. kondo lists the same folders.
+  - id: stack
+    app: Haskell (Stack)
+    marker: stack.yaml
+    dirs: [.stack-work]
+    category: build
+    source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
+  - id: cabal
+    app: Haskell (Cabal)
+    marker: cabal.project
+    dirs: [dist-newstyle]
+    category: build
+    source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
+  - id: maven
+    app: Maven
+    marker: pom.xml
+    dirs: [target]
+    category: build
+    source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
+  - id: sbt
+    app: SBT
+    marker: build.sbt
+    dirs: [target]
+    category: build
+    source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
+    note: The folder project/target is not used, because a detector names folders only.
+  - id: pixi
+    app: Pixi
+    marker: pixi.toml
+    dirs: [.pixi]
+    category: build
+    source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
+  - id: composer
+    app: Composer
+    marker: composer.json
+    dirs: [vendor]
+    category: build
+    source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
+    note: Composer installs the folder vendor again with composer install.
+  - id: dart
+    app: Dart and Flutter
+    marker: pubspec.yaml
+    dirs: [build, .dart_tool]
+    category: build
+    source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
+    note: The folders linux/flutter/ephemeral and windows/flutter/ephemeral are not used, because a detector names folders only.
+  - id: elixir
+    app: Elixir
+    marker: mix.exs
+    dirs: [_build, .elixir-tools, .elixir_ls, .lexical]
+    category: build
+    source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
+  - id: swift
+    app: Swift
+    marker: Package.swift
+    dirs: [.build, .swiftpm]
+    category: build
+    source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
+  - id: zig
+    app: Zig
+    marker: build.zig
+    dirs: [zig-cache, .zig-cache, zig-out]
+    category: build
+    source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
+  - id: godot
+    app: Godot
+    marker: project.godot
+    dirs: [.godot]
+    category: build
+    source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
+  - id: turborepo
+    app: Turborepo
+    marker: turbo.json
+    dirs: [.turbo]
+    category: build
+    source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
+  - id: terraform
+    app: Terraform
+    marker: .terraform.lock.hcl
+    dirs: [.terraform]
+    category: build
+    group: review
+    source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
+    note: The folder .terraform holds providers and modules. A local backend or a workspace can keep data here, so check it first.
+  - id: cocoapods
+    app: CocoaPods
+    marker: Podfile
+    dirs: [Pods]
+    category: build
+    source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
+  - id: unity
+    app: Unity
+    marker: Assembly-CSharp.csproj
+    dirs: [Library, Temp, Obj]
+    category: build
+    source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
+    note: Unity makes these folders again. The import of the assets takes a long time.
+  - id: unity-output
+    app: Unity
+    marker: Assembly-CSharp.csproj
+    dirs: [Logs, Build, Builds]
+    category: build
+    group: review
+    source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
+    note: Logs and finished builds. A finished build is not easy to make again.
+  - id: unreal
+    app: Unreal Engine
+    marker: '*.uproject'
+    dirs: [Intermediate, DerivedDataCache]
+    category: build
+    source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
+    note: Unreal Engine makes these folders again. The rebuild takes a long time. The folders Saved and Build are never listed.
+  - id: unreal-binaries
+    app: Unreal Engine
+    marker: '*.uproject'
+    dirs: [Binaries]
+    category: build
+    group: review
+    source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
+    note: Compiled code of the project. It needs a build tool to make it again.
+  - id: jupyter
+    app: Jupyter
+    marker: '*.ipynb'
+    dirs: [.ipynb_checkpoints]
+    category: build
+    group: review
+    source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
+    note: The marker *.ipynb is weak. The checkpoints are copies of notebooks.

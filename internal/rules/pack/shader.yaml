@@ -1,5 +1,6 @@
-# Shader caches of graphics drivers. The driver or the game makes these files again.
-version: 2026.12.1
+# Shader caches of graphics drivers and game engines. The driver or the program makes these files again.
+# A source of the form test:<id> is a check on a real PC. The row is in docs/checks.md.
+version: 2026.12.2
 rules:
   - id: d3d-shader-cache
     app: DirectX
@@ -8,7 +9,8 @@ rules:
     regenerable: true
     paths:
       - '%LOCALAPPDATA%\D3DSCache'
-    note: DirectX makes the shader cache again when a program needs it.
+    source: test:d3d-shader-cache
+    note: DirectX makes the shader cache again when a program needs it. A program can be slow on its first start.
   - id: nvidia-shader-cache
     app: NVIDIA driver
     category: shader
@@ -17,7 +19,8 @@ rules:
     paths:
       - '%LOCALAPPDATA%\NVIDIA\DXCache'
       - '%LOCALAPPDATA%\NVIDIA\GLCache'
-    note: The driver makes these files again when a game starts.
+    source: test:nvidia-shader-cache
+    note: The driver makes these files again when a game starts. A game can be slow on its first start.
   - id: amd-shader-cache
     app: AMD driver
     category: shader
@@ -26,6 +29,17 @@ rules:
     paths:
       - '%LOCALAPPDATA%\AMD\DxCache'
       - '%LOCALAPPDATA%\AMD\DxcCache'
-      - '%LOCALAPPDATA%\AMD\GLCache'
       - '%LOCALAPPDATA%\AMD\VkCache'
-    note: The driver makes these files again when a game starts.
+    source: test:amd-shader-cache
+    note: The driver makes these files again when a game starts. A game can be slow on its first start.
+  - id: unreal-zen-ddc
+    app: Unreal Engine
+    category: appcache
+    group: safe
+    regenerable: true
+    paths:
+      - '%PROGRAMDATA%\Epic\Zen\Data'
+    running: [UnrealEditor.exe]
+    min_age_days: 7
+    source: https://dev.epicgames.com/documentation/en-us/unreal-engine/using-derived-data-cache-in-unreal-engine
+    note: The Derived Data Cache of Unreal Engine is disposable. The editor makes it again, but this takes a long time.
