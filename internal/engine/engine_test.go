@@ -1,0 +1,451 @@
+package engine
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"ravager/internal/env"
+	"ravager/internal/out"
+	"ravager/internal/protect"
+	"ravager/internal/rules"
+	"ravager/internal/scan"
+	"ravager/tools/mkfixture/fixture"
+)
+
+type scanResult struct {
+	lines   []map[string]any
+	raw     string
+	cands   map[string]out.Detail // by path relative to the fixture root, with slashes
+	skipped []out.Skipped
+	sum     Summary
+}
+
+func newEngine(t *testing.T, e env.Env, sink out.Sink) *Engine {
+	t.Helper()
+	l := rules.Loader{Env: e, Guard: protect.New(e)}
+	p, err := l.LoadEmbedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := New(e, p, protect.New(e), sink)
+	eng.Workers = 4
+	return eng
+}
+
+func runScan(t *testing.T, f *fixture.Fixture, e env.Env, opts Options, tweak func(*Engine)) scanResult {
+	t.Helper()
+	var buf bytes.Buffer
+	j := out.NewJSON(&buf, nil)
+	eng := newEngine(t, e, j)
+	if tweak != nil {
+		tweak(eng)
+	}
+	sum := eng.Scan(context.Background(), opts)
+	res := scanResult{raw: buf.String(), sum: sum, cands: map[string]out.Detail{}}
+	for _, l := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(l), &m); err != nil {
+			t.Fatalf("bad line %q: %v", l, err)
+		}
+		if m["v"] != float64(1) || m["type"] == nil {
+			t.Fatalf("line without v and type: %s", l)
+		}
+		res.lines = append(res.lines, m)
+		switch m["type"] {
+		case "candidate":
+			var c out.Candidate
+			if err := json.Unmarshal([]byte(l), &c); err != nil {
+				t.Fatal(err)
+			}
+			rel, err := filepath.Rel(f.Root, c.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res.cands[filepath.ToSlash(rel)] = c.Detail
+		case "skipped":
+			var s out.Skipped
+			json.Unmarshal([]byte(l), &s)
+			res.skipped = append(res.skipped, s)
+		}
+	}
+	return res
+}
+
+func build(t *testing.T) *fixture.Fixture {
+	t.Helper()
+	f, err := fixture.Build(filepath.Join(t.TempDir(), "fx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func TestScanMatchesExpectedJSON(t *testing.T) {
+	f := build(t)
+	data, err := os.ReadFile(filepath.Join(f.Root, "expected.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exp fixture.Expected
+	if err := json.Unmarshal(data, &exp); err != nil {
+		t.Fatal(err)
+	}
+	if len(exp.Candidates) < 30 {
+		t.Fatalf("expected.json has only %d candidates", len(exp.Candidates))
+	}
+	res := runScan(t, f, f.Env, Options{}, nil)
+	for _, c := range exp.Candidates {
+		got, ok := res.cands[c.Path]
+		if !ok {
+			t.Errorf("missing candidate %s", c.Path)
+			continue
+		}
+		if got.Group != c.Group || got.Category != c.Category || got.Rule != c.Rule {
+			t.Errorf("%s: got %s/%s/%s, want %s/%s/%s", c.Path, got.Group, got.Category, got.Rule, c.Group, c.Category, c.Rule)
+		}
+		if got.Size != c.Size {
+			t.Errorf("%s: size %d, want %d", c.Path, got.Size, c.Size)
+		}
+		for _, r := range c.Reasons {
+			if !has(got.Reasons, r) {
+				t.Errorf("%s: reasons %v miss %s", c.Path, got.Reasons, r)
+			}
+		}
+	}
+	want := map[string]bool{}
+	for _, c := range exp.Candidates {
+		want[c.Path] = true
+	}
+	for p := range res.cands {
+		if !want[p] {
+			t.Errorf("unexpected candidate %s", p)
+		}
+	}
+	for _, n := range exp.NotCandidates {
+		if _, ok := res.cands[n]; ok {
+			t.Errorf("%s must not be a candidate", n)
+		}
+	}
+	// The format of section 7.
+	first, last := res.lines[0], res.lines[len(res.lines)-1]
+	if first["type"] != "hello" || first["models"] != "none" || first["tool"] != "ravager" {
+		t.Fatalf("hello = %v", first)
+	}
+	if last["type"] != "done" || int(last["candidates"].(float64)) != len(exp.Candidates) {
+		t.Fatalf("done = %v", last)
+	}
+	if strings.Contains(res.raw, `\\\\?\\`) || strings.Contains(res.raw, `\\?\`) {
+		t.Fatal("the output has the prefix of long paths")
+	}
+}
+
+func has(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func TestJunctionTargetIsNotCountedOrEntered(t *testing.T) {
+	f := build(t)
+	if f.JunctionErr != nil {
+		t.Skipf("no junction: %v", f.JunctionErr)
+	}
+	res := runScan(t, f, f.Env, Options{}, nil)
+	rel := "Users/u/AppData/Local/go-build"
+	c, ok := res.cands[rel]
+	if !ok {
+		t.Fatal("go-build is not a candidate")
+	}
+	if c.Size != 700 {
+		t.Fatalf("size = %d: the junction was followed (the precious file has %d bytes)", c.Size, f.PreciousSize)
+	}
+	found := false
+	for _, s := range res.skipped {
+		if strings.HasSuffix(s.Path, `go-build\jlink`) && s.Why == "reparse" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no skipped line for the junction: %v", res.skipped)
+	}
+	if res.sum.ReadErrors != 0 {
+		t.Fatalf("a reparse point must not count as a read error")
+	}
+	for p := range res.cands {
+		if strings.HasPrefix(p, "Precious") {
+			t.Fatalf("candidate %s", p)
+		}
+	}
+	if _, err := os.Stat(f.PreciousFile); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProtectedOnlyFixtureGivesNoCandidates(t *testing.T) {
+	f, err := fixture.BuildProtected(filepath.Join(t.TempDir(), "p"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, opts := range []Options{{}, {Paths: []string{f.Env.Folder(env.Home)}}, {Paths: []string{f.Root}}} {
+		res := runScan(t, f, f.Env, opts, nil)
+		if len(res.cands) != 0 {
+			t.Fatalf("opts %v: candidates %v", opts.Paths, res.cands)
+		}
+	}
+}
+
+func TestDocumentsProject(t *testing.T) {
+	f := build(t)
+	res := runScan(t, f, f.Env, Options{}, nil)
+	if _, ok := res.cands["Users/u/Documents/proj/node_modules"]; !ok {
+		t.Fatal("node_modules in Documents is not a candidate")
+	}
+	for _, p := range []string{"Users/u/Documents/proj", "Users/u/Documents/notes.txt", "Users/u/Documents", "Users/u/Documents/proj/src"} {
+		if _, ok := res.cands[p]; ok {
+			t.Errorf("%s is a candidate", p)
+		}
+	}
+	ex := newEngine(t, f.Env, out.NewJSON(&bytes.Buffer{}, nil)).Explain(context.Background(), filepath.Join(f.Env.Folder(env.Documents), "proj"))
+	if ex.Candidate || !ex.Protected || ex.Why != protect.WhyUserWork {
+		t.Fatalf("explain proj: %+v", ex)
+	}
+}
+
+func TestGateRefusesProtectedPath(t *testing.T) {
+	f := build(t)
+	eng := newEngine(t, f.Env, out.NewJSON(&bytes.Buffer{}, nil))
+	r := newRun(eng, context.Background(), Options{})
+	home := f.Env.Folder(env.Home)
+	for _, p := range []string{filepath.Join(home, "Documents"), filepath.Join(home, ".ssh"), home} {
+		for _, o := range []protect.Origin{protect.FromRule, protect.FromProject} {
+			res := r.evaluate(item{path: p, origin: o, rule: &eng.Pack.Rules[0]})
+			if !res.protected.Protected {
+				t.Errorf("%s (origin %d) passed the gate", p, o)
+			}
+			r.publish(res)
+		}
+	}
+	if r.sum.Candidates != 0 {
+		t.Fatal("a Protected path was published")
+	}
+}
+
+func TestOnlyOneCallOfTheGuardInEngine(t *testing.T) {
+	n := 0
+	files, _ := filepath.Glob("*.go")
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		data, _ := os.ReadFile(name)
+		n += strings.Count(string(data), "Guard.Check(")
+	}
+	if n != 1 {
+		t.Fatalf("Guard.Check is called %d times in the engine, want 1", n)
+	}
+}
+
+func TestProjectActiveRule(t *testing.T) {
+	f := build(t)
+	res := runScan(t, f, f.Env, Options{}, nil)
+	c := res.cands["Users/u/source/repos/nodeactive/node_modules"]
+	if c.Group != "review" || !has(c.Reasons, "project_active") {
+		t.Fatalf("active project: %+v", c)
+	}
+	c = res.cands["Users/u/source/repos/nodeproj/node_modules"]
+	if c.Group != "safe" || has(c.Reasons, "project_active") {
+		t.Fatalf("old project: %+v", c)
+	}
+	// Move the clock: 14 days after, the active project is old and its node_modules is safe.
+	later := *f.Env
+	later.Clock = f.Env.Clock.Add(15 * 24 * time.Hour)
+	res = runScan(t, f, &later, Options{}, nil)
+	if c := res.cands["Users/u/source/repos/nodeactive/node_modules"]; c.Group != "safe" {
+		t.Fatalf("after 15 days: %+v", c)
+	}
+}
+
+func TestGitChecks(t *testing.T) {
+	f := build(t)
+	if !f.Expected.Git {
+		t.Skip("git is not installed")
+	}
+	res := runScan(t, f, f.Env, Options{}, nil)
+	b := res.cands["Users/u/source/repos/gitwork/build"]
+	if b.Group != "review" || !has(b.Reasons, "git_tracked") {
+		t.Fatalf("tracked build: %+v", b)
+	}
+	n := res.cands["Users/u/source/repos/gitwork/web/node_modules"]
+	if n.Group != "safe" || !has(n.Reasons, "git_untracked") {
+		t.Fatalf("untracked node_modules: %+v", n)
+	}
+	// Without git on PATH: review with git_unknown, only when a .git folder exists above the project.
+	nogit := *f.Env
+	nogit.Tools = map[string]string{}
+	res = runScan(t, f, &nogit, Options{}, nil)
+	for _, p := range []string{"Users/u/source/repos/gitwork/build", "Users/u/source/repos/gitwork/web/node_modules"} {
+		if c := res.cands[p]; c.Group != "review" || !has(c.Reasons, "git_unknown") {
+			t.Fatalf("%s without git: %+v", p, c)
+		}
+	}
+	if c := res.cands["Users/u/source/repos/nodeproj/node_modules"]; c.Group != "safe" || has(c.Reasons, "git_unknown") {
+		t.Fatalf("a project outside a working tree: %+v", c)
+	}
+}
+
+func TestReadErrorGivesSkippedAndExitCode2(t *testing.T) {
+	f := build(t)
+	bad := filepath.Join(f.Env.Folder(env.Home), "source", "repos", "pyproj")
+	res := runScan(t, f, f.Env, Options{}, func(e *Engine) {
+		e.ReadDir = func(p string) ([]scan.Entry, error) {
+			if env.Key(p) == env.Key(bad) {
+				return nil, fmt.Errorf("open %s: %w", p, fs.ErrPermission)
+			}
+			return scan.ReadDir(p)
+		}
+	})
+	if res.sum.ReadErrors != 1 {
+		t.Fatalf("read errors = %d", res.sum.ReadErrors)
+	}
+	found := false
+	for _, s := range res.skipped {
+		if s.Why == "denied" && strings.HasSuffix(s.Path, "pyproj") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("skipped = %v", res.skipped)
+	}
+	if _, ok := res.cands["Users/u/source/repos/rustproj/target"]; !ok {
+		t.Fatal("the scan did not continue after the error")
+	}
+	if _, ok := res.cands["Users/u/source/repos/pyproj/.venv"]; ok {
+		t.Fatal("a folder that could not be read gave a candidate")
+	}
+}
+
+func TestPathsLimitTheScan(t *testing.T) {
+	f := build(t)
+	repos := filepath.Join(f.Env.Folder(env.Home), "source", "repos", "rustproj")
+	res := runScan(t, f, f.Env, Options{Paths: []string{repos}}, nil)
+	if len(res.cands) != 1 || res.cands["Users/u/source/repos/rustproj/target"].Rule != "rust-cargo" {
+		t.Fatalf("candidates = %v", keys(res.cands))
+	}
+	// A rule path inside the given path is reported. A rule path outside is not.
+	la := f.Env.Folder(env.LocalAppData)
+	res = runScan(t, f, f.Env, Options{Paths: []string{filepath.Join(la, "NVIDIA")}}, nil)
+	got := keys(res.cands)
+	if len(got) != 2 || !strings.Contains(got[0], "NVIDIA") {
+		t.Fatalf("candidates = %v", got)
+	}
+}
+
+func TestFiltersCategoryAndMinSize(t *testing.T) {
+	f := build(t)
+	res := runScan(t, f, f.Env, Options{Categories: map[string]bool{"shader": true}}, nil)
+	for p, c := range res.cands {
+		if c.Category != "shader" {
+			t.Errorf("%s has category %s", p, c.Category)
+		}
+	}
+	if len(res.cands) != 5 {
+		t.Fatalf("shader candidates = %v", keys(res.cands))
+	}
+	res = runScan(t, f, f.Env, Options{MinSize: 4000}, nil)
+	for p, c := range res.cands {
+		if c.Size < 4000 {
+			t.Errorf("%s has size %d", p, c.Size)
+		}
+	}
+}
+
+func TestNonLatinNamesAndLongPath(t *testing.T) {
+	f := build(t)
+	res := runScan(t, f, f.Env, Options{}, nil)
+	if _, ok := res.cands["Users/u/source/repos/\u30d7\u30ed\u30b8\u30a7\u30af\u30c8/target"]; !ok {
+		t.Fatal("the Japanese project is missing")
+	}
+	if c := res.cands["Users/u/AppData/Local/pip/Cache"]; c.Size != 600 {
+		t.Fatalf("pip cache with names in other scripts: %+v", c)
+	}
+	if c := res.cands["Users/u/AppData/Local/npm-cache/_cacache"]; c.Size != 2600 {
+		t.Fatalf("npm cache with a long path: %+v", c)
+	}
+}
+
+func TestFixedScores(t *testing.T) {
+	f := build(t)
+	res := runScan(t, f, f.Env, Options{}, nil)
+	c := res.cands["Users/u/AppData/Local/D3DSCache"]
+	if c.ScoreSafe != 0.95 || c.ScoreWant <= 0 || !has(c.Reasons, "age_days:200") || c.Text == "" || c.BlockedBy == nil {
+		t.Fatalf("%+v", c)
+	}
+	if c := res.cands["Users/u/AppData/Roaming/SlackLike/Cache"]; c.ScoreSafe != 0.5 || c.Group != "review" {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestExplainCandidateAndMissing(t *testing.T) {
+	f := build(t)
+	eng := newEngine(t, f.Env, out.NewJSON(&bytes.Buffer{}, nil))
+	ex := eng.Explain(context.Background(), filepath.Join(f.Env.Folder(env.LocalAppData), "D3DSCache"))
+	if !ex.Candidate || ex.Item == nil || ex.Item.Rule != "d3d-shader-cache" {
+		t.Fatalf("%+v", ex)
+	}
+	ex = eng.Explain(context.Background(), filepath.Join(f.Env.Folder(env.Home), "source", "repos", "pyproj", "pkg", "__pycache__"))
+	if !ex.Candidate || ex.Item.Rule != "python" {
+		t.Fatalf("deep detector: %+v", ex)
+	}
+	ex = eng.Explain(context.Background(), filepath.Join(f.Env.Folder(env.Home), "source", "repos", "dotnet", "App", "bin"))
+	if !ex.Candidate || ex.Item.Rule != "dotnet-project" {
+		t.Fatalf("under detector: %+v", ex)
+	}
+	ex = eng.Explain(context.Background(), filepath.Join(f.Env.Folder(env.Home), "source", "repos", "goproj", "bin"))
+	if ex.Candidate || ex.Why != "no_rule" {
+		t.Fatalf("%+v", ex)
+	}
+	ex = eng.Explain(context.Background(), filepath.Join(f.Env.Folder(env.Home), ".ssh"))
+	if ex.Candidate || !ex.Protected || ex.Why != protect.WhySecret {
+		t.Fatalf("%+v", ex)
+	}
+	ex = eng.Explain(context.Background(), filepath.Join(f.Env.Folder(env.Home), "nothing"))
+	if ex.Exists || ex.Why != "missing" {
+		t.Fatalf("%+v", ex)
+	}
+	if f.JunctionErr == nil {
+		ex = eng.Explain(context.Background(), filepath.Join(f.Env.Folder(env.LocalAppData), "go-build", "jlink"))
+		if ex.Candidate || ex.Why != "reparse" {
+			t.Fatalf("%+v", ex)
+		}
+	}
+}
+
+func TestHardLinksDoNotBreakTheScan(t *testing.T) {
+	f := build(t)
+	res := runScan(t, f, f.Env, Options{}, nil)
+	c := res.cands["Users/u/AppData/Local/uv/cache"]
+	if c.Files != 2 || c.Size != 2000 {
+		t.Fatalf("phase 1 counts each name: %+v", c)
+	}
+}
+
+func keys(m map[string]out.Detail) []string {
+	var k []string
+	for p := range m {
+		k = append(k, p)
+	}
+	sort.Strings(k)
+	return k
+}

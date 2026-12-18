@@ -1,0 +1,332 @@
+// Command ravager is a command-line disk cleaner. This file only reads the arguments, calls the packages and
+// writes the output. See DESIGN.md.
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"ravager/internal/engine"
+	"ravager/internal/env"
+	"ravager/internal/out"
+	"ravager/internal/protect"
+	"ravager/internal/rank"
+	"ravager/internal/rules"
+)
+
+// Exit codes.
+const (
+	exitOK      = 0
+	exitUsage   = 1
+	exitSkipped = 2
+	exitFailure = 3
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr, env.NewReal())
+	stop()
+	os.Exit(code)
+}
+
+const usage = `Ravager finds disk space that you can get back. It reads names, sizes and dates only.
+
+Usage:
+  ravager scan [paths] [--json] [--category c,...] [--min-size n]
+  ravager explain <path> [--json]
+  ravager rules [--json]
+  ravager version [--json]
+  ravager clean ...      (not implemented)
+  ravager feedback ...   (not implemented)
+
+Run "ravager <command> --help" for the details of a command.
+`
+
+const scanHelp = `Usage: ravager scan [paths] [--json] [--category c,...] [--min-size n]
+
+Find the items that you can get back. Nothing is changed on the disk.
+
+Without paths, scan reads the known locations of the rules and looks for the folders of projects (build
+output) in the user profile folder. It does not read the other fixed drives yet, and it does not enter the
+data folders of apps (AppData) for projects.
+With paths, scan limits the project search to those paths. The rules report only the folders inside them.
+
+Options:
+  --json             Write one JSON object on each line (format version 1).
+  --category c,...   Report only these categories (for example shader,build).
+  --min-size n       Report only items of at least n bytes (a suffix K, M or G is allowed).
+
+Exit codes: 0 success, 1 wrong usage, 2 success but some folders were not read, 3 failure.
+`
+
+// run runs one command and returns the exit code.
+func run(ctx context.Context, args []string, stdout, stderr io.Writer, e env.Env) int {
+	if len(args) == 0 {
+		fmt.Fprint(stderr, usage)
+		return exitUsage
+	}
+	cmd, rest := args[0], args[1:]
+	switch cmd {
+	case "-h", "--help", "help":
+		fmt.Fprint(stdout, usage)
+		return exitOK
+	case "clean", "feedback":
+		fmt.Fprintf(stderr, "ravager %s: not implemented\n", cmd)
+		return exitUsage
+	case "scan", "explain", "rules", "version":
+	default:
+		fmt.Fprintf(stderr, "ravager: unknown command %q\n\n%s", cmd, usage)
+		return exitUsage
+	}
+	a, err := parseArgs(rest)
+	if err != nil {
+		fmt.Fprintf(stderr, "ravager %s: %v\n", cmd, err)
+		return exitUsage
+	}
+	if a.help {
+		if cmd == "scan" {
+			fmt.Fprint(stdout, scanHelp)
+		} else {
+			fmt.Fprint(stdout, usage)
+		}
+		return exitOK
+	}
+	pack, err := loadPack(e, stderr)
+	if err != nil {
+		fmt.Fprintf(stderr, "ravager: %v\n", err)
+		return exitFailure
+	}
+	switch cmd {
+	case "version":
+		return cmdVersion(a, pack, stdout)
+	case "rules":
+		return cmdRules(a, pack, stdout)
+	case "explain":
+		return cmdExplain(ctx, a, e, pack, stdout, stderr)
+	}
+	return cmdScan(ctx, a, e, pack, stdout, stderr)
+}
+
+// loadPack loads the embedded pack and the user rules. A bad user file is a warning.
+func loadPack(e env.Env, stderr io.Writer) (*rules.Pack, error) {
+	l := rules.Loader{Env: e, Guard: protect.New(e)}
+	p, err := l.LoadEmbedded()
+	if err != nil {
+		return nil, err
+	}
+	for _, uerr := range l.LoadUser(p) {
+		fmt.Fprintf(stderr, "warning: %v\n", uerr)
+	}
+	return p, nil
+}
+
+type args struct {
+	json       bool
+	help       bool
+	categories map[string]bool
+	minSize    int64
+	paths      []string
+}
+
+// parseArgs reads the options. An option can be before or after the paths.
+func parseArgs(in []string) (args, error) {
+	var a args
+	for i := 0; i < len(in); i++ {
+		s := in[i]
+		if !strings.HasPrefix(s, "-") || s == "-" {
+			a.paths = append(a.paths, s)
+			continue
+		}
+		name, val, hasVal := strings.Cut(strings.TrimLeft(s, "-"), "=")
+		need := func() (string, error) {
+			if hasVal {
+				return val, nil
+			}
+			if i+1 >= len(in) {
+				return "", fmt.Errorf("option --%s needs a value", name)
+			}
+			i++
+			return in[i], nil
+		}
+		switch name {
+		case "json":
+			a.json = true
+		case "h", "help":
+			a.help = true
+		case "category":
+			v, err := need()
+			if err != nil {
+				return a, err
+			}
+			a.categories = map[string]bool{}
+			for _, c := range strings.Split(v, ",") {
+				c = strings.TrimSpace(c)
+				if !contains(rules.Categories, c) {
+					return a, fmt.Errorf("unknown category %q", c)
+				}
+				a.categories[c] = true
+			}
+		case "min-size":
+			v, err := need()
+			if err != nil {
+				return a, err
+			}
+			n, err := parseSize(v)
+			if err != nil {
+				return a, err
+			}
+			a.minSize = n
+		default:
+			return a, fmt.Errorf("unknown option %q", s)
+		}
+	}
+	return a, nil
+}
+
+func contains(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func parseSize(s string) (int64, error) {
+	mult := int64(1)
+	t := strings.ToUpper(strings.TrimSpace(s))
+	if t != "" {
+		switch t[len(t)-1] {
+		case 'K':
+			mult, t = 1<<10, t[:len(t)-1]
+		case 'M':
+			mult, t = 1<<20, t[:len(t)-1]
+		case 'G':
+			mult, t = 1<<30, t[:len(t)-1]
+		}
+	}
+	n, err := strconv.ParseInt(t, 10, 64)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("%q is not a size", s)
+	}
+	return n * mult, nil
+}
+
+func cmdVersion(a args, p *rules.Pack, w io.Writer) int {
+	if a.json {
+		j := out.NewJSON(w, nil)
+		j.Hello(out.Hello{Tool: "ravager", Version: engine.Version, Rules: p.Version, Models: rank.Models})
+		return exitOK
+	}
+	fmt.Fprintf(w, "ravager %s\nrules %s\nmodels %s\n", engine.Version, p.Version, rank.Models)
+	return exitOK
+}
+
+func cmdRules(a args, p *rules.Pack, w io.Writer) int {
+	if a.json {
+		j := out.NewJSON(w, nil)
+		j.Line(out.RulesHead{Head: out.NewHead("rules"), Rules: p.Version, RuleCount: len(p.Rules), Detectors: len(p.Projects)})
+		for _, r := range p.Rules {
+			j.Line(out.RuleLine{Head: out.NewHead("rule"), ID: r.ID, App: r.App, Category: r.Category, Group: r.Group,
+				Regenerable: r.Regenerable, Paths: nonNil(r.Paths), Running: nonNil(r.Running), MinAgeDays: r.MinAgeDays, Note: r.Note})
+		}
+		for _, d := range p.Projects {
+			j.Line(out.DetectorLine{Head: out.NewHead("detector"), ID: d.ID, App: d.App, Category: d.Category, Group: d.Group,
+				Markers: nonNil(d.Marker), Dirs: nonNil(d.Dirs), Deep: nonNil(d.Deep), Proof: d.Proof, Under: d.Under, Note: d.Note})
+		}
+		return exitOK
+	}
+	fmt.Fprintf(w, "Rule pack %s: %d rules, %d detectors\n\nRULES\n", p.Version, len(p.Rules), len(p.Projects))
+	for _, r := range p.Rules {
+		fmt.Fprintf(w, "  %-22s %-9s %-7s %s\n", r.ID, r.Category, r.Group, strings.Join(r.Paths, "  "))
+	}
+	fmt.Fprintf(w, "\nDETECTORS\n")
+	for _, d := range p.Projects {
+		extra := ""
+		if d.Proof != "" {
+			extra += " proof=" + d.Proof
+		}
+		if d.Under != "" {
+			extra += " under=" + d.Under
+		}
+		fmt.Fprintf(w, "  %-18s marker %-40s dirs %s%s\n", d.ID, strings.Join(d.Marker, ","), strings.Join(append(append([]string{}, d.Dirs...), d.Deep...), ","), extra)
+	}
+	return exitOK
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+func absPath(p string) (string, error) {
+	a, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Clean(a), nil
+}
+
+func cmdExplain(ctx context.Context, a args, e env.Env, p *rules.Pack, stdout, stderr io.Writer) int {
+	if len(a.paths) != 1 {
+		fmt.Fprintln(stderr, "ravager explain: give one path")
+		return exitUsage
+	}
+	path, err := absPath(a.paths[0])
+	if err != nil {
+		fmt.Fprintf(stderr, "ravager explain: %v\n", err)
+		return exitUsage
+	}
+	eng := engine.New(e, p, protect.New(e), out.Discard{})
+	ex := eng.Explain(ctx, path)
+	if a.json {
+		out.NewJSON(stdout, nil).Line(ex)
+	} else {
+		out.PrintExplain(stdout, ex)
+	}
+	return exitOK
+}
+
+func cmdScan(ctx context.Context, a args, e env.Env, p *rules.Pack, stdout, stderr io.Writer) int {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var sink out.Sink
+	var j *out.JSON
+	if a.json {
+		j = out.NewJSON(stdout, cancel)
+		sink = j
+	} else {
+		sink = out.NewTable(stdout, stderr)
+	}
+	opts := engine.Options{Categories: a.categories, MinSize: a.minSize}
+	for _, s := range a.paths {
+		ap, err := absPath(s)
+		if err != nil {
+			fmt.Fprintf(stderr, "ravager scan: %v\n", err)
+			return exitUsage
+		}
+		opts.Paths = append(opts.Paths, ap)
+	}
+	eng := engine.New(e, p, protect.New(e), sink)
+	sum := eng.Scan(ctx, opts)
+	if j != nil && j.Err() != nil {
+		fmt.Fprintf(stderr, "ravager scan: cannot write the output: %v\n", j.Err())
+		return exitFailure
+	}
+	if ctx.Err() != nil {
+		fmt.Fprintln(stderr, "ravager scan: stopped")
+		return exitFailure
+	}
+	if sum.ReadErrors > 0 {
+		return exitSkipped
+	}
+	return exitOK
+}

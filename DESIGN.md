@@ -44,14 +44,17 @@ Each candidate is in one group. A path that is Protected is never a candidate.
 
 Protected paths (version 1):
 
-- The roots and system folders: a drive root, `%SystemRoot%`, `%ProgramFiles%`, `%ProgramFiles(x86)%`, the user
-  profile folder itself, `%APPDATA%`, `%LOCALAPPDATA%` and `%PROGRAMDATA%` themselves.
+- The roots and system folders: a drive root, `%SystemRoot%`, `%ProgramFiles%` and `%ProgramFiles(x86)%` with all that
+  they hold, the user profile folder itself, `%APPDATA%`, `%LOCALAPPDATA%` and `%PROGRAMDATA%` themselves. A folder
+  that holds one of these is Protected too (for example `C:\Users`), so a parent is never offered. A rule that needs
+  a path in `%SystemRoot%` (for example `Windows\Temp`) needs an explicit exception in `internal/protect`.
 - User work: Desktop, Documents, Pictures, Music, Videos and their contents, unless a project detector matches a
   regenerable folder of a project in them. In that case only that folder can be a candidate.
 - Secrets: `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, password stores, crypto wallets, browser profile data
   that is not a cache (`Login Data`, `Cookies`, `Bookmarks`, `Local Storage`, `IndexedDB`).
 - Game saves and virtual machine disks (`*.vhdx`, `*.vmdk`, `*.vdi`, `*.qcow2`).
-- Tracked files of a git working tree, and each `.git` folder.
+- Each `.git` folder. A folder that holds files that git tracks is not Protected: it is `review` with the reason
+  `git_tracked` (section 6).
 - The memory, settings and credential files of AI tools (for example `.claude\*.json`, `CLAUDE.md`, `memory`).
   The session logs of AI tools are `review`, not `safe`.
 - The data folder of Ravager itself.
@@ -64,15 +67,22 @@ internal/env/       The environment: variables, known folders, the clock. Tests 
 internal/scan/      The walker. Phase 1: a fast parallel walk. Phase 2: the exact size of a candidate.
 internal/rules/     The rule pack: load, check, match known locations. rules/pack/*.yaml is embedded.
 internal/detect/    Project detectors, the orphan detector, the staleness detector.
+internal/engine/    The candidate pipeline: rules and detectors, measure, git and age checks, scores, the one call of
+                    protect, the sink. Also `explain`. (Added in step 2: cmd/ has no logic.)
 internal/apps/      The installed apps (Uninstall registry keys, Store packages) and the processes that run.
 internal/protect/   The Protected check. The last gate before the output.
 internal/rank/      Features, the neural network, the tree model, the reason text. Models are embedded.
+                    (Now: only the fixed score table of section 9 and the text of a candidate.)
 internal/feedback/  The Keep and Clean decisions of the user, and the exclusion list.
 internal/recycle/   The move to the Recycle Bin. The only package that changes the disk.
 internal/out/       The JSON lines writer and the text writer.
 train/              Python: the label generator, the training, the export of the models. Not shipped.
-testdata/, tools/   Fixtures and the fixture maker.
+testdata/, tools/   Fixtures and the fixture maker (`tools/mkfixture`, the library is `tools/mkfixture/fixture`).
+internal/archtest/  The tests of the rules below (no os.Remove outside recycle, no env access outside env).
 ```
+
+`internal/env` also has the path helpers: `Long` (adds `\\?\`), `Short` (removes it), `Key` (the form that code
+compares: no prefix, cleaned, lower case) and `MatchName` (the wildcards `*` and `?`, case not important).
 
 Rules for the code:
 
@@ -93,10 +103,13 @@ Phase 1 is a parallel walk with a fixed number of workers (default: the number o
   folder listing. Do not open each file.
 - **Reparse points.** If an entry has `FILE_ATTRIBUTE_REPARSE_POINT`, do not go into it and do not add its size.
   This covers junctions, symbolic links and mount points. Read the raw attribute: do not depend on the mode bits
-  of Go, because their meaning changed between Go versions. Write a `skipped` line with `"why":"reparse"`.
+  of Go, because their meaning changed between Go versions. Write a `skipped` line with `"why":"reparse"` for a
+  folder. A file that is a reparse point is ignored with no line. A reparse point is expected, so it does not
+  change the exit code.
 - **Cloud files.** An entry with `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` or `FILE_ATTRIBUTE_OFFLINE` is
   online-only. Count it as 0 bytes on the disk, and never open it.
-- **Access denied.** Write a `skipped` line with `"why":"denied"` and continue. The exit code is then 2.
+- **Access denied.** Write a `skipped` line with `"why":"denied"` and continue. The exit code is then 2. Another
+  read error gives `"why":"error"` (with the text in `"error"`) and the same exit code.
 - **Long paths.** Use the `\\?\` prefix, so paths longer than 260 characters work.
 - Keep a compact record for each folder only (not for each file): total size, file count, newest write time,
   counts by file extension group, and a sample of at most 32 file names. Millions of files must not use
@@ -118,35 +131,64 @@ path a candidate.
 ```yaml
 version: 2026.12.1
 rules:
-  - id: nvidia-dxcache
+  - id: nvidia-shader-cache
     app: NVIDIA driver
     category: shader
-    group: safe              # safe or review
+    group: safe              # safe or review. A safe rule needs regenerable: true
     regenerable: true
     paths:
       - '%LOCALAPPDATA%\NVIDIA\DXCache'
       - '%LOCALAPPDATA%\NVIDIA\GLCache'
     running: []              # process names. If one runs, write blocked_by and do not clean
-    min_age_days: 0          # optional. Only entries older than this are counted
+    min_age_days: 0          # optional. The newest write in the folder must be older than this
     note: The driver makes these files again when a game starts.
 projects:
   - id: rust-cargo
-    marker: Cargo.toml       # a file that identifies the project folder
-    dirs: [target]           # the regenerable folders next to the marker
+    app: Rust (Cargo)        # optional name for the text. The default is the id
+    marker: Cargo.toml       # a file that identifies the project folder. A text or a list. Wildcards are allowed
+    dirs: [target]           # the regenerable folders next to the marker. Wildcards are allowed
     category: build
-  - id: node
-    marker: package.json
-    dirs: [node_modules, .next, .nuxt, dist/.cache]
+  - id: cmake
+    marker: CMakeLists.txt
+    dirs: ['build*']
+    proof: CMakeCache.txt    # a folder is a candidate only when this file is in it
+    category: build
+  - id: dotnet-project
+    marker: ['*.csproj', '*.vcxproj', '*.fsproj']
+    under: dotnet-solution   # the project is valid only at or below a folder that has the marker of this project
+    dirs: [bin, obj]
+    category: build
+  - id: python
+    marker: [pyproject.toml, requirements.txt]
+    dirs: [.venv, .pytest_cache]
+    deep: [__pycache__]      # also at any depth below the project folder
     category: build
 ```
 
 - A path can use environment variables and the wildcards `*` and `?` in one path segment. `**` is not allowed.
-- The loader refuses a pack with an unknown key, a relative path, a path that is Protected, or a duplicate `id`.
+- The loader refuses a pack with an unknown key, a relative path, a path that is Protected, a duplicate `id`,
+  a version that differs between the files of the pack, or an `under` that names no project.
+- The keys `app`, a list in `marker`, wildcards in `marker` and `dirs`, `deep`, `proof` and `under` of a project are
+  extensions of the first design. A name in `marker`, `dirs`, `deep` and `proof` is one file or folder name, never
+  a path. A pack has at most 64 project detectors.
+- `min_age_days` works on the whole folder: the folder is a candidate only when its newest write is older than
+  this number. (A count of only the old files would make the clean remove new files.)
+- A folder is never a candidate when it is empty.
 - A project folder is `safe` only if it is regenerable and, when it is in a git working tree, git does not
-  track files in it. Find this with `git ls-files` for that folder if `git` is installed. Without git, the
-  group is `review`.
-- The age of a project is the newest write time of the files outside its regenerable folders. A project that
-  was changed in the last 14 days gives `review`, with the reason `project_active`.
+  track files in it. A project is in a git working tree when its folder or a parent has a `.git` entry. If `git`
+  is on PATH, run `git -C <project> ls-files -- <folder>` and stop at the first line. If git lists a file, the
+  group is `review` with the reason `git_tracked`. If git lists nothing, the reason is `git_untracked` and the
+  group stays. If `git` is not on PATH, or it fails, the group is `review` with the reason `git_unknown`. A
+  project outside a git working tree keeps the group of its detector.
+- The age of a project is the newest write time of the files outside its regenerable folders (the matched
+  folders, `.git`, and the folders `node_modules`, `.venv`, `__pycache__`, `.pytest_cache`, `.mypy_cache`,
+  `.ruff_cache`, `.gradle`, `.vs`, `.next` and `.nuxt`). A project that was changed in the last 14 days gives
+  `review`, with the reason `project_active`.
+- The project walk does not enter: a matched regenerable folder (a separate walk with the same reparse rule
+  measures it), `.git`, `%SystemRoot%`, `$Recycle.Bin`, `System Volume Information`, and the folders that the rules
+  matched. When `scan` has no paths, the walk starts in the user profile folder and it also does not enter
+  `AppData` (installed apps have `node_modules` too), the folders of the profile that start with a dot (for
+  example `.vscode\extensions`) and `scoop`.
 
 ## 7. The output (version 1)
 
@@ -169,18 +211,30 @@ error. The format has the version number `"v":1`. A change that breaks a reader 
 
 (The candidate object is one line in the real output.)
 
-- `id` is stable for one path: a hash of the normalised path. A host uses it in `clean --from`.
+- `id` is stable for one path: "c" and the first 12 hex digits of the SHA-256 of the normalised path (lower case,
+  no `\\?\` prefix). A host uses it in `clean --from`. Paths in the output never have the prefix `\\?\`.
+- `reasons` start with the source (`rule` or `detector`), then `regenerable`, then codes such as `project:<id>`,
+  `marker:<file>`, `proof:<file>`, `git_tracked`, `git_untracked`, `git_unknown`, `project_active` and
+  `age_days:<n>`.
 - `reasons` are codes for programs. `text` is one or two sentences for people, in plain English.
 - When no model is loaded, `score_safe` and `score_want` come from the rules: see section 9.
 - Without `--json`, `scan` writes a table for people, sorted by size.
 
-Exit codes: `0` success, `1` wrong usage, `2` success but some folders were skipped, `3` failure.
+Exit codes: `0` success, `1` wrong usage, `2` success but some folders could not be read (a `skipped` line with
+`denied` or `error`), `3` failure. A `skipped` line with `reparse` does not change the exit code. Phase 1 counts
+each name of a hard link, so `size` can be too large. Phase 2 (step 4) corrects this.
+
+`explain --json` writes one line: `{"v":1,"type":"explain","path":...,"exists":...,"candidate":...,"protected":...,
+"why":...,"item":{...}}`. The `item` has the fields of a candidate line. `why` is a code: `missing`, `reparse`,
+`no_rule`, `empty`, `too_new` or a Protected code (`root`, `system`, `user_work`, `contains_protected`, `secret`,
+`game_save`, `vm_disk`, `git`, `ai_config`, `own_data`). `rules --json` writes a `rules` line, then a `rule` line for
+each rule and a `detector` line for each project detector.
 
 Commands:
 
 | Command | Job |
 |---|---|
-| `scan [paths] [--json] [--category c,...] [--min-size n]` | Find the candidates. Without paths, scan the known locations and the fixed drives |
+| `scan [paths] [--json] [--category c,...] [--min-size n]` | Find the candidates. Without paths, scan the known locations of the rules and the user profile folder for projects (the other fixed drives are not read yet). With paths, the project search is limited to them, and a rule reports only the folders inside them |
 | `explain <path> [--json]` | Give the group, the scores and the reasons for one path, also when it is not a candidate |
 | `clean --from <file> [--dry-run] [--json]` | Move the listed candidates to the Recycle Bin |
 | `feedback <keep or clean or keep-always> <path>` | Record a decision of the user |

@@ -1,0 +1,325 @@
+// Package engine is the candidate pipeline. It joins the rules, the project detectors, the scanner and the
+// Protected check, and writes the candidates to a sink. It is the only place that calls Guard.Check for a
+// candidate (see admit), so no item can reach the output without that check.
+package engine
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"ravager/internal/detect"
+	"ravager/internal/env"
+	"ravager/internal/out"
+	"ravager/internal/protect"
+	"ravager/internal/rank"
+	"ravager/internal/rules"
+	"ravager/internal/scan"
+)
+
+// Version is the version of the tool.
+const Version = "0.1.0"
+
+// ProjectActiveDays is the age limit of the project rule: a project whose source changed in this time is
+// "project_active" and goes to review.
+const ProjectActiveDays = 14
+
+// Engine finds candidates.
+type Engine struct {
+	Env     env.Env
+	Pack    *rules.Pack
+	Guard   *protect.Guard
+	Sink    out.Sink
+	Workers int
+	// ReadDir replaces the folder reader of the scanner. Only tests set it.
+	ReadDir func(path string) ([]scan.Entry, error)
+
+	matcher *detect.Matcher
+}
+
+// New makes an engine.
+func New(e env.Env, p *rules.Pack, g *protect.Guard, s out.Sink) *Engine {
+	return &Engine{Env: e, Pack: p, Guard: g, Sink: s, matcher: detect.NewMatcher(p.Projects)}
+}
+
+// Options are the options of a scan.
+type Options struct {
+	Paths      []string        // absolute paths. Empty: the known locations and the user profile.
+	Categories map[string]bool // empty: all categories
+	MinSize    int64
+}
+
+// Summary is the result of a scan.
+type Summary struct {
+	Candidates  int
+	BytesSafe   int64
+	BytesReview int64
+	Skipped     int // the number of skipped lines
+	ReadErrors  int // folders that the scanner could not read (exit code 2)
+	Protected   int // items that the Protected check refused
+}
+
+// item is something that a rule or a detector named.
+type item struct {
+	path   string
+	origin protect.Origin
+	rule   *rules.Rule
+	hit    *detect.Hit
+	active bool // for a detector hit: the project is active (computed before)
+}
+
+// result is an item with its measures.
+type result struct {
+	detail    out.Detail
+	rec       scan.Rec
+	origin    protect.Origin
+	protected protect.Result
+	why       string // not empty when the item is not a candidate
+}
+
+// run is the state of one scan.
+type run struct {
+	e     *Engine
+	ctx   context.Context
+	stats scan.Stats
+
+	skipped  atomic.Int64
+	readErrs atomic.Int64
+
+	mu        sync.Mutex
+	sum       Summary
+	published []string // keys of the published candidates
+	opts      Options
+	active    map[string]*activeVal
+	allHits   map[string]bool
+}
+
+type activeVal struct {
+	once sync.Once
+	val  bool
+}
+
+func newRun(e *Engine, ctx context.Context, o Options) *run {
+	return &run{e: e, ctx: ctx, opts: o, active: map[string]*activeVal{}, allHits: map[string]bool{}}
+}
+
+func (r *run) scanCfg() scan.Config {
+	return scan.Config{Workers: r.e.Workers, OnSkip: r.onSkip, ReadDir: r.e.ReadDir, Stats: &r.stats}
+}
+
+func (r *run) onSkip(path, why string, err error) {
+	r.skipped.Add(1)
+	if why != scan.WhyReparse {
+		r.readErrs.Add(1)
+	}
+	s := out.Skipped{Path: path, Why: why}
+	if err != nil {
+		s.Error = err.Error()
+	}
+	r.e.Sink.Skipped(s)
+}
+
+// Scan finds the candidates and writes them to the sink.
+func (e *Engine) Scan(ctx context.Context, o Options) Summary {
+	t0 := time.Now()
+	r := newRun(e, ctx, o)
+	e.Sink.Hello(out.Hello{Tool: "ravager", Version: Version, Rules: e.Pack.Version, Models: rank.Models})
+	stop := r.startProgress()
+
+	matched := r.scanRules()
+	r.scanProjects(matched)
+
+	stop()
+	r.mu.Lock()
+	sum := r.sum
+	r.mu.Unlock()
+	sum.Skipped = int(r.skipped.Load())
+	sum.ReadErrors = int(r.readErrs.Load())
+	e.Sink.Done(out.Done{Candidates: sum.Candidates, BytesSafe: sum.BytesSafe, BytesReview: sum.BytesReview,
+		ElapsedMS: time.Since(t0).Milliseconds(), Skipped: sum.Skipped})
+	return sum
+}
+
+// startProgress writes a progress line each 250 ms. The returned function stops it.
+func (r *run) startProgress() func() {
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		t := time.NewTicker(250 * time.Millisecond)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-r.ctx.Done():
+				return
+			case <-t.C:
+				if r.stats.Dirs.Load() == 0 {
+					continue
+				}
+				r.e.Sink.Progress(out.Progress{Dirs: r.stats.Dirs.Load(), Files: r.stats.Files.Load(),
+					Bytes: r.stats.Bytes.Load(), Path: r.stats.Current()})
+			}
+		}
+	}()
+	return func() { close(done); wg.Wait() }
+}
+
+// inScope tells if a path is inside one of the paths that the user gave.
+func (r *run) inScope(path string) bool {
+	if len(r.opts.Paths) == 0 {
+		return true
+	}
+	for _, p := range r.opts.Paths {
+		if env.Within(path, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// scanRules finds the folders of the rules. It returns the keys of all matched folders.
+func (r *run) scanRules() map[string]bool {
+	matched := map[string]bool{}
+	var items []item
+	for i := range r.e.Pack.Rules {
+		rule := &r.e.Pack.Rules[i]
+		for _, pat := range rule.Patterns {
+			for _, p := range rules.Expand(pat, func(p, why string) { r.onSkip(p, why, nil) }) {
+				k := env.Key(p)
+				if matched[k] || !r.inScope(p) {
+					continue
+				}
+				matched[k] = true
+				items = append(items, item{path: p, origin: protect.FromRule, rule: rule})
+			}
+		}
+	}
+	for _, it := range items {
+		if r.ctx.Err() != nil {
+			break
+		}
+		r.publish(r.evaluate(it))
+	}
+	return matched
+}
+
+// admit is the one place where the candidate pipeline calls the Protected check.
+func (e *Engine) admit(path string, o protect.Origin, rec *scan.Rec) protect.Result {
+	var c protect.Content
+	if rec != nil {
+		c.VMDisks = rec.Ext[scan.GroupVMDisk]
+	}
+	return e.Guard.Check(path, o, c)
+}
+
+// evaluate measures an item and decides its group, reasons and scores.
+func (r *run) evaluate(it item) result {
+	e := r.e
+	res := result{origin: it.origin}
+	d := &res.detail
+	d.Path, d.Kind = it.path, "dir"
+	d.ID = idOf(it.path)
+	if p := e.admit(it.path, it.origin, nil); p.Protected {
+		res.protected = p
+		return res
+	}
+	rec, _ := scan.Measure(r.ctx, it.path, r.scanCfg())
+	if r.ctx.Err() != nil {
+		res.why = "cancelled"
+		return res
+	}
+	res.rec = rec
+	d.Size, d.Files = rec.Size, rec.Files
+	now := e.Env.Now()
+	age := ageDays(now, rec.Newest)
+	d.NewestWrite = rec.Newest.UTC().Format(time.RFC3339)
+	d.LastUsed = d.NewestWrite
+	d.BlockedBy = []string{}
+	if rec.Files == 0 {
+		res.why = "empty"
+		return res
+	}
+	switch {
+	case it.rule != nil:
+		rl := it.rule
+		if rl.MinAgeDays > 0 && age < rl.MinAgeDays {
+			res.why = "too_new"
+			return res
+		}
+		d.Group, d.Category, d.App, d.Rule, d.Regenerable = rl.Group, rl.Category, rl.App, rl.ID, rl.Regenerable
+		d.Reasons = []string{"rule"}
+		if rl.Regenerable {
+			d.Reasons = append(d.Reasons, "regenerable")
+		}
+	case it.hit != nil:
+		h := it.hit
+		pj := h.Project
+		d.Group, d.Category, d.App, d.Rule, d.Regenerable = pj.Group, pj.Category, pj.App, pj.ID, true
+		d.Reasons = []string{"detector", "regenerable", "project:" + pj.ID}
+		if h.Marker != "" {
+			d.Reasons = append(d.Reasons, "marker:"+h.Marker)
+		}
+		if h.Proof != "" {
+			d.Reasons = append(d.Reasons, "proof:"+h.Proof)
+		}
+		d.Reasons = append(d.Reasons, r.projectChecks(it, d)...)
+	}
+	d.Reasons = append(d.Reasons, "age_days:"+itoa(age))
+	d.ScoreSafe, d.ScoreWant = rank.Scores(d.Group, d.Size, age)
+	d.Text = rank.Text(d.Category, d.App, d.Group, d.Reasons, age)
+	res.protected = e.admit(it.path, it.origin, &rec)
+	return res
+}
+
+// publish writes a candidate to the sink when it passes the filters.
+func (r *run) publish(res result) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	d := res.detail
+	switch {
+	case res.protected.Protected:
+		r.sum.Protected++
+		return
+	case res.why != "":
+		return
+	case d.Size < r.opts.MinSize:
+		return
+	case len(r.opts.Categories) > 0 && !r.opts.Categories[d.Category]:
+		return
+	}
+	k := env.Key(d.Path)
+	for _, p := range r.published {
+		if env.Within(k, p) || env.Within(p, k) {
+			return
+		}
+	}
+	r.published = append(r.published, k)
+	r.sum.Candidates++
+	if d.Group == "safe" {
+		r.sum.BytesSafe += d.Size
+	} else {
+		r.sum.BytesReview += d.Size
+	}
+	r.e.Sink.Candidate(out.Candidate{Detail: d})
+}
+
+func idOf(path string) string {
+	h := sha256.Sum256([]byte(env.Key(path)))
+	return "c" + hex.EncodeToString(h[:6])
+}
+
+func ageDays(now, t time.Time) int {
+	if t.IsZero() || t.After(now) {
+		return 0
+	}
+	return int(now.Sub(t).Hours() / 24)
+}
+
+func itoa(n int) string { return strconv.Itoa(n) }
