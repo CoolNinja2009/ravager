@@ -28,9 +28,9 @@ it. The requirements came from `..\Conqueror\docs\plans\m16-cleaner.md`.
 | `appcache` | Caches of apps, browsers and Electron apps | Rule pack |
 | `pkgcache` | npm, pnpm, pip, uv, cargo, Go, NuGet, Gradle, Maven caches | Rule pack |
 | `ai` | Hugging Face hub, Ollama and LM Studio models, sessions and logs of AI tools | Rule pack |
-| `orphan` | Folders that an uninstalled app left | Orphan detector |
+| `orphan` | Folders in `%APPDATA%`, `%LOCALAPPDATA%` and `LocalLow` that an uninstalled app left | Orphan detector |
 | `leftover` | Old installers, crash dumps, Windows Error Reporting files, old logs | Rule pack and detectors |
-| `stale` | Large files and folders that nobody used for a long time | Staleness detector |
+| `stale` | Large files and folders in Downloads that nobody used for a long time | Staleness detector |
 | `unknown` | Folders that look like a cache but that no rule lists | Neural network |
 
 ## 3. Groups
@@ -83,11 +83,15 @@ internal/env/       The environment: variables, known folders, the clock, the fi
                     for the last access time (registry). Tests give a fake one.
 internal/scan/      The walker. Phase 1: a fast parallel walk. Phase 2: the exact size of a candidate.
 internal/rules/     The rule pack: load, check, match known locations. rules/pack/*.yaml is embedded.
-internal/detect/    Project detectors, the orphan detector, the staleness detector.
+internal/detect/    Project detectors. The built-in detectors (orphan, stale, old-installer): the ids, the
+                    thresholds, the skip list of system folders and the installer names (builtin.go). The
+                    engine runs them (engine/builtin.go).
 internal/engine/    The candidate pipeline: rules and detectors, measure, git and age checks, scores, the one call of
                     protect, the sink. Also `explain`. (Added in step 2: cmd/ has no logic.)
 internal/apps/      The installed apps (Uninstall registry keys, Store packages) and the processes that run.
-                    (Now: only the names of the processes that run. Step 4b adds the installed apps.)
+                    The installed apps are a list of evidence names: the Uninstall keys (HKLM, WOW6432Node,
+                    HKCU), the Store packages (folders and registry keys), the folders in the program folders
+                    and one level below, and the processes. `Evidence.Match` is the match of section 5a.
 internal/protect/   The Protected check. The last gate before the output.
 internal/rank/      Features, the neural network, the tree model, the reason text. Models are embedded.
                     (Now: only the fixed score table of section 9 and the text of a candidate.)
@@ -140,7 +144,7 @@ one time with `scan.MeasureExact`. The project search walk keeps the fast reader
 - **The exact reader** (`scan.ReadDirExact`). It opens one handle on the folder (`FILE_LIST_DIRECTORY`,
   `FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT`, all share modes) and reads the records of
   `FileIdBothDirectoryInfo` in a loop. Each entry has the name, the attributes, the logical size, the allocated
-  size, the write time, the last access time and the file ID. No file is opened. The reader refuses a folder
+  size, the write time, the last access time, the creation time and the file ID. No file is opened. The reader refuses a folder
   handle that is itself a reparse point (a `skipped` line with `reparse`). The file ID is used only when the
   volume supports hard links (`FILE_SUPPORTS_HARD_LINKS`). Else it is 0.
 - **Fall back.** When the call fails (a file system that does not support it), the reader uses the fast reader:
@@ -165,6 +169,44 @@ one time with `scan.MeasureExact`. The project search walk keeps the fast reader
   `0x80000000`). When the system records the last access time, `last_used` is the newest of the newest write and the
   newest access in the tree, and the candidate has the reason `last_access`. Else `last_used` is the newest write.
   `age_days` and `min_age_days` always use the write time.
+
+### 5a. The built-in detectors (step 4b)
+
+These detectors are in the program, not in the rule pack. Their items are always `review` and not regenerable.
+They run in a scan without paths, and in a scan with paths only for the entries inside the paths. `--category`
+filters them. The engine builds the list of installed apps (`internal/apps`) at most one time for each scan and
+each `explain`, and only when a built-in detector needs it. The Protected check uses the origin of a rule, so
+the content check for secret names applies.
+
+- **The match of a name with the installed apps.** Normalise both names (lower case, letters and digits only).
+  Two names match when they are equal, or when one contains the other and the shorter one has 5 or more
+  characters. A name also matches each word (3 or more characters) of a `DisplayName` or a `Publisher` with the
+  same rule. Thus `Code` matches the word `Code` of `Visual Studio Code`, `Adobe` matches the Publisher
+  `Adobe Inc.`, and `Go` does not match `Google`. When in doubt, the app counts as installed.
+- **Orphan** (`orphan`, category `orphan`). The places are the folders directly in `%APPDATA%`, `%LOCALAPPDATA%` and
+  `%USERPROFILE%\AppData\LocalLow`. A folder is a candidate when: no rule names it or a folder inside it (why
+  `rule_inside`), it is not on the skip list of system folders (`system_folder`, `detect/builtin.go`), no
+  evidence name matches it (`app_installed`, with the name in `evidence`), its `last_used` is older than
+  `--orphan-days` (default 180, why `too_new`), it is not empty, and it is not Protected. Reasons: `detector`,
+  `orphan`, `no_app`, `idle_days:<n>`. A left profile of an Electron app with `Local Storage` is Protected
+  (`contains_secret`). This is intended for version 1.
+- **Stale** (`stale`, category `stale`). The place is the folder Downloads (`FOLDERID_Downloads`): its direct
+  entries, files and folders. An entry is a candidate when its `last_used` is older than `--stale-days` (default
+  180) and its size is `--stale-min-size` (default 100 MiB) or more (why `too_new` or `too_small`). For an entry
+  of Downloads, `last_used` is the newest of the write time, the creation time (the time of the download) and,
+  when the system records it, the access time. For a folder it is the newest in the tree. Reasons: `detector`,
+  `stale`, `idle_days:<n>`.
+- **Old installer** (`old-installer`, category `leftover`). A file `*.exe`, `*.msi`, `*.msix`, `*.msixbundle` or
+  `*.appx` in Downloads, of 1 MiB or more, with a `last_used` older than 30 days. The name without the extension,
+  the version numbers and words such as `setup` or `x64` must have 5 or more characters and match an installed
+  app. Reasons: `detector`, `installer`, `app_installed`. An entry that is stale and an installer is reported one
+  time, as an installer.
+- **Priority.** The scan publishes the rules first, then the project detectors, then the built-in detectors.
+  `publish` refuses an item that overlaps a published item. Thus the more exact item wins: a `node_modules`
+  folder of a project in Downloads is reported, and the stale parent folder is not.
+- Downloads and LocalLow themselves are Protected (like `%APPDATA%`). Their entries are not Protected as a
+  whole, but each Protected rule applies (a `*.pem` file or a `*.vhdx` file in Downloads is Protected).
+- A file that is a reparse point or online-only is never a candidate (why `reparse` or `online_only`).
 
 ## 6. The rule pack
 
@@ -326,16 +368,24 @@ Exit codes: `0` success, `1` wrong usage, `2` success but some folders could not
 lines come from phase 1, which counts each name of a hard link. The `size` of a candidate comes from phase 2.
 
 `explain --json` writes one line: `{"v":1,"type":"explain","path":...,"exists":...,"candidate":...,"protected":...,
-"why":...,"item":{...}}`. The `item` has the fields of a candidate line. `why` is a code: `missing`, `reparse`,
-`no_rule`, `empty`, `too_new`, `no_proof` or a Protected code (`root`, `system`, `user_work`, `contains_protected`, `secret`,
+"why":...,"item":{...},"evidence":...}`. The `item` has the fields of a candidate line. `why` is a code: `missing`,
+`reparse`, `no_rule`, `empty`, `too_new`, `too_small`, `no_proof`, `system_folder`, `rule_inside`, `online_only`,
+`app_installed` (then `evidence` has the name of the installed app that matched) or a Protected code (`root`, `system`, `user_work`, `contains_protected`, `secret`,
 `contains_secret`, `game_save`, `vm_disk`, `git`, `ai_config`, `own_data`). `rules --json` writes a `rules` line, then a `rule` line for
-each rule and a `detector` line for each project detector. These lines have the field `source`.
+each rule and a `detector` line for each project detector. These lines have the field `source`. Then it writes a
+`builtin` line for each built-in detector, with `places` and `limits` (the thresholds after the options).
+
+- `kind` is `dir` or `file`. Only the Downloads detectors give a file.
+- The reasons of the built-in detectors are `detector`, `orphan`, `no_app`, `stale`, `installer`,
+  `app_installed` and `idle_days:<n>` (days from `last_used`). They have no `age_days`.
+- The table for people never joins a file row or a row with no app (a stale entry).
 
 Commands:
 
 | Command | Job |
 |---|---|
 | `scan [paths] [--json] [--category c,...] [--min-size n] [--all-drives]` | Find the candidates. Without paths, scan the known locations of the rules, and search for projects in the user profile folder and in the user-work known folders outside it. `--all-drives` also searches each fixed drive (not with paths). With paths, the project search is limited to them, and a rule reports only the folders inside them |
+| `scan ... [--orphan-days n] [--stale-days n] [--stale-min-size n]` | The thresholds of the built-in detectors (section 5a). `explain` and `rules` take them too |
 | `explain <path> [--json]` | Give the group, the scores and the reasons for one path, also when it is not a candidate |
 | `clean --from <file> [--dry-run] [--json]` | Move the listed candidates to the Recycle Bin |
 | `feedback <keep or clean or keep-always> <path>` | Record a decision of the user |
@@ -454,7 +504,7 @@ candidate.
 | 1 | The module, `env`, `out`, the scanner (phase 1), `protect`, the fixture maker, `scan --json` | normal. Done |
 | 2 | The rule pack loader and the first rules. The project detectors. `rules`, `explain` | normal. Done |
 | 3 | The research note becomes rules: shader, app, browser, package manager and AI tool locations | normal. Done (2026-12-18) |
-| 4 | 4a: phase 2 sizes (hard links, allocated size, last access), `blocked_by`, the scan scope (`--all-drives`). 4b: installed apps, orphans, staleness | hard. 4a done (2026-12-18). 4b open |
+| 4 | 4a: phase 2 sizes (hard links, allocated size, last access), `blocked_by`, the scan scope (`--all-drives`). 4b: installed apps, orphans, staleness | hard. Done (4a and 4b, 2026-12-18) |
 | 5 | `clean` with the Recycle Bin, the re-checks and the junction test | hard |
 | 6 | `train/`: the label generator, the network, the trees, the export. Go inference and the parity test | hard |
 | 7 | `feedback`, the exclusion list, the feedback inputs | normal |
@@ -480,3 +530,4 @@ step that must do it.
 | 7 | **The Recycle Bin and very large folders.** A move of a folder with 100,000 files to the Recycle Bin is slow, and Windows can delete an item permanently when it is too large for the bin (not confirmed). Test this in a fixture before `internal/recycle` is written. `clean` must refuse an item that Windows would delete permanently. An alternative is a quarantine folder on the same volume (a rename, which is fast). The owner must decide if `safe` items can be deleted permanently after a retention time | 5 |
 | 8 | **Scan scope.** Without paths, the project walk reads the profile only, and it does not go into a Documents folder that is a reparse point (OneDrive). Add `--all-drives`, and follow a known-folder redirect when Windows itself gives the target as the known folder. Done in 4a: `--all-drives`, and each user-work known folder whose real path is outside the profile is a root (section 6). Open: the walk does not enter OneDrive placeholder folders (cloud reparse tags), so projects in a synchronised Documents folder are not found. A later step must decide how to enter them without a recall of online-only files | 4 (4a done 2026-12-18). Cloud folders: open |
 | 9 | **Small items from the review of step 3.** (a) `hasProof` in `internal/engine` calls `scan.ReadDir` directly. It must use the `ReadDir` of the engine, so a test with a fake reader also controls the proof. (b) The process names in `running` are not confirmed. Check each name against a real process before `blocked_by` uses it. (c) The marker `*.vcxproj` of `dotnet-project` is not in the table of kondo. Confirm that a C++ project puts its output in `bin` and `obj`, or remove the marker. Done in 4a: (a) `hasProof` and `findHit` use the reader of the engine. (b) The names were compared with a process list of a real PC (`docs/checks.md`, section "Process names"). (c) The marker `*.vcxproj` was removed | 4 (done 2026-12-18) |
+| 10 | **Open after step 4.** (a) Orphans in `%PROGRAMDATA%`: a clean there needs administrator rights, so the orphan detector does not look there. (b) Cloud folders: the walk does not enter OneDrive placeholder folders (item 8). (c) Old logs and the folders of Windows Error Reporting (`%LOCALAPPDATA%\Microsoft\Windows\WER`, `%PROGRAMDATA%\Microsoft\Windows\WER`) have no rule yet. (d) The orphan detector sees the registry that the process sees. A process in a sandbox with a private copy of HKCU can miss the apps that are installed for the user only, and report false orphans | open |

@@ -24,6 +24,12 @@ Scope: without paths, `scan` searches for projects in the user profile folder an
 Documents, Pictures, Music and Videos when they are outside the profile. `scan --all-drives` also searches each
 fixed drive.
 
+Built-in detectors (always the review group): `orphan` finds folders in AppData, LocalAppData and LocalLow that
+no installed app matches and that nobody used for 180 days (`--orphan-days`). `stale` finds files and folders in
+Downloads of 100 MiB or more that nobody used for 180 days (`--stale-days`, `--stale-min-size`). `old-installer`
+(category `leftover`) finds installers in Downloads of apps that are installed. A candidate can be a file
+(`kind: "file"`). `explain` tells why a folder is not an orphan (for example `app_installed`).
+
 Status: in development. See `DESIGN.md`.
 
 ```powershell
@@ -31,4 +37,5 @@ go build -o bin/ravager.exe ./cmd/ravager
 bin\ravager.exe scan
 bin\ravager.exe scan --json
 bin\ravager.exe scan --all-drives
+bin\ravager.exe scan --category orphan,stale,leftover
 ```
