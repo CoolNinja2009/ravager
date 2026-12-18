@@ -43,3 +43,7 @@ list of system folders) and `internal/engine/builtin.go` (the pipeline). The exa
 `internal/scan/measure.go`. `docs/research.md` has the sources of the rules and
 the licenses of other tools. `docs/checks.md` has the checks that a rule can name as `source: test:<id>`; the same ids are in
 `internal/rules/pack/checks.txt`. `NOTICE.md` has the notice of kondo. The list of secret names is in `internal/scan/secret.go`.
+The clean pipeline (the file reader and the checks before each move) is in `internal/engine/clean.go`. The
+barriers of the bin are in `internal/recycle/recycle.go`, the real bin (IFileOperation, the progress sink, the `$I`
+check) in `internal/recycle/shell`, and the fake bin of the tests in `internal/recycle/fakebin`. Tests with the real
+Recycle Bin need `RAVAGER_REAL_BIN=1` and use fixture items only. Never empty the Recycle Bin.

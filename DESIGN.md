@@ -96,11 +96,15 @@ internal/protect/   The Protected check. The last gate before the output.
 internal/rank/      Features, the neural network, the tree model, the reason text. Models are embedded.
                     (Now: only the fixed score table of section 9 and the text of a candidate.)
 internal/feedback/  The Keep and Clean decisions of the user, and the exclusion list.
-internal/recycle/   The move to the Recycle Bin. The only package that changes the disk.
+internal/recycle/   The move to the Recycle Bin. The only package that changes the disk. recycle.Mover has the
+                    barriers before and after the move around a Bin (an interface). recycle/shell is the real
+                    bin (IFileOperation, Windows only). Only cmd/ravager imports it. recycle/fakebin is the bin
+                    of the tests (a folder). The $I format of the bin is in recycle/irecord.go.
 internal/out/       The JSON lines writer and the text writer.
 train/              Python: the label generator, the training, the export of the models. Not shipped.
 testdata/, tools/   Fixtures and the fixture maker (`tools/mkfixture`, the library is `tools/mkfixture/fixture`).
-internal/archtest/  The tests of the rules below (no os.Remove outside recycle, no env access outside env).
+internal/archtest/  The tests of the rules below (no os.Remove outside recycle, no env access outside env, only
+                    cmd/ravager imports recycle/shell, no non-test code imports recycle/fakebin).
 ```
 
 `internal/env` also has the path helpers: `Long` (adds `\\?\`), `Short` (removes it), `Key` (the form that code
@@ -109,7 +113,10 @@ compares: no prefix, cleaned, lower case) and `MatchName` (the wildcards `*` and
 Rules for the code:
 
 - Only `internal/recycle` can delete, move or rename a file of the user. A test fails the build when another
-  package imports the functions that do this (`os.Remove`, `os.RemoveAll`, `os.Rename`).
+  package calls the functions that do this (`os.Remove`, `os.RemoveAll`, `os.Rename`, and `DeleteFile`,
+  `RemoveDirectory`, `MoveFile`, `MoveFileEx` and `SHFileOperation` of `windows` and `syscall`, also with the
+  suffix `W`). Only `cmd/ravager` can import the real bin (`internal/recycle/shell`). The engine gets the bin
+  through the interface `recycle.Bin`.
 - All access to the environment goes through `internal/env`. No package calls `os.Getenv` or `os.UserHomeDir`
   directly. Thus a test can give a fake profile, and no test scans the real profile of the developer.
 - Windows-only code is in files with the suffix `_windows.go`. Each has a `_other.go` file that compiles on
@@ -395,6 +402,37 @@ each rule and a `detector` line for each project detector. These lines have the 
   `app_installed` and `idle_days:<n>` (days from `last_used`). They have no `age_days`.
 - The table for people never joins a file row or a row with no app (a stale entry).
 
+`clean --json` writes a `hello` line, one `clean` line for each item, and a `done` line (compatible additions to
+version 1):
+
+```json
+{"v":1,"type":"clean","id":"c1a2b3c4d5e6f","path":"C:\\Users\\u\\AppData\\Local\\D3DSCache","kind":"dir",
+ "size":5096,"group":"safe","rule":"d3d-shader-cache","result":"cleaned","blocked_by":[]}
+{"v":1,"type":"clean","id":"c...","path":"...","kind":"dir","size":3000,"group":"review","rule":"crash-dumps",
+ "result":"kept","why":"review_needs_flag","blocked_by":[]}
+{"v":1,"type":"error","path":"...","why":"after_check","error":"the item is gone, but the Recycle Bin has no record of it"}
+{"v":1,"type":"done","dry_run":false,"cleaned":1,"would_clean":0,"kept":1,"bytes_cleaned":5096,
+ "bytes_would_clean":0,"bytes_kept":3000,"stopped":false,"elapsed_ms":420}
+```
+
+- `result` is `cleaned`, `would_clean` (with `--dry-run`) or `kept`. A kept item has `why` and can have `error`
+  (details for people, for example an HRESULT of Windows). `blocked_by` names the processes when `why` is
+  `blocked`.
+- `kind`, `size`, `group` and `rule` come from the evaluation at clean time. An item that was kept before the
+  evaluation has the values of the file and `size` 0. The `done` line has the sums of `size`.
+- The `why` codes of clean: `id_mismatch`, `inside_other`, `missing`, `not_candidate`, `rule_changed`,
+  `group_changed`, `kind_changed`, `review_needs_flag`, `blocked`, `reparse`, `cancelled`, a why code of explain
+  (for example `contains_secret`, `too_new`, `no_proof`, `empty`) or a Protected code, and the codes of the bin:
+  `not_fixed_drive`, `no_recycle_bin`, `too_large_for_bin`, `bin_full`, `bin_unknown`, `permanent_delete`,
+  `path_too_long`, `in_use` and `move_failed`.
+- An `error` line stops the run. Its `why` is `after_check` (the item is still there after a move that Windows
+  reported, the item is gone without a record in the bin, or Windows reports a permanent delete) or
+  `partial_move` (a move failed, and the folder has fewer files than before). The items after it are not
+  processed, and `done` has `stopped: true`.
+- Without `--json`, clean writes a table for people (RESULT, SIZE, GROUP, RULE, PATH, WHY) and a summary.
+- Exit codes of clean: `0` all items moved (or would move), `1` wrong usage or a bad file (nothing moved), `2`
+  success but some items were kept, `3` failure (an `error` line, a cancel, or the output cannot be written).
+
 Commands:
 
 | Command | Job |
@@ -402,27 +440,75 @@ Commands:
 | `scan [paths] [--json] [--category c,...] [--min-size n] [--all-drives]` | Find the candidates. Without paths, scan the known locations of the rules, and search for projects in the user profile folder and in the user-work known folders outside it. `--all-drives` also searches each fixed drive (not with paths). With paths, the project search is limited to them, and a rule reports only the folders inside them |
 | `scan ... [--orphan-days n] [--stale-days n] [--stale-min-size n]` | The thresholds of the built-in detectors (section 5a). `explain` and `rules` take them too |
 | `explain <path> [--json]` | Give the group, the scores and the reasons for one path, also when it is not a candidate |
-| `clean --from <file> [--dry-run] [--json]` | Move the listed candidates to the Recycle Bin |
+| `clean --from <file> [--dry-run] [--review] [--json]` | Move the listed candidates to the Recycle Bin (section 8). Also takes the thresholds of the built-in detectors |
 | `feedback <keep or clean or keep-always> <path>` | Record a decision of the user |
 | `rules [--json]` | List the rules and the detectors, with the version of the rule pack |
 | `version` | Write the versions of the tool, the rule pack and the models |
 
 ## 8. The clean
 
-`clean` reads candidates from a file (the `candidate` lines of an earlier scan, or a list of `id` values with
-paths). For each item, immediately before the move:
+`clean --from <file>` reads the items from a file: the `candidate` lines of an earlier scan, or lines that have
+only `id` and `path`. It ignores the other known line types (`hello`, `progress`, `skipped`, `done`, `explain`,
+`rules`, `rule`, `detector`, `builtin`, `clean`, `error`). A line that is not valid JSON, an unknown type or
+version, a line without `id` or `path`, a path that is not absolute or an unknown group stops the command
+before any move (exit code 1). Without `--from`, `clean` does nothing: there is no "clean all" command.
 
-1. Normalise the path and run the Protected check again.
-2. Run the rule or the detector for this path again. The item must still be a candidate of the same group.
-   This closes the gap between the scan and the clean (the user can put new files there in that time).
-3. Check that no process of `running` runs. If one runs, skip the item and name the process.
-4. Check that the path and each parent is not a reparse point.
-5. Move the item to the Recycle Bin. If the Recycle Bin cannot take it, skip it and say why. Never delete
-   permanently.
+Each path is processed one time, in the order of the file. For each item, immediately before its move (not for
+all items first):
 
-`--dry-run` does steps 1 to 4 and writes what step 5 would do. Without `--from`, `clean` does nothing: there is
-no "clean all" command. In Conqueror, the host does the removal through its own transfer engine, and uses
-`explain` for the checks of steps 1 to 4.
+0. The `id` must be the id of the path (`id_mismatch`). An item inside another listed item is kept
+   (`inside_other`): the outer item moves as a whole.
+1. Normalise the path. A path that does not exist is `missing`. Run the Protected check again.
+2. Evaluate the path again with the code of `explain` (`engine.explain`). It must be a candidate now
+   (`not_candidate`, or the why of explain, for example `contains_secret` when a secret file was added), with the
+   same `rule`, `group` and `kind` as the line of the file, when the line has them (`rule_changed`,
+   `group_changed`, `kind_changed`). An item of the group `review` is kept with `review_needs_flag` unless the user
+   gives `--review` (decision of step 5: a user must not clean all review items when the user gives the full scan
+   output to clean).
+3. If `blocked_by` is not empty, keep the item (`blocked`) and name the processes. The process list is read
+   again for each item.
+4. The path and each parent must not be a reparse point. Also the final path of an open handle (opened with
+   `FILE_FLAG_OPEN_REPARSE_POINT`, `GetFinalPathNameByHandleW`) must be the normalised path. Else `reparse`.
+5. The barriers before the move (`recycle.Mover.Check`). The size is the larger of the allocated and the
+   logical size.
+   - The volume is a fixed local drive (`GetVolumePathNameW`, `GetDriveTypeW`): else `not_fixed_drive`.
+   - The bin is on: the policy `NoRecycleFiles` (HKCU and HKLM `...\Policies\Explorer`) is not 1, and
+     `NukeOnDelete` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\{GUID}` is not 1:
+     else `no_recycle_bin`.
+   - The capacity is known: the policy `RecycleBinSize` (percent of the volume) or `MaxCapacity` (megabytes) of
+     the BitBucket key. Else `bin_unknown`.
+   - The item is not larger than the capacity (`too_large_for_bin`), and it fits in the free part of the bin,
+     with the used size from `SHQueryRecycleBinW` (`bin_full`). Without the last check, Windows removes older
+     items of the bin permanently to make space.
+6. Move the item (`recycle.Mover.Move`), then the checks after the move: the original path does not exist, and
+   the bin has a `$I` record for the original path. If one of these fails, the run stops at once
+   (`after_check`). If the move fails and a folder has fewer files than before, the run stops (`partial_move`).
+   Other failures keep the item (`permanent_delete`, `path_too_long`, `in_use`, `move_failed`).
+
+`--dry-run` does steps 0 to 5 and writes `would_clean`. It does not change the disk.
+
+**The move (`internal/recycle/shell`).** `IFileOperation::DeleteItem` with the flags `FOF_NO_UI`,
+`FOF_ALLOWUNDO`, `FOFX_RECYCLEONDELETE` and `FOFX_EARLYFAILURE`, then `PerformOperations`. The COM calls are in
+pure Go (`syscall.SyscallN`, `syscall.NewCallback`) on a new locked thread with `CoInitializeEx`
+(`COINIT_APARTMENTTHREADED`). A progress sink (`IFileOperationProgressSink`) returns `E_ABORT` from
+`PreDeleteItem` when the flag `TSF_DELETE_RECYCLE_IF_POSSIBLE` is not set: Windows then cancels this delete and
+all the operations that wait. `PostDeleteItem` gives the new item in the bin (`psiNewlyCreated`, `$R...`). Its
+`$I` file must have the original path. When `psiNewlyCreated` is NULL after a success, Windows deleted the item
+permanently, and the run stops. The sources of the interface IDs, the method order and the flag values are the
+Windows SDK 10.0.26100.0 headers (`ShObjIdl_core.h`, `shellapi.h`, `sherrors.h`, `WTypesbase.h`, `objbase.h`,
+`Unknwnbase.h`, `WinBase.h`) and the pages of `IFileOperation` and `IFileOperationProgressSink` on
+learn.microsoft.com. The `$I` format is not documented: it was compared with the `$I` files of fixture items
+(`recycle/irecord.go`).
+
+**What the sink can see (experiment, section 12 item 7).** For a folder that the bin cannot take (too large,
+or a path that is too deep), Windows gives `PostDeleteItem` for the folder with `COPYENGINE_S_NOT_HANDLED` and
+no new item, then announces a permanent delete of the first child without the recycle flag. The sink stops it
+and nothing is lost. For a single file that is too large, Windows announces the delete with the recycle flag
+and then deletes the file permanently. The sink cannot see this before the delete. Thus the size barrier of
+step 5 is the only protection for a file, and the capacity must be known (`bin_unknown`).
+
+In Conqueror, the host does the removal through its own transfer engine, and uses `explain` for the checks of
+steps 1 to 4.
 
 ## 9. The hybrid ranker
 
@@ -507,7 +593,18 @@ candidate.
 - Each test of `scan` and `clean` runs on a fixture with a fake environment. A test must never use the real
   profile. `internal/env` fails when a test did not set a fake environment.
 - **The junction test.** A candidate folder contains a junction to a folder with a file. After `clean`, that
-  file must exist.
+  file must exist and be unchanged (`engine/clean_test.go` with the fake bin, `clean_realbin_windows_test.go`
+  with the real bin).
+- **The clean tests** use the fixture, a fake environment and the fake bin (`recycle/fakebin`): the full scan
+  output (only safe items move, the long path item moves whole), `--review`, a file candidate, `--dry-run` (a
+  listing of the fixture before and after is the same), the changes after the scan (a secret file, the item or a
+  parent became a junction, a process runs, the group or the rule changed, Protected, not a candidate, a wrong
+  id, a missing item, an item inside another, a line two times), a bin that lies (the run stops), a partial
+  move (the run stops), a refused item and each barrier.
+- **The real bin tests** run only with `RAVAGER_REAL_BIN=1` (`RAVAGER_REAL_BIN_BIG=1` for 100,000 files,
+  `RAVAGER_REAL_BIN_NUKE=1` for the experiment that can delete fixture files permanently). They use fixture
+  items in a folder `ravager-fixture-*` of the system temporary folder only, so the owner can recognise them in
+  the bin. Without the opt-in, `shell.New` panics in a test. No test empties the bin or changes a setting.
 - **The Protected test.** A rule pack that lists Protected paths is refused. A scan of the Protected fixture
   gives 0 candidates.
 - `go vet` and `go test ./...` must pass with no warnings before each commit.
@@ -520,7 +617,7 @@ candidate.
 | 2 | The rule pack loader and the first rules. The project detectors. `rules`, `explain` | normal. Done |
 | 3 | The research note becomes rules: shader, app, browser, package manager and AI tool locations | normal. Done (2026-12-18) |
 | 4 | 4a: phase 2 sizes (hard links, allocated size, last access), `blocked_by`, the scan scope (`--all-drives`). 4b: installed apps, orphans, staleness | hard. Done (4a and 4b, 2026-12-18) |
-| 5 | `clean` with the Recycle Bin, the re-checks and the junction test | hard |
+| 5 | `clean` with the Recycle Bin, the re-checks and the junction test | hard. Done (2026-12-18) |
 | 6 | `train/`: the label generator, the network, the trees, the export. Go inference and the parity test | hard |
 | 7 | `feedback`, the exclusion list, the feedback inputs | normal |
 | 8 | Conqueror: `clean.c` and `ui_clean.c` (in the Conqueror repository) | normal |
@@ -541,8 +638,9 @@ step that must do it.
 | 3 | **Protected additions.** `%USERPROFILE%\.ollama` (it has a private key), the state files of `%USERPROFILE%\.codex`, and the `virtualenvs` folder inside the Poetry cache (it has the environments of projects: `review`, never `safe`) | 3 (done 2026-12-18) |
 | 4 | **Too many small candidates.** One profile gave 1,248 `__pycache__` candidates. Add the field `project` (the project folder) to a candidate from a detector. The table for people shows one line for each project. A host can group in the same way | 3 (done 2026-12-18) |
 | 5 | **Licenses.** We write the rule pack from primary sources. Do not copy from BleachBit (GPL-3.0) or winapp2.ini (CC BY-SA 4.0). The marker table of kondo (MIT) can be used with a notice | 3 (done 2026-12-18) |
-| 6 | **Shader caches are large and in use.** On the reference PC, `D3DSCache` and the NVIDIA `DXCache` have 31 GiB together, with writes on the same day. `blocked_by` must work before `clean` exists. The sizes can be larger than the space on the disk if files are sparse: phase 2 must use the allocated size. Done in 4a: `size` is the allocated size, and `blocked_by` names the processes that run. Open: a shader cache can have files that a running game or driver keeps locked at clean time. Step 5 must handle the locked files (skip them and report them) | 4 (4a done 2026-12-18). The locked files at clean time: 5 |
-| 7 | **The Recycle Bin and very large folders.** A move of a folder with 100,000 files to the Recycle Bin is slow, and Windows can delete an item permanently when it is too large for the bin (not confirmed). Test this in a fixture before `internal/recycle` is written. `clean` must refuse an item that Windows would delete permanently. An alternative is a quarantine folder on the same volume (a rename, which is fast). The owner must decide if `safe` items can be deleted permanently after a retention time | 5 |
+| 6 | **Shader caches are large and in use.** On the reference PC, `D3DSCache` and the NVIDIA `DXCache` have 31 GiB together, with writes on the same day. `blocked_by` must work before `clean` exists. The sizes can be larger than the space on the disk if files are sparse: phase 2 must use the allocated size. Done in 4a: `size` is the allocated size, and `blocked_by` names the processes that run. Open: a shader cache can have files that a running game or driver keeps locked at clean time. Step 5 must handle the locked files (skip them and report them). Done in 5: a locked file makes the move fail, the item is kept (`in_use`), and a folder that lost files stops the run (`partial_move`) | 4 (4a done 2026-12-18), 5 (done 2026-12-18) |
+| 7 | **The Recycle Bin and very large folders.** Decision for version 1: `clean` always uses the Recycle Bin. There is no permanent delete after a retention time, and no quarantine folder. Results of step 5 (Windows 11 build 26300, fixture items only): (a) A folder with 100,000 files of 10 bytes took 25.1 s to move to the bin (the shell walks the tree; the creation of the files took 71 s). (b) Windows deletes permanently, without a question under `FOF_NO_UI`, an item that the bin cannot take. For a folder (too large, or a path deeper than 260 characters), the sink sees a delete without `TSF_DELETE_RECYCLE_IF_POSSIBLE` and stops it: nothing is lost (the npm cache of the fixture is kept as `permanent_delete`). For a single file that is larger than the capacity (a sparse file), the sink sees the recycle flag, and Windows deletes the file permanently: only the size barrier protects a file. (c) A file that is open without `FILE_SHARE_DELETE` makes the move of its folder fail (`COPYENGINE_E_SHARING_VIOLATION_DEST`), and no file is lost: the item is `in_use`. (d) The process of these tests reads a private copy of HKCU. The barriers and the shell in the same process read the same values, so they agree. The values of the owner can be different (for example MaxCapacity) | 5 (done 2026-12-18) |
 | 8 | **Scan scope.** Without paths, the project walk reads the profile only, and it does not go into a Documents folder that is a reparse point (OneDrive). Add `--all-drives`, and follow a known-folder redirect when Windows itself gives the target as the known folder. Done in 4a: `--all-drives`, and each user-work known folder whose real path is outside the profile is a root (section 6). Open: the walk does not enter OneDrive placeholder folders (cloud reparse tags), so projects in a synchronised Documents folder are not found. A later step must decide how to enter them without a recall of online-only files | 4 (4a done 2026-12-18). Cloud folders: open |
 | 9 | **Small items from the review of step 3.** (a) `hasProof` in `internal/engine` calls `scan.ReadDir` directly. It must use the `ReadDir` of the engine, so a test with a fake reader also controls the proof. (b) The process names in `running` are not confirmed. Check each name against a real process before `blocked_by` uses it. (c) The marker `*.vcxproj` of `dotnet-project` is not in the table of kondo. Confirm that a C++ project puts its output in `bin` and `obj`, or remove the marker. Done in 4a: (a) `hasProof` and `findHit` use the reader of the engine. (b) The names were compared with a process list of a real PC (`docs/checks.md`, section "Process names"). (c) The marker `*.vcxproj` was removed | 4 (done 2026-12-18) |
 | 10 | **Open after step 4.** (a) Orphans in `%PROGRAMDATA%`: a clean there needs administrator rights, so the orphan detector does not look there. (b) Cloud folders: the walk does not enter OneDrive placeholder folders (item 8). (c) Old logs and the folders of Windows Error Reporting (`%LOCALAPPDATA%\Microsoft\Windows\WER`, `%PROGRAMDATA%\Microsoft\Windows\WER`) have no rule yet. (d) The orphan detector sees the registry that the process sees. A process in a sandbox with a private copy of HKCU can miss the apps that are installed for the user only, and report false orphans | open |
+| 11 | **Open after step 5.** (a) No test could make a volume without a Recycle Bin (no removable or network drive, no administrator rights). The barrier `not_fixed_drive` and `no_recycle_bin` are tested with the fake bin only. (b) The `$I` format is not documented. If Windows changes it, the after-check fails and the run stops (safe, but clean does not work). (c) The capacity of the bin when the BitBucket key is missing is not known, so clean keeps all items of that volume (`bin_unknown`). (d) For a folder that the bin cannot take, the experiments saw the refused delete at the first child. If Windows deletes a child before it announces a refused one, the partial-move check stops the run, but that child is lost. (e) A move of a folder with 100,000 files takes about 25 s and the run has no progress line. (f) 8.3 short names in a path give `reparse` (the final path is the long name) | open |

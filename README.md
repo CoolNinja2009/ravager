@@ -30,6 +30,14 @@ Downloads of 100 MiB or more that nobody used for 180 days (`--stale-days`, `--s
 (category `leftover`) finds installers in Downloads of apps that are installed. A candidate can be a file
 (`kind: "file"`). `explain` tells why a folder is not an orphan (for example `app_installed`).
 
+Clean: `clean --from <file>` moves the items of a file (the output of `scan --json`, or lines with `id` and
+`path`) to the Recycle Bin. Only `safe` items move; `--review` also moves `review` items. Immediately before each
+move, clean checks the item again (the Protected check, the rule and the group, the processes that run, links)
+and checks the Recycle Bin of the drive (a fixed drive, the bin is on, the item fits). An item that fails a check
+stays, and its line tells why. After each move, clean checks that the Recycle Bin has the item, and stops at once
+if it does not. `--dry-run` does all the checks and moves nothing. A folder with 100,000 files takes about 25
+seconds to move.
+
 Status: in development. See `DESIGN.md`.
 
 ```powershell
@@ -38,4 +46,10 @@ bin\ravager.exe scan
 bin\ravager.exe scan --json
 bin\ravager.exe scan --all-drives
 bin\ravager.exe scan --category orphan,stale,leftover
+bin\ravager.exe scan --json > scan.jsonl
+bin\ravager.exe clean --from scan.jsonl --dry-run
+bin\ravager.exe clean --from scan.jsonl
 ```
+
+Tests: `go test ./...` never uses the real Recycle Bin. The tests that move small fixture items (folders named
+`ravager-fixture-*`) to the real bin run only with `RAVAGER_REAL_BIN=1`.
