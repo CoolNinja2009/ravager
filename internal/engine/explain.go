@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"path/filepath"
+	"strings"
 
 	"ravager/internal/detect"
 	"ravager/internal/env"
@@ -19,6 +20,13 @@ func (e *Engine) Explain(ctx context.Context, path string) out.Explain {
 // ExplainWith is Explain with the limits of the built-in detectors of a scan (o.Limits). The other options
 // are not used.
 func (e *Engine) ExplainWith(ctx context.Context, path string, o Options) out.Explain {
+	ex, _ := e.explain(ctx, path, o)
+	return ex
+}
+
+// explain is ExplainWith. It also returns the result of the evaluation when the path is a candidate (clean
+// needs the logical size of the record).
+func (e *Engine) explain(ctx context.Context, path string, o Options) (out.Explain, *result) {
 	path = filepath.Clean(env.Short(path))
 	r := newRun(e, ctx, Options{Limits: o.Limits})
 	ex := out.Explain{Head: out.NewHead("explain"), Path: path}
@@ -32,17 +40,20 @@ func (e *Engine) ExplainWith(ctx context.Context, path string, o Options) out.Ex
 	} else if hit, ok := e.findHit(path); ok {
 		it, found = item{path: path, origin: protect.FromProject, hit: &hit}, true
 		r.allHits[env.Key(path)] = true
+		// The scan knows all the regenerable folders of the project, and the age check of the project does
+		// not read them. Find them here too, so explain gives the same group as the scan.
+		r.markProjectHits(hit.ProjectDir, e.chainAnc(hit.ProjectDir), 0)
 	}
 	if !ex.Exists {
 		ex.Why = "missing"
 		if p := e.admit(path, protect.FromRule, nil); p.Protected {
 			ex.Protected, ex.Why = true, p.Why
 		}
-		return ex
+		return ex, nil
 	}
 	if part := scan.ReparseInChain(path); part != "" {
 		ex.Why = "reparse"
-		return ex
+		return ex, nil
 	}
 	if !found {
 		it, found = r.builtinItem(path)
@@ -53,7 +64,7 @@ func (e *Engine) ExplainWith(ctx context.Context, path string, o Options) out.Ex
 		} else {
 			ex.Why = "no_rule"
 		}
-		return ex
+		return ex, nil
 	}
 	res := r.evaluate(it)
 	switch {
@@ -65,8 +76,9 @@ func (e *Engine) ExplainWith(ctx context.Context, path string, o Options) out.Ex
 		ex.Candidate = true
 		d := res.detail
 		ex.Item = &d
+		return ex, &res
 	}
-	return ex
+	return ex, nil
 }
 
 // findHit asks the project detectors if a path is a regenerable folder. It reads the folders above the
@@ -99,4 +111,62 @@ func (e *Engine) findHit(path string) (detect.Hit, bool) {
 		}
 	}
 	return detect.Hit{}, false
+}
+
+// chainAnc runs the detectors on the folders from the volume root down to the parent of dir. It returns the
+// state of the ancestors that the detectors need for dir.
+func (e *Engine) chainAnc(dir string) *detect.Anc {
+	parent := filepath.Dir(dir)
+	if parent == dir {
+		return nil
+	}
+	var chain []string
+	for p := parent; ; {
+		chain = append([]string{p}, chain...)
+		up := filepath.Dir(p)
+		if up == p {
+			break
+		}
+		p = up
+	}
+	var anc *detect.Anc
+	for _, d := range chain {
+		entries, _ := e.readDir(d)
+		_, anc = e.matcher.Examine(d, entries, anc)
+	}
+	return anc
+}
+
+// markProjectHits walks a project folder as the project walk of the scan does, and adds each regenerable
+// folder that a detector finds to allHits. It does not enter the hits, links and the names of walkSkipNames.
+func (r *run) markProjectHits(dir string, anc *detect.Anc, depth int) {
+	if depth > 64 || r.ctx.Err() != nil {
+		return
+	}
+	entries, err := r.e.readDir(dir)
+	if err != nil {
+		return
+	}
+	hs, child := r.e.matcher.Examine(dir, entries, anc)
+	skip := map[string]bool{}
+	for _, h := range hs {
+		r.allHits[env.Key(h.Path)] = true
+		skip[strings.ToLower(h.Name)] = true
+	}
+	for _, en := range entries {
+		n := strings.ToLower(en.Name)
+		if !en.Dir || en.Reparse || en.Err != nil || skip[n] || contains(walkSkipNames, n) {
+			continue
+		}
+		r.markProjectHits(env.Join(dir, en.Name), child, depth+1)
+	}
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }
