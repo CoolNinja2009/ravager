@@ -1,0 +1,43 @@
+# Download caches of package managers and compilers. The tool downloads or builds the data again.
+version: 2026.12.1
+rules:
+  - id: npm-cache
+    app: npm
+    category: pkgcache
+    group: safe
+    regenerable: true
+    paths:
+      - '%LOCALAPPDATA%\npm-cache\_cacache'
+    note: npm downloads the packages again when a project needs them.
+  - id: pip-cache
+    app: pip
+    category: pkgcache
+    group: safe
+    regenerable: true
+    paths:
+      - '%LOCALAPPDATA%\pip\Cache'
+    note: pip downloads the packages again when a project needs them.
+  - id: uv-cache
+    app: uv
+    category: pkgcache
+    group: safe
+    regenerable: true
+    paths:
+      - '%LOCALAPPDATA%\uv\cache'
+    note: uv downloads the packages again when a project needs them.
+  - id: nuget-v3-cache
+    app: NuGet
+    category: pkgcache
+    group: safe
+    regenerable: true
+    paths:
+      - '%LOCALAPPDATA%\NuGet\v3-cache'
+    note: NuGet downloads the metadata again when a project needs it.
+  - id: go-build-cache
+    app: Go
+    category: pkgcache
+    group: safe
+    regenerable: true
+    paths:
+      - '%LOCALAPPDATA%\go-build'
+    note: The Go compiler builds the packages again when a project needs them.

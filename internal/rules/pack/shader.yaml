@@ -1,0 +1,31 @@
+# Shader caches of graphics drivers. The driver or the game makes these files again.
+version: 2026.12.1
+rules:
+  - id: d3d-shader-cache
+    app: DirectX
+    category: shader
+    group: safe
+    regenerable: true
+    paths:
+      - '%LOCALAPPDATA%\D3DSCache'
+    note: DirectX makes the shader cache again when a program needs it.
+  - id: nvidia-shader-cache
+    app: NVIDIA driver
+    category: shader
+    group: safe
+    regenerable: true
+    paths:
+      - '%LOCALAPPDATA%\NVIDIA\DXCache'
+      - '%LOCALAPPDATA%\NVIDIA\GLCache'
+    note: The driver makes these files again when a game starts.
+  - id: amd-shader-cache
+    app: AMD driver
+    category: shader
+    group: safe
+    regenerable: true
+    paths:
+      - '%LOCALAPPDATA%\AMD\DxCache'
+      - '%LOCALAPPDATA%\AMD\DxcCache'
+      - '%LOCALAPPDATA%\AMD\GLCache'
+      - '%LOCALAPPDATA%\AMD\VkCache'
+    note: The driver makes these files again when a game starts.

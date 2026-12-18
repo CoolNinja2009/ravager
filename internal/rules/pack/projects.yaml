@@ -1,0 +1,42 @@
+# Project detectors. A marker file shows a project folder. The regenerable folders of the project are
+# candidates. The Go language needs no detector: the Go caches are global (see pkgcache.yaml).
+version: 2026.12.1
+projects:
+  - id: rust-cargo
+    app: Rust (Cargo)
+    marker: Cargo.toml
+    dirs: [target]
+    category: build
+  - id: node
+    app: Node.js
+    marker: package.json
+    dirs: [node_modules, .next, .nuxt]
+    category: build
+  - id: cmake
+    app: CMake
+    marker: CMakeLists.txt
+    dirs: ['build*']
+    proof: CMakeCache.txt      # a folder is only a candidate when this file is in it
+    category: build
+  - id: dotnet-solution
+    app: Visual Studio
+    marker: '*.sln'
+    dirs: [.vs]
+    category: build
+  - id: dotnet-project
+    app: .NET
+    marker: ['*.csproj', '*.vcxproj', '*.fsproj']
+    under: dotnet-solution     # a solution folder is at or above the project folder
+    dirs: [bin, obj]
+    category: build
+  - id: python
+    app: Python
+    marker: [pyproject.toml, requirements.txt]
+    dirs: [.venv, __pycache__, .pytest_cache, .mypy_cache, .ruff_cache]
+    deep: [__pycache__]        # also at any depth below the project folder
+    category: build
+  - id: gradle
+    app: Gradle
+    marker: [build.gradle, build.gradle.kts]
+    dirs: [build, .gradle]
+    category: build

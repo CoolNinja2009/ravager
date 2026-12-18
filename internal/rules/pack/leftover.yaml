@@ -1,0 +1,11 @@
+# Files that the system or an app left, and that nothing uses.
+version: 2026.12.1
+rules:
+  - id: crash-dumps
+    app: Windows
+    category: leftover
+    group: safe
+    regenerable: true
+    paths:
+      - '%LOCALAPPDATA%\CrashDumps'
+    note: Windows wrote these dump files after a crash. Only a developer reads them.

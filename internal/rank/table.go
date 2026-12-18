@@ -1,0 +1,80 @@
+// Package rank gives the scores and the text of a candidate. Version 1 of this package has the fixed table of
+// DESIGN.md section 9 only: there are no models yet. The Models constant tells this.
+package rank
+
+import (
+	"fmt"
+	"math"
+	"strings"
+)
+
+// Models is the name of the loaded models. It is "none" until the models exist.
+const Models = "none"
+
+// Scores gives score_safe and score_want from the fixed table. A safe item has 0.95 and a review item has
+// 0.5. The score_want rises with the size (1 GiB gives the full size part) and with the age (180 days gives
+// the full age part). Both scores are rounded to two places.
+func Scores(group string, size int64, ageDays int) (safe, want float64) {
+	safe = 0.5
+	if group == "safe" {
+		safe = 0.95
+	}
+	sizePart := math.Min(1, math.Log10(float64(size)/(1<<20)+1)/math.Log10(1025))
+	if size <= 0 {
+		sizePart = 0
+	}
+	agePart := math.Min(1, math.Max(0, float64(ageDays))/180)
+	want = 0.1 + 0.5*sizePart + 0.4*agePart
+	return round2(safe), round2(math.Min(1, want))
+}
+
+func round2(f float64) float64 { return math.Round(f*100) / 100 }
+
+// Text writes the sentences for a person.
+func Text(category, app, group string, reasons []string, ageDays int) string {
+	var b strings.Builder
+	switch category {
+	case "shader":
+		fmt.Fprintf(&b, "Shader cache of %s. Made again when necessary.", app)
+	case "pkgcache":
+		fmt.Fprintf(&b, "Package cache of %s. Downloaded again when necessary.", app)
+	case "appcache":
+		fmt.Fprintf(&b, "Cache of %s. The app makes it again when necessary.", app)
+	case "build":
+		fmt.Fprintf(&b, "Build output of a %s project. Made again by the next build.", app)
+	case "leftover":
+		fmt.Fprintf(&b, "Files that %s left. Nothing needs them.", app)
+	default:
+		fmt.Fprintf(&b, "Data of %s.", app)
+	}
+	b.WriteString(" Last used " + Ago(ageDays) + ".")
+	for _, r := range reasons {
+		switch r {
+		case "git_tracked":
+			b.WriteString(" Git tracks files in this folder.")
+		case "git_unknown":
+			b.WriteString(" Git is not available, so it is not known if git tracks files here.")
+		case "project_active":
+			b.WriteString(" A source file of the project changed in the last 14 days.")
+		}
+	}
+	if group == "review" && len(reasons) > 0 && reasons[0] == "rule" {
+		b.WriteString(" Look at it before you clean it.")
+	}
+	return b.String()
+}
+
+// Ago writes an age in days as a short text.
+func Ago(days int) string {
+	switch {
+	case days < 1:
+		return "today"
+	case days == 1:
+		return "1 day ago"
+	case days < 60:
+		return fmt.Sprintf("%d days ago", days)
+	case days < 730:
+		return fmt.Sprintf("%d months ago", days/30)
+	}
+	return fmt.Sprintf("%d years ago", days/365)
+}
