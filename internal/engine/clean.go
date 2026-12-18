@@ -1,0 +1,281 @@
+package engine
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"time"
+
+	"ravager/internal/detect"
+	"ravager/internal/env"
+	"ravager/internal/out"
+	"ravager/internal/protect"
+	"ravager/internal/rank"
+	"ravager/internal/recycle"
+	"ravager/internal/scan"
+)
+
+// The why codes of clean (DESIGN.md section 8). The engine and the recycle package give other codes too.
+const (
+	WhyIDMismatch   = "id_mismatch"
+	WhyInsideOther  = "inside_other"
+	WhyMissing      = "missing"
+	WhyNotCandidate = "not_candidate"
+	WhyRuleChanged  = "rule_changed"
+	WhyGroupChanged = "group_changed"
+	WhyKindChanged  = "kind_changed"
+	WhyReviewFlag   = "review_needs_flag"
+	WhyBlocked      = "blocked"
+	WhyReparse      = "reparse"
+	WhyCancelled    = "cancelled"
+)
+
+// CleanItem is one item of the file of clean --from.
+type CleanItem struct {
+	Line  int // the line number in the file
+	ID    string
+	Path  string
+	Kind  string // optional
+	Group string // optional
+	Rule  string // optional
+}
+
+// The types of lines that the file can have and that clean ignores.
+var ignoredTypes = map[string]bool{"hello": true, "progress": true, "skipped": true, "done": true, "explain": true,
+	"rules": true, "rule": true, "detector": true, "builtin": true, "clean": true, "error": true}
+
+// ReadCleanList reads the file of clean --from: JSON lines. It takes the lines of type candidate, and the
+// lines that have no type but an id and a path. It ignores the other known types and empty lines. Any other
+// line is an error, and the caller must not move anything.
+func ReadCleanList(r io.Reader) ([]CleanItem, error) {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64<<10), 4<<20)
+	var items []CleanItem
+	n := 0
+	for sc.Scan() {
+		n++
+		line := sc.Bytes()
+		if len(trimSpace(line)) == 0 {
+			continue
+		}
+		var m struct {
+			V     *int    `json:"v"`
+			Type  *string `json:"type"`
+			ID    string  `json:"id"`
+			Path  string  `json:"path"`
+			Kind  string  `json:"kind"`
+			Group string  `json:"group"`
+			Rule  string  `json:"rule"`
+		}
+		if err := json.Unmarshal(line, &m); err != nil {
+			return nil, fmt.Errorf("line %d: not a JSON object: %v", n, err)
+		}
+		if m.V != nil && *m.V != out.Version {
+			return nil, fmt.Errorf("line %d: format version %d is not known", n, *m.V)
+		}
+		if m.Type != nil && *m.Type != "candidate" {
+			if ignoredTypes[*m.Type] {
+				continue
+			}
+			return nil, fmt.Errorf("line %d: type %q is not known", n, *m.Type)
+		}
+		if m.ID == "" || m.Path == "" {
+			return nil, fmt.Errorf("line %d: an item needs an id and a path", n)
+		}
+		if !env.IsAbs(m.Path) {
+			return nil, fmt.Errorf("line %d: the path %q is not absolute", n, m.Path)
+		}
+		if m.Group != "" && m.Group != "safe" && m.Group != "review" {
+			return nil, fmt.Errorf("line %d: group %q is not known", n, m.Group)
+		}
+		items = append(items, CleanItem{Line: n, ID: m.ID, Path: m.Path, Kind: m.Kind, Group: m.Group, Rule: m.Rule})
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+func trimSpace(b []byte) []byte {
+	for len(b) > 0 && (b[0] == ' ' || b[0] == '\t' || b[0] == '\r') {
+		b = b[1:]
+	}
+	for len(b) > 0 && (b[len(b)-1] == ' ' || b[len(b)-1] == '\t' || b[len(b)-1] == '\r') {
+		b = b[:len(b)-1]
+	}
+	return b
+}
+
+// CleanOptions are the options of clean.
+type CleanOptions struct {
+	Limits detect.Thresholds // the thresholds of the built-in detectors, as for explain
+	DryRun bool              // do the checks and the barriers before the move, but move nothing
+	Review bool              // also move items of the group review
+}
+
+// CleanSummary is the result of clean.
+type CleanSummary struct {
+	Cleaned, WouldClean, Kept           int
+	BytesCleaned, BytesWould, BytesKept int64
+	Stopped                             bool // a fatal error stopped the run
+}
+
+// Clean moves the listed items to the Recycle Bin through the mover. For each item, immediately before the
+// move, it runs the checks of DESIGN.md section 8 again. A fatal error of the mover stops the run at once.
+func (e *Engine) Clean(ctx context.Context, items []CleanItem, m *recycle.Mover, o CleanOptions, sink out.CleanSink) CleanSummary {
+	t0 := time.Now()
+	sink.Hello(out.Hello{Tool: "ravager", Version: Version, Rules: e.Pack.Version, Models: rank.Models})
+	var sum CleanSummary
+	// Each path one time, in the order of the file.
+	seen := map[string]bool{}
+	var list []CleanItem
+	for _, it := range items {
+		k := env.Key(it.Path)
+		if !seen[k] {
+			seen[k] = true
+			list = append(list, it)
+		}
+	}
+	for i, it := range list {
+		if ctx.Err() != nil {
+			sum.Stopped = true
+			break
+		}
+		inside := false
+		for k, other := range list {
+			if k != i && env.Strictly(env.Key(it.Path), env.Key(other.Path)) {
+				inside = true
+				break
+			}
+		}
+		line, fatal := e.cleanOne(ctx, it, inside, m, o)
+		if fatal != nil {
+			sink.CleanError(out.CleanError{Path: line.Path, Why: recycle.WhyOf(fatal), Error: fatal.Error()})
+			sum.Stopped = true
+			break
+		}
+		switch line.Result {
+		case out.ResultCleaned:
+			sum.Cleaned++
+			sum.BytesCleaned += line.Size
+		case out.ResultWouldClean:
+			sum.WouldClean++
+			sum.BytesWould += line.Size
+		default:
+			sum.Kept++
+			sum.BytesKept += line.Size
+		}
+		sink.CleanItem(line)
+	}
+	sink.CleanDone(out.CleanDone{DryRun: o.DryRun, Cleaned: sum.Cleaned, WouldClean: sum.WouldClean, Kept: sum.Kept,
+		BytesCleaned: sum.BytesCleaned, BytesWouldClean: sum.BytesWould, BytesKept: sum.BytesKept, Stopped: sum.Stopped,
+		ElapsedMS: time.Since(t0).Milliseconds()})
+	return sum
+}
+
+// cleanOne checks and moves one item. A non-nil error is fatal: the run must stop.
+func (e *Engine) cleanOne(ctx context.Context, it CleanItem, inside bool, m *recycle.Mover, o CleanOptions) (out.CleanLine, error) {
+	path := filepath.Clean(env.Short(it.Path))
+	line := out.CleanLine{ID: it.ID, Path: path, Kind: it.Kind, Group: it.Group, Rule: it.Rule, Result: out.ResultKept,
+		BlockedBy: []string{}}
+	keep := func(why string, err error) (out.CleanLine, error) {
+		line.Why = why
+		if err != nil {
+			line.Error = err.Error()
+		}
+		return line, nil
+	}
+	// 0. The id must be the id of the path. An item inside another listed item is not moved alone.
+	if it.ID != idOf(path) {
+		return keep(WhyIDMismatch, nil)
+	}
+	if inside {
+		return keep(WhyInsideOther, nil)
+	}
+	// 1. The normalised path, and the Protected check again.
+	if _, err := scan.Stat(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return keep(WhyMissing, nil)
+		}
+		return keep(WhyMissing, err)
+	}
+	if p := e.admit(path, protect.FromProject, nil); p.Protected {
+		return keep(p.Why, nil)
+	}
+	// 2. The same evaluation as explain. The item must be a candidate of the same rule and group.
+	ex, res := e.explain(ctx, path, Options{Limits: o.Limits})
+	if ctx.Err() != nil {
+		return keep(WhyCancelled, nil)
+	}
+	switch {
+	case ex.Protected:
+		return keep(ex.Why, nil)
+	case !ex.Candidate || ex.Item == nil || res == nil:
+		why := ex.Why
+		if why == "" || why == "no_rule" {
+			why = WhyNotCandidate
+		}
+		return keep(why, nil)
+	}
+	d := *ex.Item
+	line.Kind, line.Size, line.Group, line.Rule = d.Kind, d.Size, d.Group, d.Rule
+	switch {
+	case it.Rule != "" && it.Rule != d.Rule:
+		return keep(WhyRuleChanged, fmt.Errorf("the rule is now %s", d.Rule))
+	case it.Group != "" && it.Group != d.Group:
+		return keep(WhyGroupChanged, fmt.Errorf("the group is now %s", d.Group))
+	case it.Kind != "" && it.Kind != d.Kind:
+		return keep(WhyKindChanged, fmt.Errorf("the kind is now %s", d.Kind))
+	case d.Group == "review" && !o.Review:
+		return keep(WhyReviewFlag, nil)
+	}
+	// 3. No process of the rule runs.
+	if len(d.BlockedBy) > 0 {
+		line.BlockedBy = d.BlockedBy
+		return keep(WhyBlocked, nil)
+	}
+	// 4. No link in the path, and the final path of an open handle is the path.
+	if part := scan.ReparseInChain(path); part != "" {
+		return keep(WhyReparse, fmt.Errorf("%s is a link", part))
+	}
+	fp, err := scan.FinalPath(path)
+	if err != nil {
+		return keep(WhyReparse, fmt.Errorf("cannot read the final path: %w", err))
+	}
+	if env.Key(fp) != env.Key(path) {
+		return keep(WhyReparse, fmt.Errorf("the final path is %s", fp))
+	}
+	// 5. The barriers before the move, then the move.
+	size := d.Size
+	if res.rec.Size > size {
+		size = res.rec.Size
+	}
+	if err := m.Check(path, size); err != nil {
+		return keep(recycle.WhyOf(err), err)
+	}
+	if o.DryRun {
+		line.Result = out.ResultWouldClean
+		return line, nil
+	}
+	if err := m.Move(path); err != nil {
+		if recycle.IsFatal(err) {
+			return line, err
+		}
+		// The move failed and the item is there. A folder must still have all its files.
+		if d.Kind == "dir" {
+			now, _ := scan.MeasureExact(ctx, path, scan.Config{Workers: e.Workers, ReadDir: e.ReadDir}, false)
+			if now.Rec.Files < res.rec.Files {
+				return line, recycle.Fatal(recycle.WhyPartial, fmt.Errorf("the move failed (%v), and the folder has %d of %d files",
+					err, now.Rec.Files, res.rec.Files))
+			}
+		}
+		return keep(recycle.WhyOf(err), err)
+	}
+	line.Result = out.ResultCleaned
+	return line, nil
+}

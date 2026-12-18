@@ -32,11 +32,9 @@ func fakeProfile(t *testing.T) *env.Fake {
 
 func TestNotImplementedCommands(t *testing.T) {
 	f := fakeProfile(t)
-	for _, c := range []string{"clean", "feedback"} {
-		code, _, er := runCmd(t, f, c, "--from", "x")
-		if code != 1 || !strings.Contains(er, "not implemented") {
-			t.Errorf("%s: code %d, stderr %q", c, code, er)
-		}
+	code, _, er := runCmd(t, f, "feedback", "keep", "x")
+	if code != 1 || !strings.Contains(er, "not implemented") {
+		t.Errorf("feedback: code %d, stderr %q", code, er)
 	}
 }
 

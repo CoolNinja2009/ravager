@@ -1,0 +1,505 @@
+package engine
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+
+	"ravager/internal/detect"
+	"ravager/internal/env"
+	"ravager/internal/out"
+	"ravager/internal/recycle"
+	"ravager/internal/recycle/fakebin"
+	"ravager/tools/mkfixture/fixture"
+)
+
+// The clean tests use a fixture with a fake environment and the fake bin (a folder of the test). No test
+// here uses the real Recycle Bin.
+
+type cleanResult struct {
+	items map[string]out.CleanLine // by path relative to the fixture root, with slashes
+	order []out.CleanLine
+	errs  []out.CleanError
+	done  out.CleanDone
+	sum   CleanSummary
+	raw   string
+}
+
+// scanLines scans the fixture and returns the JSON lines of the scan.
+func scanLines(t *testing.T, f *fixture.Fixture) []string {
+	t.Helper()
+	res := runScan(t, f, f.Env, Options{Limits: fxLimits(t, f)}, nil)
+	return strings.Split(strings.TrimSpace(res.raw), "\n")
+}
+
+func fxLimits(t *testing.T, f *fixture.Fixture) detect.Thresholds {
+	return detect.Thresholds{StaleMinSize: f.Expected.StaleMinSize}
+}
+
+// pick returns the candidate lines of the scan whose relative path is in rels.
+func pick(t *testing.T, f *fixture.Fixture, lines []string, rels ...string) []string {
+	t.Helper()
+	var outLines []string
+	for _, rel := range rels {
+		want := env.Key(filepath.Join(f.Root, filepath.FromSlash(rel)))
+		found := false
+		for _, l := range lines {
+			var c out.Candidate
+			if json.Unmarshal([]byte(l), &c) == nil && c.Type == "candidate" && env.Key(c.Path) == want {
+				outLines = append(outLines, l)
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("the scan has no candidate %s", rel)
+		}
+	}
+	return outLines
+}
+
+func runClean(t *testing.T, f *fixture.Fixture, input []string, o CleanOptions, bin recycle.Bin, tweak func(*Engine)) cleanResult {
+	t.Helper()
+	items, err := ReadCleanList(strings.NewReader(strings.Join(input, "\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	eng := newEngine(t, f.Env, out.Discard{})
+	if tweak != nil {
+		tweak(eng)
+	}
+	if o.Limits == (detect.Thresholds{}) {
+		o.Limits = fxLimits(t, f)
+	}
+	sum := eng.Clean(context.Background(), items, recycle.New(bin), o, out.NewJSON(&buf, nil))
+	res := cleanResult{items: map[string]out.CleanLine{}, sum: sum, raw: buf.String()}
+	for _, l := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		var h out.Head
+		if err := json.Unmarshal([]byte(l), &h); err != nil || h.V != 1 {
+			t.Fatalf("bad line %q", l)
+		}
+		switch h.Type {
+		case "clean":
+			var c out.CleanLine
+			json.Unmarshal([]byte(l), &c)
+			rel, _ := filepath.Rel(f.Root, c.Path)
+			res.items[filepath.ToSlash(rel)] = c
+			res.order = append(res.order, c)
+		case "error":
+			var c out.CleanError
+			json.Unmarshal([]byte(l), &c)
+			res.errs = append(res.errs, c)
+		case "done":
+			json.Unmarshal([]byte(l), &res.done)
+		}
+	}
+	return res
+}
+
+func newBin(t *testing.T) *fakebin.Bin { return fakebin.New(filepath.Join(t.TempDir(), "bin")) }
+
+// listing gives each file and folder of the tree with its size and write time. It does not enter links.
+func listing(t *testing.T, root string) []string {
+	t.Helper()
+	var l []string
+	err := filepath.WalkDir(env.Long(root), func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		l = append(l, fmt.Sprintf("%s %d %d %v", env.Short(p), fi.Size(), fi.ModTime().UnixNano(), fi.Mode()))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(l)
+	return l
+}
+
+func exists(p string) bool {
+	_, err := os.Lstat(env.Long(p))
+	return err == nil
+}
+
+func (f fxPath) abs(rel string) string { return filepath.Join(string(f), filepath.FromSlash(rel)) }
+
+type fxPath string
+
+// TestCleanJunction is the junction test of DESIGN.md section 10: the candidate go-build has a junction to
+// a precious folder. After the clean, the precious file exists and is unchanged.
+func TestCleanJunction(t *testing.T) {
+	f := build(t)
+	if f.JunctionErr != nil {
+		t.Skip(f.JunctionErr)
+	}
+	before, err := os.ReadFile(f.PreciousFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gb := fxPath(f.Root).abs("Users/u/AppData/Local/go-build")
+	bin := newBin(t)
+	res := runClean(t, f, pick(t, f, scanLines(t, f), "Users/u/AppData/Local/go-build"), CleanOptions{}, bin, nil)
+	c := res.items["Users/u/AppData/Local/go-build"]
+	if c.Result != out.ResultCleaned || exists(gb) || bin.Where(gb) == "" {
+		t.Fatalf("go-build: %+v", c)
+	}
+	after, err := os.ReadFile(f.PreciousFile)
+	if err != nil || !bytes.Equal(before, after) || int64(len(after)) != f.PreciousSize {
+		t.Fatalf("the precious file changed: %v", err)
+	}
+}
+
+// TestCleanFullScanOutput gives the complete scan output to clean. Only safe items move. Review items are
+// kept with review_needs_flag. The long path item (npm-cache) moves as a whole.
+func TestCleanFullScanOutput(t *testing.T) {
+	f := build(t)
+	lines := scanLines(t, f)
+	bin := newBin(t)
+	res := runClean(t, f, lines, CleanOptions{}, bin, nil)
+	if res.sum.Stopped || len(res.errs) > 0 {
+		t.Fatalf("stopped: %v", res.errs)
+	}
+	safe, review := 0, 0
+	for _, c := range f.Expected.Candidates {
+		got, ok := res.items[c.Path]
+		if !ok {
+			t.Errorf("no line for %s", c.Path)
+			continue
+		}
+		p := fxPath(f.Root).abs(c.Path)
+		switch c.Group {
+		case "safe":
+			safe++
+			if got.Result != out.ResultCleaned || exists(p) || bin.Where(p) == "" {
+				t.Errorf("%s: %+v", c.Path, got)
+			}
+		default:
+			review++
+			if got.Result != out.ResultKept || got.Why != WhyReviewFlag || !exists(p) {
+				t.Errorf("%s: %+v", c.Path, got)
+			}
+		}
+	}
+	if res.done.Cleaned != safe || res.done.Kept != review || res.done.DryRun || res.done.Stopped {
+		t.Errorf("done: %+v (safe %d, review %d)", res.done, safe, review)
+	}
+	// The long path is in the fake bin, complete.
+	rel, _ := filepath.Rel(fxPath(f.Root).abs("Users/u/AppData/Local/npm-cache/_cacache"), f.LongPath)
+	moved := bin.Where(fxPath(f.Root).abs("Users/u/AppData/Local/npm-cache/_cacache"))
+	if !exists(filepath.Join(moved, rel)) {
+		t.Errorf("the long path is not in the moved folder")
+	}
+	if !exists(f.PreciousFile) {
+		t.Fatal("the precious file is gone")
+	}
+	// The lines of the items are in the order of the file.
+	if len(res.order) != len(f.Expected.Candidates) {
+		t.Errorf("%d lines for %d items", len(res.order), len(f.Expected.Candidates))
+	}
+}
+
+func TestCleanReviewNeedsTheFlag(t *testing.T) {
+	f := build(t)
+	lines := pick(t, f, scanLines(t, f), "Users/u/AppData/Local/CrashDumps", "Users/u/Downloads/LiveApp-Setup-2.3.1.exe",
+		"Users/u/AppData/Roaming/OldTool")
+	res := runClean(t, f, lines, CleanOptions{}, newBin(t), nil)
+	for _, c := range res.order {
+		if c.Result != out.ResultKept || c.Why != WhyReviewFlag {
+			t.Errorf("without --review: %+v", c)
+		}
+	}
+	bin := newBin(t)
+	res = runClean(t, f, lines, CleanOptions{Review: true}, bin, nil)
+	for _, c := range res.order {
+		if c.Result != out.ResultCleaned || exists(c.Path) || bin.Where(c.Path) == "" {
+			t.Errorf("with --review: %+v", c)
+		}
+	}
+	// A file candidate (the old installer) is a file in the bin.
+	inst := res.items["Users/u/Downloads/LiveApp-Setup-2.3.1.exe"]
+	if inst.Kind != "file" {
+		t.Errorf("installer: %+v", inst)
+	}
+	if fi, err := os.Stat(bin.Where(inst.Path)); err != nil || fi.IsDir() {
+		t.Errorf("the installer in the bin: %v %v", fi, err)
+	}
+}
+
+func TestCleanDryRunChangesNothing(t *testing.T) {
+	f := build(t)
+	lines := scanLines(t, f)
+	before := listing(t, f.Root)
+	bin := newBin(t)
+	res := runClean(t, f, lines, CleanOptions{DryRun: true, Review: true}, bin, nil)
+	after := listing(t, f.Root)
+	if strings.Join(before, "\n") != strings.Join(after, "\n") {
+		t.Fatal("the dry run changed the fixture")
+	}
+	if exists(bin.Dir) || len(bin.Moved()) != 0 {
+		t.Fatal("the dry run used the bin")
+	}
+	if !res.done.DryRun || res.done.WouldClean != len(f.Expected.Candidates) || res.done.Cleaned != 0 || res.done.Kept != 0 {
+		t.Fatalf("done: %+v", res.done)
+	}
+	for _, c := range res.order {
+		if c.Result != out.ResultWouldClean {
+			t.Errorf("%+v", c)
+		}
+	}
+	// The barriers run in a dry run too.
+	bin.Vol.Fixed = false
+	res = runClean(t, f, pick(t, f, lines, "Users/u/AppData/Local/D3DSCache"), CleanOptions{DryRun: true}, bin, nil)
+	if c := res.order[0]; c.Result != out.ResultKept || c.Why != recycle.WhyNotFixed {
+		t.Fatalf("dry run barrier: %+v", c)
+	}
+}
+
+func mklink(t *testing.T, link, target string) {
+	t.Helper()
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+		t.Skipf("no junction: %v %s", err, out)
+	}
+}
+
+// TestCleanChangesAfterTheScan changes the fixture between the scan and the clean.
+func TestCleanChangesAfterTheScan(t *testing.T) {
+	f := build(t)
+	lines := scanLines(t, f)
+	la := fxPath(f.Root).abs("Users/u/AppData/Local")
+	ra := fxPath(f.Root).abs("Users/u/AppData/Roaming")
+	rel := func(p string) string { r, _ := filepath.Rel(f.Root, p); return filepath.ToSlash(r) }
+	line := func(rels ...string) []string { return pick(t, f, lines, rels...) }
+	idLine := func(p, id string) string {
+		b, _ := json.Marshal(map[string]string{"id": id, "path": p})
+		return string(b)
+	}
+	var input []string
+	want := map[string]string{} // relative path -> why
+
+	// A secret file was added to a rule candidate.
+	put(t, filepath.Join(la, "NuGet", "v3-cache", "id_rsa"), 10)
+	input = append(input, line("Users/u/AppData/Local/NuGet/v3-cache")...)
+	want["Users/u/AppData/Local/NuGet/v3-cache"] = "contains_secret"
+	// The item became a junction.
+	d3d := filepath.Join(la, "D3DSCache")
+	if err := os.RemoveAll(d3d); err != nil {
+		t.Fatal(err)
+	}
+	mklink(t, d3d, f.Precious)
+	input = append(input, line("Users/u/AppData/Local/D3DSCache")...)
+	want["Users/u/AppData/Local/D3DSCache"] = WhyReparse
+	// A parent became a junction.
+	amd := filepath.Join(la, "AMD")
+	if err := os.Rename(amd, filepath.Join(f.Root, "AMD-real")); err != nil {
+		t.Fatal(err)
+	}
+	mklink(t, amd, filepath.Join(f.Root, "AMD-real"))
+	input = append(input, line("Users/u/AppData/Local/AMD/DxCache")...)
+	want["Users/u/AppData/Local/AMD/DxCache"] = WhyReparse
+	// A process of the rule runs (running_app: the folder above the cache is the app).
+	input = append(input, line("Users/u/AppData/Roaming/SlackLike/Cache")...)
+	want["Users/u/AppData/Roaming/SlackLike/Cache"] = WhyBlocked
+	// The group changed (the file says review, the item is safe now), and the rule changed.
+	var c map[string]any
+	json.Unmarshal([]byte(line("Users/u/AppData/Local/NVIDIA/DXCache")[0]), &c)
+	c["group"] = "review"
+	b, _ := json.Marshal(c)
+	input = append(input, string(b))
+	want["Users/u/AppData/Local/NVIDIA/DXCache"] = WhyGroupChanged
+	json.Unmarshal([]byte(line("Users/u/AppData/Local/NVIDIA/GLCache")[0]), &c)
+	c["rule"] = "amd-shader-cache"
+	b, _ = json.Marshal(c)
+	input = append(input, string(b))
+	want["Users/u/AppData/Local/NVIDIA/GLCache"] = WhyRuleChanged
+	// A Protected path, a path that is not a candidate, a wrong id, a missing item.
+	docs := f.Env.Folder(env.Documents)
+	input = append(input, idLine(docs, idOf(docs)))
+	want[rel(docs)] = "user_work"
+	plain := filepath.Join(ra, "PlainApp", "Cache")
+	input = append(input, idLine(plain, idOf(plain)))
+	want[rel(plain)] = "no_proof"
+	input = append(input, idLine(f.Precious, idOf(f.Precious)))
+	want[rel(f.Precious)] = WhyNotCandidate
+	pip := filepath.Join(la, "pip", "Cache")
+	input = append(input, idLine(pip, "c000000000000"))
+	want[rel(pip)] = WhyIDMismatch
+	uv := filepath.Join(la, "uv", "cache")
+	input = append(input, line("Users/u/AppData/Local/uv/cache")...)
+	if err := os.RemoveAll(uv); err != nil {
+		t.Fatal(err)
+	}
+	want[rel(uv)] = WhyMissing
+	// An item inside another listed item, and a line two times.
+	gb := filepath.Join(la, "go-build")
+	inner := filepath.Join(gb, "ab")
+	input = append(input, idLine(inner, idOf(inner)))
+	want[rel(inner)] = WhyInsideOther
+	input = append(input, line("Users/u/AppData/Local/go-build")...)
+	input = append(input, line("Users/u/AppData/Local/go-build")...)
+	want[rel(gb)] = out.ResultCleaned
+
+	bin := newBin(t)
+	res := runClean(t, f, input, CleanOptions{Review: true}, bin, func(e *Engine) {
+		e.Procs = func() []string { return []string{"explorer.exe", "SlackLike.exe"} }
+	})
+	if len(res.order) != len(want) {
+		t.Errorf("%d lines, want %d", len(res.order), len(want))
+	}
+	for r, why := range want {
+		c, ok := res.items[r]
+		switch {
+		case !ok:
+			t.Errorf("no line for %s", r)
+		case why == out.ResultCleaned:
+			if c.Result != why {
+				t.Errorf("%s: %+v", r, c)
+			}
+		case c.Result != out.ResultKept || c.Why != why:
+			t.Errorf("%s: %s %s (%s), want kept %s", r, c.Result, c.Why, c.Error, why)
+		}
+	}
+	if c := res.items["Users/u/AppData/Roaming/SlackLike/Cache"]; strings.Join(c.BlockedBy, ",") != "SlackLike.exe" {
+		t.Errorf("blocked_by: %+v", c)
+	}
+	// Only go-build moved. The kept items are all there.
+	if m := bin.Moved(); len(m) != 1 || env.Key(m[0]) != env.Key(gb) {
+		t.Fatalf("moved: %v", m)
+	}
+	for r := range want {
+		if r != rel(gb) && r != rel(uv) && r != rel(inner) && !exists(fxPath(f.Root).abs(r)) {
+			t.Errorf("%s is gone", r)
+		}
+	}
+	if !exists(f.PreciousFile) {
+		t.Fatal("the precious file is gone")
+	}
+}
+
+// TestCleanAfterCheckStopsTheRun uses a bin that lies: it reports a move that it did not do, or it moves
+// without a record. The run must stop at once with an error line.
+func TestCleanAfterCheckStopsTheRun(t *testing.T) {
+	for _, mode := range []string{"lie", "forget"} {
+		t.Run(mode, func(t *testing.T) {
+			f := build(t)
+			lines := pick(t, f, scanLines(t, f), "Users/u/AppData/Local/D3DSCache", "Users/u/AppData/Local/go-build")
+			bin := newBin(t)
+			bin.Lie, bin.Forget = mode == "lie", mode == "forget"
+			res := runClean(t, f, lines, CleanOptions{}, bin, nil)
+			if !res.sum.Stopped || !res.done.Stopped || len(res.errs) != 1 || res.errs[0].Why != recycle.WhyAfterCheck {
+				t.Fatalf("%+v %+v", res.done, res.errs)
+			}
+			if len(res.order) != 0 || !exists(fxPath(f.Root).abs("Users/u/AppData/Local/go-build")) {
+				t.Fatal("the run did not stop at the first item")
+			}
+		})
+	}
+}
+
+// partBin moves one file of the folder away and then reports a failure that is not fatal.
+type partBin struct{ *fakebin.Bin }
+
+func (p partBin) Move(path string) (recycle.Receipt, error) {
+	entries, _ := os.ReadDir(path)
+	for _, e := range entries {
+		if !e.IsDir() {
+			os.Rename(filepath.Join(path, e.Name()), filepath.Join(filepath.Dir(path), "moved-"+e.Name()))
+			break
+		}
+	}
+	return recycle.Receipt{}, recycle.Keep(recycle.WhyInUse, errors.New("a file is open"))
+}
+
+func TestCleanPartialMoveStopsTheRun(t *testing.T) {
+	f := build(t)
+	lines := pick(t, f, scanLines(t, f), "Users/u/AppData/Local/D3DSCache", "Users/u/AppData/Local/go-build")
+	res := runClean(t, f, lines, CleanOptions{}, partBin{newBin(t)}, nil)
+	if !res.sum.Stopped || len(res.errs) != 1 || res.errs[0].Why != recycle.WhyPartial {
+		t.Fatalf("%+v %+v", res.done, res.errs)
+	}
+}
+
+func TestCleanKeepsWhatTheBinRefuses(t *testing.T) {
+	f := build(t)
+	lines := pick(t, f, scanLines(t, f), "Users/u/AppData/Local/D3DSCache", "Users/u/AppData/Local/go-build")
+	bin := newBin(t)
+	d3d := fxPath(f.Root).abs("Users/u/AppData/Local/D3DSCache")
+	bin.Refuse[env.Key(d3d)] = recycle.Keep(recycle.WhyPermanent, errors.New("Windows would delete it"))
+	res := runClean(t, f, lines, CleanOptions{}, bin, nil)
+	if c := res.items["Users/u/AppData/Local/D3DSCache"]; c.Result != out.ResultKept || c.Why != recycle.WhyPermanent || !exists(d3d) {
+		t.Errorf("%+v", c)
+	}
+	if c := res.items["Users/u/AppData/Local/go-build"]; c.Result != out.ResultCleaned {
+		t.Errorf("%+v", c)
+	}
+	// The barriers before the move.
+	for _, tc := range []struct {
+		vol recycle.Volume
+		why string
+	}{
+		{recycle.Volume{Fixed: true, NoBin: true, Capacity: 1 << 30}, recycle.WhyNoBin},
+		{recycle.Volume{Fixed: true, Capacity: 100}, recycle.WhyTooLarge},
+		{recycle.Volume{Fixed: true, Capacity: 1 << 20, Used: 1<<20 - 100}, recycle.WhyBinFull},
+		{recycle.Volume{Fixed: true}, recycle.WhyBinUnknown},
+	} {
+		b := newBin(t)
+		b.Vol = tc.vol
+		res := runClean(t, f, lines[:1], CleanOptions{}, b, nil)
+		if c := res.order[0]; c.Result != out.ResultKept || c.Why != tc.why || len(b.Moved()) != 0 {
+			t.Errorf("%+v: %+v", tc.vol, c)
+		}
+	}
+}
+
+func TestReadCleanList(t *testing.T) {
+	good := `{"v":1,"type":"hello","tool":"ravager"}
+{"v":1,"type":"candidate","id":"c1","path":"C:\\x\\a","group":"safe","rule":"r"}
+
+{"id":"c2","path":"C:\\x\\b"}
+{"v":1,"type":"skipped","path":"C:\\y","why":"reparse"}
+{"v":1,"type":"done","candidates":1}`
+	items, err := ReadCleanList(strings.NewReader(good))
+	if err != nil || len(items) != 2 || items[0].Rule != "r" || items[1].ID != "c2" || items[1].Line != 4 {
+		t.Fatalf("%+v %v", items, err)
+	}
+	for _, bad := range []string{
+		`not json`,
+		`{"v":2,"type":"candidate","id":"c1","path":"C:\\x"}`,
+		`{"v":1,"type":"mystery"}`,
+		`{"id":"c1"}`,
+		`{"path":"C:\\x"}`,
+		`{"id":"c1","path":"relative\\x"}`,
+		`{"id":"c1","path":"C:\\x","group":"protected"}`,
+	} {
+		if _, err := ReadCleanList(strings.NewReader(good + "\n" + bad)); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}
+
+// TestCleanStopsWhenCancelled: a cancelled context stops the run before the next item.
+func TestCleanStopsWhenCancelled(t *testing.T) {
+	f := build(t)
+	lines := pick(t, f, scanLines(t, f), "Users/u/AppData/Local/D3DSCache")
+	items, _ := ReadCleanList(strings.NewReader(strings.Join(lines, "\n")))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	bin := newBin(t)
+	var buf bytes.Buffer
+	sum := newEngine(t, f.Env, out.Discard{}).Clean(ctx, items, recycle.New(bin), CleanOptions{}, out.NewJSON(&buf, nil))
+	if !sum.Stopped || len(bin.Moved()) != 0 {
+		t.Fatalf("%+v", sum)
+	}
+}

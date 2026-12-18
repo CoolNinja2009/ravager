@@ -76,6 +76,13 @@ func calls(t *testing.T, filter func(rel string) bool) []call {
 
 func TestOnlyRecycleChangesTheDisk(t *testing.T) {
 	banned := map[string]bool{"os.Remove": true, "os.RemoveAll": true, "os.Rename": true}
+	// The Windows functions that delete or move, in the forms of golang.org/x/sys/windows and syscall.
+	for _, pkg := range []string{"windows", "syscall"} {
+		for _, fn := range []string{"DeleteFile", "RemoveDirectory", "MoveFile", "MoveFileEx", "SHFileOperation"} {
+			banned[pkg+"."+fn] = true
+			banned[pkg+"."+fn+"W"] = true
+		}
+	}
 	n := 0
 	for _, c := range calls(t, func(rel string) bool {
 		return !strings.HasSuffix(rel, "_test.go") && !strings.HasPrefix(rel, "internal/recycle/") &&
@@ -114,5 +121,64 @@ func TestTheScannerSeesAFile(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("the walk did not find time.Now in internal/engine")
+	}
+}
+
+// imports lists the imports of the non-test .go files: the file and the import path.
+func imports(t *testing.T) []call {
+	t.Helper()
+	base := root(t)
+	var out []call
+	err := filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", "tmp", "bin", "train":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, _ := filepath.Rel(base, p)
+		rel = filepath.ToSlash(rel)
+		if !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") {
+			return nil
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), p, nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatalf("%s: %v", rel, err)
+		}
+		for _, im := range f.Imports {
+			out = append(out, call{rel, strings.Trim(im.Path.Value, `"`)})
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// TestOnlyTheCommandUsesTheRealBin: only cmd/ravager makes the real Recycle Bin (internal/recycle/shell). No
+// non-test code uses the fake bin. The engine gets the bin through the interface of internal/recycle.
+func TestOnlyTheCommandUsesTheRealBin(t *testing.T) {
+	n := 0
+	for _, im := range imports(t) {
+		switch {
+		case im.name == "ravager/internal/recycle/shell":
+			n++
+			if !strings.HasPrefix(im.file, "cmd/ravager/") {
+				t.Errorf("%s imports the real bin: only cmd/ravager can", im.file)
+			}
+		case im.name == "ravager/internal/recycle/fakebin":
+			t.Errorf("%s imports the fake bin: only tests can", im.file)
+		case im.name == "ravager/internal/recycle" && !strings.HasPrefix(im.file, "cmd/ravager/") &&
+			!strings.HasPrefix(im.file, "internal/engine/") && !strings.HasPrefix(im.file, "internal/recycle/"):
+			t.Errorf("%s imports internal/recycle: only the command and the engine can", im.file)
+		}
+	}
+	if n == 0 {
+		t.Fatal("no file imports the real bin: the filter is wrong")
 	}
 }

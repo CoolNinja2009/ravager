@@ -19,6 +19,8 @@ import (
 	"ravager/internal/out"
 	"ravager/internal/protect"
 	"ravager/internal/rank"
+	"ravager/internal/recycle"
+	"ravager/internal/recycle/shell"
 	"ravager/internal/rules"
 )
 
@@ -45,7 +47,8 @@ Usage:
   ravager explain <path> [--json] [--orphan-days n] [--stale-days n] [--stale-min-size n]
   ravager rules [--json]
   ravager version [--json]
-  ravager clean ...      (not implemented)
+  ravager clean --from <file> [--dry-run] [--review] [--json]
+               [--orphan-days n] [--stale-days n] [--stale-min-size n]
   ravager feedback ...   (not implemented)
 
 Run "ravager <command> --help" for the details of a command.
@@ -77,6 +80,35 @@ in the review group.
 Exit codes: 0 success, 1 wrong usage, 2 success but some folders were not read, 3 failure.
 `
 
+const cleanHelp = `Usage: ravager clean --from <file> [--dry-run] [--review] [--json]
+
+Move the items of a file to the Recycle Bin. Ravager never deletes permanently.
+
+The file has JSON lines: the candidate lines of "ravager scan --json", or lines with only "id" and "path".
+Other lines of the scan output are ignored. A line that is not valid stops the command before any move.
+There is no clean of all items: without --from, clean does nothing.
+
+Immediately before the move of each item, clean checks it again: the Protected check, the rule or the
+detector (the item must be a candidate of the same rule and group), the processes that run, and links in
+the path. Then it checks the Recycle Bin of the drive (a fixed drive, the bin is on, the item fits). An item
+that fails a check is kept, and its line tells why. After each move, clean checks that the item is gone and
+that the Recycle Bin has it. If this check fails, clean stops at once.
+
+Options:
+  --from <file>      The file with the items.
+  --dry-run          Do all the checks, but move nothing. Nothing on the disk changes.
+  --review           Also move items of the group review. Without it, only safe items move.
+  --json             Write one JSON object on each line (format version 1).
+  --orphan-days n, --stale-days n, --stale-min-size n
+                     The thresholds of the built-in detectors. Use the values of the scan.
+
+Exit codes: 0 all items moved (or would move), 1 wrong usage or a bad file, 2 success but some items were
+kept, 3 failure (the run stopped).
+`
+
+// newBin makes the Recycle Bin of clean. Tests replace it with a fake bin. The real bin panics in a test.
+var newBin = func() recycle.Bin { return shell.New() }
+
 // run runs one command and returns the exit code.
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, e env.Env) int {
 	if len(args) == 0 {
@@ -88,10 +120,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, e env.Env
 	case "-h", "--help", "help":
 		fmt.Fprint(stdout, usage)
 		return exitOK
-	case "clean", "feedback":
+	case "feedback":
 		fmt.Fprintf(stderr, "ravager %s: not implemented\n", cmd)
 		return exitUsage
-	case "scan", "explain", "rules", "version":
+	case "scan", "explain", "rules", "version", "clean":
 	default:
 		fmt.Fprintf(stderr, "ravager: unknown command %q\n\n%s", cmd, usage)
 		return exitUsage
@@ -102,12 +134,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, e env.Env
 		return exitUsage
 	}
 	if a.help {
-		if cmd == "scan" {
+		switch cmd {
+		case "scan":
 			fmt.Fprint(stdout, scanHelp)
-		} else {
+		case "clean":
+			fmt.Fprint(stdout, cleanHelp)
+		default:
 			fmt.Fprint(stdout, usage)
 		}
 		return exitOK
+	}
+	if err := a.checkFor(cmd); err != nil {
+		fmt.Fprintf(stderr, "ravager %s: %v\n", cmd, err)
+		return exitUsage
 	}
 	pack, err := loadPack(e, stderr)
 	if err != nil {
@@ -121,6 +160,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, e env.Env
 		return cmdRules(a, pack, stdout)
 	case "explain":
 		return cmdExplain(ctx, a, e, pack, stdout, stderr)
+	case "clean":
+		return cmdClean(ctx, a, e, pack, stdout, stderr)
 	}
 	return cmdScan(ctx, a, e, pack, stdout, stderr)
 }
@@ -146,6 +187,29 @@ type args struct {
 	allDrives  bool
 	limits     detect.Thresholds
 	paths      []string
+	from       string // clean: the file
+	dryRun     bool   // clean
+	review     bool   // clean
+	scanOnly   bool   // an option of scan only was given (category, min-size, all-drives)
+}
+
+// checkFor refuses the options that the command does not take.
+func (a args) checkFor(cmd string) error {
+	if cmd != "clean" && (a.from != "" || a.dryRun || a.review) {
+		return fmt.Errorf("--from, --dry-run and --review are options of clean")
+	}
+	if cmd == "clean" {
+		if a.scanOnly {
+			return fmt.Errorf("--category, --min-size and --all-drives are options of scan")
+		}
+		if len(a.paths) > 0 {
+			return fmt.Errorf("give the items in a file with --from, not as arguments")
+		}
+		if a.from == "" {
+			return fmt.Errorf("give --from <file>. There is no clean of all items")
+		}
+	}
+	return nil
 }
 
 // parseArgs reads the options. An option can be before or after the paths.
@@ -172,7 +236,20 @@ func parseArgs(in []string) (args, error) {
 		case "json":
 			a.json = true
 		case "all-drives":
-			a.allDrives = true
+			a.allDrives, a.scanOnly = true, true
+		case "dry-run":
+			a.dryRun = true
+		case "review":
+			a.review = true
+		case "from":
+			v, err := need()
+			if err != nil {
+				return a, err
+			}
+			if v == "" {
+				return a, fmt.Errorf("option --from needs a file")
+			}
+			a.from = v
 		case "orphan-days", "stale-days":
 			v, err := need()
 			if err != nil {
@@ -200,6 +277,7 @@ func parseArgs(in []string) (args, error) {
 		case "h", "help":
 			a.help = true
 		case "category":
+			a.scanOnly = true
 			v, err := need()
 			if err != nil {
 				return a, err
@@ -213,6 +291,7 @@ func parseArgs(in []string) (args, error) {
 				a.categories[c] = true
 			}
 		case "min-size":
+			a.scanOnly = true
 			v, err := need()
 			if err != nil {
 				return a, err
@@ -394,6 +473,44 @@ func cmdScan(ctx context.Context, a args, e env.Env, p *rules.Pack, stdout, stde
 		return exitFailure
 	}
 	if sum.ReadErrors > 0 {
+		return exitSkipped
+	}
+	return exitOK
+}
+
+func cmdClean(ctx context.Context, a args, e env.Env, p *rules.Pack, stdout, stderr io.Writer) int {
+	f, err := os.Open(a.from)
+	if err != nil {
+		fmt.Fprintf(stderr, "ravager clean: %v\n", err)
+		return exitUsage
+	}
+	items, err := engine.ReadCleanList(f)
+	f.Close()
+	if err != nil {
+		fmt.Fprintf(stderr, "ravager clean: %s: %v. Nothing was moved.\n", a.from, err)
+		return exitUsage
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var sink out.CleanSink
+	var j *out.JSON
+	if a.json {
+		// A failed write (the host closed the pipe) stops the run before the next item.
+		j = out.NewJSON(stdout, cancel)
+		sink = j
+	} else {
+		sink = out.NewCleanTable(stdout, stderr)
+	}
+	eng := engine.New(e, p, protect.New(e), out.Discard{})
+	sum := eng.Clean(ctx, items, recycle.New(newBin()), engine.CleanOptions{Limits: a.limits, DryRun: a.dryRun, Review: a.review}, sink)
+	switch {
+	case j != nil && j.Err() != nil:
+		fmt.Fprintf(stderr, "ravager clean: cannot write the output: %v\n", j.Err())
+		return exitFailure
+	case sum.Stopped:
+		fmt.Fprintln(stderr, "ravager clean: stopped")
+		return exitFailure
+	case sum.Kept > 0:
 		return exitSkipped
 	}
 	return exitOK
