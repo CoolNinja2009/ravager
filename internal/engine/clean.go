@@ -9,7 +9,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"ravager/internal/detect"
 	"ravager/internal/env"
@@ -52,8 +55,19 @@ var ignoredTypes = map[string]bool{"hello": true, "progress": true, "skipped": t
 // ReadCleanList reads the file of clean --from: JSON lines. It takes the lines of type candidate, and the
 // lines that have no type but an id and a path. It ignores the other known types and empty lines. Any other
 // line is an error, and the caller must not move anything.
+//
+// The text can be UTF-8, UTF-8 with a BOM, or UTF-16 LE or BE with a BOM (Windows PowerShell 5.1 writes
+// "ravager scan --json > file" as UTF-16 LE). Text that is not valid is an error.
 func ReadCleanList(r io.Reader) ([]CleanItem, error) {
-	sc := bufio.NewScanner(r)
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	text, err := decodeText(raw)
+	if err != nil {
+		return nil, err
+	}
+	sc := bufio.NewScanner(strings.NewReader(text))
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
 	var items []CleanItem
 	n := 0
@@ -278,4 +292,42 @@ func (e *Engine) cleanOne(ctx context.Context, it CleanItem, inside bool, m *rec
 	}
 	line.Result = out.ResultCleaned
 	return line, nil
+}
+
+// decodeText gives the text of a file as UTF-8. It knows UTF-8 (with or without a BOM) and UTF-16 with a BOM.
+func decodeText(b []byte) (string, error) {
+	switch {
+	case len(b) >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF:
+		b = b[3:]
+	case len(b) >= 2 && ((b[0] == 0xFF && b[1] == 0xFE) || (b[0] == 0xFE && b[1] == 0xFF)):
+		le := b[0] == 0xFF
+		b = b[2:]
+		if len(b)%2 != 0 {
+			return "", errors.New("the file is not valid UTF-16 text (an odd number of bytes)")
+		}
+		u := make([]uint16, len(b)/2)
+		for i := range u {
+			if le {
+				u[i] = uint16(b[2*i]) | uint16(b[2*i+1])<<8
+			} else {
+				u[i] = uint16(b[2*i])<<8 | uint16(b[2*i+1])
+			}
+		}
+		for i := 0; i < len(u); i++ {
+			switch c := u[i]; {
+			case c >= 0xD800 && c < 0xDC00:
+				if i+1 >= len(u) || u[i+1] < 0xDC00 || u[i+1] >= 0xE000 {
+					return "", errors.New("the file is not valid UTF-16 text (a broken surrogate pair)")
+				}
+				i++
+			case c >= 0xDC00 && c < 0xE000:
+				return "", errors.New("the file is not valid UTF-16 text (a broken surrogate pair)")
+			}
+		}
+		return string(utf16.Decode(u)), nil
+	}
+	if !utf8.Valid(b) {
+		return "", errors.New("the file is not valid UTF-8 text. Use UTF-8 or UTF-16 with a BOM")
+	}
+	return string(b), nil
 }

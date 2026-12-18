@@ -125,3 +125,77 @@ func TestCleanRealBinPanicsInTests(t *testing.T) {
 	}()
 	newBin()
 }
+
+func TestScanOutAndEncodings(t *testing.T) {
+	f := fakeProfile(t)
+	bin := useFakeBin(t)
+	d3d := filepath.Join(f.Folder(env.LocalAppData), "D3DSCache")
+	os.MkdirAll(d3d, 0o755)
+	os.WriteFile(filepath.Join(d3d, "a"), make([]byte, 100), 0o644)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "scan.jsonl")
+	// Without --json: the table on the screen, the JSON lines in the file.
+	code, o, _ := runCmd(t, f, "scan", "--out", file)
+	if code != 0 || !strings.Contains(o, "D3DSCache") || strings.Contains(o, `"type"`) {
+		t.Fatalf("scan --out: %d %s", code, o)
+	}
+	data, err := os.ReadFile(file)
+	if err != nil || !strings.HasPrefix(string(data), `{"v":1,"type":"hello"`) || !strings.Contains(string(data), `"type":"candidate"`) {
+		t.Fatalf("the file: %v %s", err, data)
+	}
+	// A file that exists is refused and not changed.
+	if code, _, er := runCmd(t, f, "scan", "--out", file, "--json"); code != 1 || !strings.Contains(er, "exists") {
+		t.Fatalf("existing file: %d %s", code, er)
+	}
+	if again, _ := os.ReadFile(file); string(again) != string(data) {
+		t.Fatal("the existing file changed")
+	}
+	// With --json: nothing on the screen.
+	file2 := filepath.Join(dir, "scan2.jsonl")
+	if code, o, _ := runCmd(t, f, "scan", "--out", file2, "--json"); code != 0 || o != "" {
+		t.Fatalf("scan --out --json: %d %q", code, o)
+	}
+	if code, _, _ := runCmd(t, f, "explain", d3d, "--out", file2+"x"); code != 1 {
+		t.Fatal("--out is only for scan")
+	}
+	// Each encoding of the file works in a dry run.
+	utf16 := func(be bool) []byte {
+		b := []byte{0xFF, 0xFE}
+		if be {
+			b = []byte{0xFE, 0xFF}
+		}
+		for _, r := range string(data) { // the data is ASCII and the path has no surrogate pair here
+			if be {
+				b = append(b, byte(r>>8), byte(r))
+			} else {
+				b = append(b, byte(r), byte(r>>8))
+			}
+		}
+		return b
+	}
+	for name, content := range map[string][]byte{
+		"utf8": data, "utf8bom": append([]byte{0xEF, 0xBB, 0xBF}, data...), "utf16le": utf16(false), "utf16be": utf16(true),
+	} {
+		p := filepath.Join(dir, name+".jsonl")
+		os.WriteFile(p, content, 0o644)
+		code, o, er := runCmd(t, f, "clean", "--from", p, "--dry-run", "--json")
+		if code != 0 || !strings.Contains(o, `"result":"would_clean"`) {
+			t.Errorf("%s: %d %s %s", name, code, o, er)
+		}
+	}
+	// Bad text: an error before any move.
+	for name, content := range map[string][]byte{
+		"badutf8":   append([]byte{0xC3, 0x28}, data...),
+		"oddutf16":  append(utf16(false), 0x41),
+		"surrogate": append([]byte{0xFF, 0xFE, 0x00, 0xD8}, utf16(false)[2:]...),
+	} {
+		p := filepath.Join(dir, name+".jsonl")
+		os.WriteFile(p, content, 0o644)
+		if code, _, er := runCmd(t, f, "clean", "--from", p); code != 1 || !strings.Contains(er, "Nothing was moved") {
+			t.Errorf("%s: %d %s", name, code, er)
+		}
+	}
+	if len(bin.Moved()) != 0 {
+		t.Fatal("a test moved an item")
+	}
+}

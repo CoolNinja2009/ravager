@@ -430,6 +430,17 @@ version 1):
   `partial_move` (a move failed, and the folder has fewer files than before). The items after it are not
   processed, and `done` has `stopped: true`.
 - Without `--json`, clean writes a table for people (RESULT, SIZE, GROUP, RULE, PATH, WHY) and a summary.
+- The file of `clean --from` can be UTF-8 (with or without a BOM) or UTF-16 LE or BE with a BOM. Windows
+  PowerShell 5.1 writes `scan --json > file` as UTF-16 LE. Text that is not valid stops the command before any
+  move.
+- `scan --out <file>` writes the JSON lines to a new file as UTF-8. It refuses a path that exists, so a scan never
+  writes over a file. Without `--json`, the table for people also goes to standard output. With `--json`,
+  standard output gets nothing. In PowerShell:
+
+  ```powershell
+  ravager scan --out scan.jsonl
+  ravager clean --from scan.jsonl --dry-run
+  ```
 - Exit codes of clean: `0` all items moved (or would move), `1` wrong usage or a bad file (nothing moved), `2`
   success but some items were kept, `3` failure (an `error` line, a cancel, or the output cannot be written).
 
@@ -437,7 +448,7 @@ Commands:
 
 | Command | Job |
 |---|---|
-| `scan [paths] [--json] [--category c,...] [--min-size n] [--all-drives]` | Find the candidates. Without paths, scan the known locations of the rules, and search for projects in the user profile folder and in the user-work known folders outside it. `--all-drives` also searches each fixed drive (not with paths). With paths, the project search is limited to them, and a rule reports only the folders inside them |
+| `scan [paths] [--json] [--out file] [--category c,...] [--min-size n] [--all-drives]` | Find the candidates. Without paths, scan the known locations of the rules, and search for projects in the user profile folder and in the user-work known folders outside it. `--all-drives` also searches each fixed drive (not with paths). With paths, the project search is limited to them, and a rule reports only the folders inside them |
 | `scan ... [--orphan-days n] [--stale-days n] [--stale-min-size n]` | The thresholds of the built-in detectors (section 5a). `explain` and `rules` take them too |
 | `explain <path> [--json]` | Give the group, the scores and the reasons for one path, also when it is not a candidate |
 | `clean --from <file> [--dry-run] [--review] [--json]` | Move the listed candidates to the Recycle Bin (section 8). Also takes the thresholds of the built-in detectors |

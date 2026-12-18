@@ -43,6 +43,9 @@ empty the Recycle Bin. Ravager never empties it. An item that does not fit in th
 (`bin_full`), and an item that is larger than the bin is kept (`too_large_for_bin`). Then empty the Recycle Bin
 and run `clean` again.
 
+`scan --out <file>` writes the JSON lines to a new file as UTF-8 (it never writes over a file). `clean --from` also
+reads UTF-16 with a BOM, so `scan --json > file` in Windows PowerShell 5.1 works too.
+
 Status: in development. See `DESIGN.md`.
 
 ```powershell
@@ -51,7 +54,7 @@ bin\ravager.exe scan
 bin\ravager.exe scan --json
 bin\ravager.exe scan --all-drives
 bin\ravager.exe scan --category orphan,stale,leftover
-bin\ravager.exe scan --json > scan.jsonl
+bin\ravager.exe scan --out scan.jsonl
 bin\ravager.exe clean --from scan.jsonl --dry-run
 bin\ravager.exe clean --from scan.jsonl
 ```

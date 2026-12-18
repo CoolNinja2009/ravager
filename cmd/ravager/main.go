@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -42,7 +43,7 @@ func main() {
 const usage = `Ravager finds disk space that you can get back. It reads names, sizes and dates only.
 
 Usage:
-  ravager scan [paths] [--json] [--category c,...] [--min-size n] [--all-drives]
+  ravager scan [paths] [--json] [--out file] [--category c,...] [--min-size n] [--all-drives]
                [--orphan-days n] [--stale-days n] [--stale-min-size n]
   ravager explain <path> [--json] [--orphan-days n] [--stale-days n] [--stale-min-size n]
   ravager rules [--json]
@@ -54,7 +55,7 @@ Usage:
 Run "ravager <command> --help" for the details of a command.
 `
 
-const scanHelp = `Usage: ravager scan [paths] [--json] [--category c,...] [--min-size n] [--all-drives]
+const scanHelp = `Usage: ravager scan [paths] [--json] [--out file] [--category c,...] [--min-size n] [--all-drives]
 
 Find the items that you can get back. Nothing is changed on the disk.
 
@@ -65,6 +66,9 @@ With paths, scan limits the project search to those paths. The rules report only
 
 Options:
   --json             Write one JSON object on each line (format version 1).
+  --out <file>       Write the JSON lines to a new file as UTF-8 (for clean --from). The file must not
+                     exist. Without --json, the table also goes to the screen. With --json, the screen
+                     gets nothing.
   --category c,...   Report only these categories (for example shader,build).
   --min-size n       Report only items of at least n bytes (a suffix K, M or G is allowed).
   --all-drives       Also look for projects on each fixed drive (not with paths). The search does not
@@ -85,7 +89,8 @@ const cleanHelp = `Usage: ravager clean --from <file> [--dry-run] [--review] [--
 Move the items of a file to the Recycle Bin. Ravager never deletes permanently.
 
 The file has JSON lines: the candidate lines of "ravager scan --json", or lines with only "id" and "path".
-Other lines of the scan output are ignored. A line that is not valid stops the command before any move.
+Other lines of the scan output are ignored. The file can be UTF-8 (with or without a BOM) or UTF-16
+with a BOM. In PowerShell, make it with: ravager scan --out scan.jsonl A line that is not valid stops the command before any move.
 There is no clean of all items: without --from, clean does nothing.
 
 Immediately before the move of each item, clean checks it again: the Protected check, the rule or the
@@ -188,6 +193,7 @@ type args struct {
 	limits     detect.Thresholds
 	paths      []string
 	from       string // clean: the file
+	out        string // scan: the file for the JSON lines
 	dryRun     bool   // clean
 	review     bool   // clean
 	scanOnly   bool   // an option of scan only was given (category, min-size, all-drives)
@@ -195,6 +201,9 @@ type args struct {
 
 // checkFor refuses the options that the command does not take.
 func (a args) checkFor(cmd string) error {
+	if cmd != "scan" && a.out != "" {
+		return fmt.Errorf("--out is an option of scan")
+	}
 	if cmd != "clean" && (a.from != "" || a.dryRun || a.review) {
 		return fmt.Errorf("--from, --dry-run and --review are options of clean")
 	}
@@ -241,6 +250,15 @@ func parseArgs(in []string) (args, error) {
 			a.dryRun = true
 		case "review":
 			a.review = true
+		case "out":
+			v, err := need()
+			if err != nil {
+				return a, err
+			}
+			if v == "" {
+				return a, fmt.Errorf("option --out needs a file")
+			}
+			a.out = v
 		case "from":
 			v, err := need()
 			if err != nil {
@@ -443,10 +461,31 @@ func cmdScan(ctx context.Context, a args, e env.Env, p *rules.Pack, stdout, stde
 	defer cancel()
 	var sink out.Sink
 	var j *out.JSON
-	if a.json {
+	switch {
+	case a.out != "":
+		// The JSON lines go to a new file as UTF-8. Without --json, the table also goes to standard output.
+		f, err := os.OpenFile(a.out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			if errors.Is(err, os.ErrExist) {
+				err = fmt.Errorf("%s exists. Give a new file: scan never writes over a file", a.out)
+			}
+			fmt.Fprintf(stderr, "ravager scan: %v\n", err)
+			return exitUsage
+		}
+		defer func() {
+			if err := f.Close(); err != nil {
+				fmt.Fprintf(stderr, "ravager scan: %v\n", err)
+			}
+		}()
+		j = out.NewJSON(f, cancel)
+		sink = j
+		if !a.json {
+			sink = teeSink{j, out.NewTable(stdout, stderr)}
+		}
+	case a.json:
 		j = out.NewJSON(stdout, cancel)
 		sink = j
-	} else {
+	default:
 		sink = out.NewTable(stdout, stderr)
 	}
 	if a.allDrives && len(a.paths) > 0 {
@@ -515,3 +554,12 @@ func cmdClean(ctx context.Context, a args, e env.Env, p *rules.Pack, stdout, std
 	}
 	return exitOK
 }
+
+// teeSink gives each line to two sinks (scan --out without --json: the file and the table).
+type teeSink struct{ a, b out.Sink }
+
+func (t teeSink) Hello(h out.Hello)         { t.a.Hello(h); t.b.Hello(h) }
+func (t teeSink) Progress(p out.Progress)   { t.a.Progress(p); t.b.Progress(p) }
+func (t teeSink) Candidate(c out.Candidate) { t.a.Candidate(c); t.b.Candidate(c) }
+func (t teeSink) Skipped(s out.Skipped)     { t.a.Skipped(s); t.b.Skipped(s) }
+func (t teeSink) Done(d out.Done)           { t.a.Done(d); t.b.Done(d) }
