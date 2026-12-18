@@ -1,0 +1,239 @@
+package scan
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"ravager/internal/env"
+)
+
+func write(t *testing.T, p string, n int) {
+	t.Helper()
+	if err := os.MkdirAll(env.Long(filepath.Dir(p)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(env.Long(p), make([]byte, n), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMeasureCountsFiles(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "a", "x.bin"), 100)
+	write(t, filepath.Join(root, "a", "b", "y.bin"), 50)
+	rec, err := Measure(context.Background(), root, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Size != 150 || rec.Files != 2 || rec.Dirs != 2 {
+		t.Fatalf("rec = %+v", rec)
+	}
+}
+
+func TestJunctionIsNotEntered(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "precious")
+	write(t, filepath.Join(target, "keep.dat"), 5000)
+	cand := filepath.Join(root, "cand")
+	write(t, filepath.Join(cand, "own.bin"), 10)
+	link := filepath.Join(cand, "link")
+	out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput()
+	if err != nil {
+		t.Skipf("mklink /J failed (%v): %s", err, out)
+	}
+	var mu sync.Mutex
+	var skipped []string
+	cfg := Config{OnSkip: func(p, why string, _ error) {
+		mu.Lock()
+		skipped = append(skipped, why+":"+filepath.Base(p))
+		mu.Unlock()
+	}}
+	rec, err := Measure(context.Background(), cand, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Size != 10 || rec.Files != 1 {
+		t.Fatalf("the junction was followed: %+v", rec)
+	}
+	if len(skipped) != 1 || skipped[0] != "reparse:link" {
+		t.Fatalf("skipped = %v", skipped)
+	}
+	// The raw attribute must show the reparse point, not the mode bits.
+	es, err := ReadDir(cand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, e := range es {
+		if e.Name == "link" {
+			found = e.Reparse && e.Dir
+		}
+	}
+	if !found {
+		t.Fatalf("link not seen as reparse point: %+v", es)
+	}
+}
+
+func TestRootThatIsAJunctionIsSkipped(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "t")
+	write(t, filepath.Join(target, "f"), 7)
+	link := filepath.Join(root, "l")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+		t.Skipf("mklink /J failed (%v): %s", err, out)
+	}
+	rec, _ := Measure(context.Background(), link, Config{})
+	if rec.Files != 0 {
+		t.Fatalf("followed a junction root: %+v", rec)
+	}
+}
+
+func TestSampleAndOneRecordForEachFolder(t *testing.T) {
+	root := t.TempDir()
+	for i := 0; i < 200; i++ {
+		write(t, filepath.Join(root, "many", fmt.Sprintf("f%03d.txt", i)), 1)
+	}
+	write(t, filepath.Join(root, "one", "x"), 1)
+	var mu sync.Mutex
+	recs := 0
+	maxSample := 0
+	cfg := Config{Visit: func(d *Dir) Decision {
+		mu.Lock()
+		recs++
+		maxSample = max(maxSample, len(d.Rec.Sample))
+		mu.Unlock()
+		return Decision{}
+	}}
+	if err := Walk(context.Background(), []string{root}, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if recs != 3 { // root, many, one
+		t.Fatalf("records = %d, want 3 (one for each folder)", recs)
+	}
+	if maxSample != SampleMax {
+		t.Fatalf("sample = %d, want %d", maxSample, SampleMax)
+	}
+	total, _ := Measure(context.Background(), root, Config{})
+	if len(total.Sample) > SampleMax || total.Files != 201 {
+		t.Fatalf("total sample = %d files = %d", len(total.Sample), total.Files)
+	}
+}
+
+func TestReadErrorsGiveSkipped(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "ok", "f"), 3)
+	write(t, filepath.Join(root, "bad", "f"), 3)
+	write(t, filepath.Join(root, "ok2", "f"), 3)
+	var mu sync.Mutex
+	got := map[string]string{}
+	var cfg Config
+	cfg.OnSkip = func(p, why string, _ error) {
+		mu.Lock()
+		got[filepath.Base(p)] = why
+		mu.Unlock()
+	}
+	cfg.ReadDir = func(p string) ([]Entry, error) {
+		if filepath.Base(p) == "bad" {
+			return nil, fmt.Errorf("open %s: %w", p, fs.ErrPermission)
+		}
+		return ReadDir(p)
+	}
+	rec, err := Measure(context.Background(), root, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["bad"] != WhyDenied || len(got) != 1 {
+		t.Fatalf("skipped = %v", got)
+	}
+	if rec.Files != 2 {
+		t.Fatalf("the walk did not continue: files = %d", rec.Files)
+	}
+}
+
+func TestLongPath(t *testing.T) {
+	root := t.TempDir()
+	p := root
+	for i := 0; i < 6; i++ {
+		p = filepath.Join(p, strings.Repeat("d", 50))
+	}
+	write(t, filepath.Join(p, "deep.bin"), 123)
+	if len(p) <= 260 {
+		t.Fatalf("path too short: %d", len(p))
+	}
+	rec, err := Measure(context.Background(), root, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Size != 123 || rec.Files != 1 {
+		t.Fatalf("rec = %+v", rec)
+	}
+}
+
+func TestSkipNamesAndDecisionSkip(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, ".git", "x"), 1)
+	write(t, filepath.Join(root, "skipme", "x"), 1)
+	write(t, filepath.Join(root, "keep", "x"), 1)
+	cfg := Config{SkipNames: []string{".GIT"}, Visit: func(d *Dir) Decision {
+		return Decision{Skip: map[string]bool{"skipme": true}}
+	}}
+	var mu sync.Mutex
+	var total Rec
+	inner := cfg.Visit
+	cfg.Visit = func(d *Dir) Decision {
+		mu.Lock()
+		total.Merge(&d.Rec)
+		mu.Unlock()
+		return inner(d)
+	}
+	if err := Walk(context.Background(), []string{root}, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if total.Files != 1 {
+		t.Fatalf("files = %d, want 1", total.Files)
+	}
+}
+
+func TestCancel(t *testing.T) {
+	root := t.TempDir()
+	for i := 0; i < 50; i++ {
+		write(t, filepath.Join(root, fmt.Sprint(i), "f"), 1)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := Walk(ctx, []string{root}, Config{})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestNewestWriteStopsEarly(t *testing.T) {
+	root := t.TempDir()
+	old := time.Now().Add(-90 * 24 * time.Hour)
+	write(t, filepath.Join(root, "a", "old.txt"), 1)
+	write(t, filepath.Join(root, "skip", "new.txt"), 1)
+	if err := os.Chtimes(filepath.Join(root, "a", "old.txt"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	skip := func(p string) bool { return filepath.Base(p) == "skip" }
+	n, err := NewestWrite(context.Background(), root, skip, time.Time{}, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.After(old.Add(time.Minute)) {
+		t.Fatalf("newest = %v, the skipped folder was read", n)
+	}
+	n, err = NewestWrite(context.Background(), root, nil, time.Now().Add(-24*time.Hour), Config{})
+	if err != nil || !n.After(time.Now().Add(-24*time.Hour)) {
+		t.Fatalf("newest = %v err = %v", n, err)
+	}
+}

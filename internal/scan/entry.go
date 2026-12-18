@@ -1,0 +1,78 @@
+package scan
+
+import (
+	"os"
+	"time"
+
+	"ravager/internal/env"
+)
+
+// Entry is one name in a folder, with the data of the folder listing.
+type Entry struct {
+	Name    string
+	Dir     bool
+	Reparse bool // junction, symbolic link, mount point or other reparse point
+	Cloud   bool // online-only file: it has no size on the disk
+	Size    int64
+	Mod     time.Time
+	Err     error // set when the data of this entry could not be read
+}
+
+func entryOf(name string, fi interface {
+	Size() int64
+	ModTime() time.Time
+	Sys() any
+}, attr uint32) Entry {
+	return Entry{
+		Name:    name,
+		Dir:     attr&AttrDir != 0,
+		Reparse: attr&AttrReparse != 0,
+		Cloud:   attr&(AttrOffline|AttrRecallData|AttrRecallOpen) != 0,
+		Size:    fi.Size(),
+		Mod:     fi.ModTime(),
+	}
+}
+
+// ReadDir lists a folder. It returns the entries that it could read, also when it returns an error.
+func ReadDir(path string) ([]Entry, error) {
+	des, err := os.ReadDir(env.Long(path))
+	out := make([]Entry, 0, len(des))
+	for _, de := range des {
+		fi, ierr := de.Info()
+		if ierr != nil {
+			out = append(out, Entry{Name: de.Name(), Err: ierr})
+			continue
+		}
+		out = append(out, entryOf(de.Name(), fi, rawAttr(fi)))
+	}
+	return out, err
+}
+
+// Stat reads one entry without following a link.
+func Stat(path string) (Entry, error) {
+	fi, err := os.Lstat(env.Long(path))
+	if err != nil {
+		return Entry{}, err
+	}
+	return entryOf(fi.Name(), fi, rawAttr(fi)), nil
+}
+
+// ReparseInChain tells which part of the path (from the volume root down to the path) is a reparse point.
+// It returns an empty string when no part is. A part that does not exist ends the check.
+func ReparseInChain(path string) string {
+	p := env.Short(path)
+	vol := len(volume(p))
+	parts := env.Segments(p)
+	cur := p[:vol] + `\`
+	for _, s := range parts {
+		cur = env.Join(cur, s)
+		e, err := Stat(cur)
+		if err != nil {
+			return ""
+		}
+		if e.Reparse {
+			return cur
+		}
+	}
+	return ""
+}
