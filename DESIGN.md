@@ -362,3 +362,19 @@ candidate.
 Exit criteria of version 1: on the fixture, Ravager finds all seeded `safe` items, offers no Protected item,
 leaves the target of the junction unchanged, and a full scan of the reference PC ends in a measured time with
 less than 300 MB of memory.
+
+## 12. Findings after steps 1 and 2 (2026-12-18)
+
+The review of the first code and the research note (`docs/research.md`) gave these items. Each item has the
+step that must do it.
+
+| # | Item | Step |
+|---|---|---|
+| 1 | **Content check for rule candidates.** The Protected check looks at the names in the path of a candidate, not at what the folder holds. A user rule for a complete browser profile can thus offer `Login Data`. The scanner must count entries with a secret name in the tree of a candidate (the names of section 3, and `id_rsa*`, `id_ed25519*`, `*.pem`, `*.pfx`, `*.p12`, `*.kdbx`). If the count is not 0, a candidate from a rule is Protected with the reason `contains_secret`. This does not apply to a project folder, because a package can have a name such as `cookies` | 3 |
+| 2 | **Only confirmed paths become rules.** Each rule of the embedded pack gets the key `source` (a URL of a primary source, or `test:` and the name of a check on a real installation). The loader refuses an embedded rule that has no `source`. Many paths in the research note have the mark "not confirmed" | 3 |
+| 3 | **Protected additions.** `%USERPROFILE%\.ollama` (it has a private key), the state files of `%USERPROFILE%\.codex`, and the `virtualenvs` folder inside the Poetry cache (it has the environments of projects: `review`, never `safe`) | 3 |
+| 4 | **Too many small candidates.** One profile gave 1,248 `__pycache__` candidates. Add the field `project` (the project folder) to a candidate from a detector. The table for people shows one line for each project. A host can group in the same way | 3 |
+| 5 | **Licenses.** We write the rule pack from primary sources. Do not copy from BleachBit (GPL-3.0) or winapp2.ini (CC BY-SA 4.0). The marker table of kondo (MIT) can be used with a notice | 3 |
+| 6 | **Shader caches are large and in use.** On the reference PC, `D3DSCache` and the NVIDIA `DXCache` have 31 GiB together, with writes on the same day. `blocked_by` must work before `clean` exists. The sizes can be larger than the space on the disk if files are sparse: phase 2 must use the allocated size | 4 |
+| 7 | **The Recycle Bin and very large folders.** A move of a folder with 100,000 files to the Recycle Bin is slow, and Windows can delete an item permanently when it is too large for the bin (not confirmed). Test this in a fixture before `internal/recycle` is written. `clean` must refuse an item that Windows would delete permanently. An alternative is a quarantine folder on the same volume (a rename, which is fast). The owner must decide if `safe` items can be deleted permanently after a retention time | 5 |
+| 8 | **Scan scope.** Without paths, the project walk reads the profile only, and it does not go into a Documents folder that is a reparse point (OneDrive). Add `--all-drives`, and follow a known-folder redirect when Windows itself gives the target as the known folder | 4 |
