@@ -9,9 +9,11 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
+	"ravager/internal/detect"
 	"ravager/internal/engine"
 	"ravager/internal/env"
 	"ravager/internal/out"
@@ -39,7 +41,8 @@ const usage = `Ravager finds disk space that you can get back. It reads names, s
 
 Usage:
   ravager scan [paths] [--json] [--category c,...] [--min-size n] [--all-drives]
-  ravager explain <path> [--json]
+               [--orphan-days n] [--stale-days n] [--stale-min-size n]
+  ravager explain <path> [--json] [--orphan-days n] [--stale-days n] [--stale-min-size n]
   ravager rules [--json]
   ravager version [--json]
   ravager clean ...      (not implemented)
@@ -63,6 +66,13 @@ Options:
   --min-size n       Report only items of at least n bytes (a suffix K, M or G is allowed).
   --all-drives       Also look for projects on each fixed drive (not with paths). The search does not
                      enter the Windows folder, the program folders, ProgramData and the Recycle Bin.
+  --orphan-days n    An orphan folder must be unused for n days (default 180).
+  --stale-days n     A stale entry of Downloads must be unused for n days (default 180).
+  --stale-min-size n A stale entry must have at least n bytes (default 100M).
+
+The built-in detectors find folders in AppData that no installed app has (orphan), large old entries in
+Downloads (stale) and installers in Downloads of apps that are installed (leftover). Their items are always
+in the review group.
 
 Exit codes: 0 success, 1 wrong usage, 2 success but some folders were not read, 3 failure.
 `
@@ -134,6 +144,7 @@ type args struct {
 	categories map[string]bool
 	minSize    int64
 	allDrives  bool
+	limits     detect.Thresholds
 	paths      []string
 }
 
@@ -162,6 +173,30 @@ func parseArgs(in []string) (args, error) {
 			a.json = true
 		case "all-drives":
 			a.allDrives = true
+		case "orphan-days", "stale-days":
+			v, err := need()
+			if err != nil {
+				return a, err
+			}
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 {
+				return a, fmt.Errorf("%q is not a number of days", v)
+			}
+			if name == "orphan-days" {
+				a.limits.OrphanDays = n
+			} else {
+				a.limits.StaleDays = n
+			}
+		case "stale-min-size":
+			v, err := need()
+			if err != nil {
+				return a, err
+			}
+			n, err := parseSize(v)
+			if err != nil || n < 1 {
+				return a, fmt.Errorf("%q is not a size", v)
+			}
+			a.limits.StaleMinSize = n
 		case "h", "help":
 			a.help = true
 		case "category":
@@ -247,6 +282,10 @@ func cmdRules(a args, p *rules.Pack, w io.Writer) int {
 				Markers: nonNil(d.Marker), Dirs: nonNil(d.Dirs), Deep: nonNil(d.Deep), Proof: d.Proof, Under: d.Under, Note: d.Note, Source: d.Source,
 				Links: d.Links})
 		}
+		for _, b := range detect.Builtins(a.limits) {
+			j.Line(out.BuiltinLine{Head: out.NewHead("builtin"), ID: b.ID, Category: b.Category, Group: "review",
+				Places: b.Places, Limits: b.Limits, Note: b.Note})
+		}
 		return exitOK
 	}
 	fmt.Fprintf(w, "Rule pack %s: %d rules, %d detectors\n\nRULES\n", p.Version, len(p.Rules), len(p.Projects))
@@ -272,6 +311,15 @@ func cmdRules(a args, p *rules.Pack, w io.Writer) int {
 		if d.Source != "" {
 			fmt.Fprintf(w, "      source: %s\n", d.Source)
 		}
+	}
+	fmt.Fprintf(w, "\nBUILT-IN DETECTORS (group review)\n")
+	for _, b := range detect.Builtins(a.limits) {
+		var lim []string
+		for k, v := range b.Limits {
+			lim = append(lim, fmt.Sprintf("%s=%d", k, v))
+		}
+		sort.Strings(lim)
+		fmt.Fprintf(w, "  %-14s %-9s %s  %s\n      %s\n", b.ID, b.Category, strings.Join(b.Places, "  "), strings.Join(lim, " "), b.Note)
 	}
 	return exitOK
 }
@@ -302,7 +350,7 @@ func cmdExplain(ctx context.Context, a args, e env.Env, p *rules.Pack, stdout, s
 		return exitUsage
 	}
 	eng := engine.New(e, p, protect.New(e), out.Discard{})
-	ex := eng.Explain(ctx, path)
+	ex := eng.ExplainWith(ctx, path, engine.Options{Limits: a.limits})
 	if a.json {
 		out.NewJSON(stdout, nil).Line(ex)
 	} else {
@@ -326,7 +374,7 @@ func cmdScan(ctx context.Context, a args, e env.Env, p *rules.Pack, stdout, stde
 		fmt.Fprintln(stderr, "ravager scan: --all-drives cannot be used with paths")
 		return exitUsage
 	}
-	opts := engine.Options{Categories: a.categories, MinSize: a.minSize, AllDrives: a.allDrives}
+	opts := engine.Options{Categories: a.categories, MinSize: a.minSize, AllDrives: a.allDrives, Limits: a.limits}
 	for _, s := range a.paths {
 		ap, err := absPath(s)
 		if err != nil {

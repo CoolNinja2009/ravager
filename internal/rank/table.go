@@ -78,3 +78,31 @@ func Ago(days int) string {
 	}
 	return fmt.Sprintf("%d years ago", days/365)
 }
+
+// Span writes a number of days as a time span: "3 days", "7 months", "2 years".
+func Span(days int) string {
+	switch {
+	case days == 1:
+		return "1 day"
+	case days < 60:
+		return fmt.Sprintf("%d days", days)
+	case days < 730:
+		return fmt.Sprintf("%d months", days/30)
+	}
+	return fmt.Sprintf("%d years", days/365)
+}
+
+// OrphanText is the text of an orphan folder.
+func OrphanText(name string, idleDays int) string {
+	return fmt.Sprintf("No installed app has the name %s. Nobody used this folder for %s.", name, Span(idleDays))
+}
+
+// StaleText is the text of a stale entry.
+func StaleText(idleDays int) string {
+	return fmt.Sprintf("Nobody used this for %s.", Span(idleDays))
+}
+
+// InstallerText is the text of an old installer.
+func InstallerText(app string) string {
+	return fmt.Sprintf("The installer of %s, which is installed.", app)
+}

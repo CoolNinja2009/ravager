@@ -29,6 +29,10 @@ const (
 	ProgramFilesX86 Known = "programfilesx86"
 	SystemRoot      Known = "systemroot"
 	DataDir         Known = "datadir"
+	// Downloads is not a user-work folder. Its entries can be stale candidates.
+	Downloads Known = "downloads"
+	// LocalLow is %USERPROFILE%\AppData\LocalLow.
+	LocalLow Known = "locallow"
 )
 
 // UserWork lists the known folders that hold the work of the user.
@@ -124,6 +128,8 @@ func NewFake(root string) *Fake {
 	set(ProgramFilesX86, root+`\Program Files (x86)`)
 	set(SystemRoot, root+`\Windows`)
 	set(DataDir, home+`\AppData\Local\Ravager`)
+	set(Downloads, home+`\Downloads`)
+	set(LocalLow, home+`\AppData\LocalLow`)
 	f.Vars["USERPROFILE"] = home
 	f.Vars["HOMEPATH"] = home
 	f.Vars["LOCALAPPDATA"] = f.Folders[LocalAppData]

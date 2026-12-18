@@ -44,13 +44,18 @@ type Engine struct {
 	// Procs lists the names of the processes that run now. The default is apps.Running. A test replaces it.
 	// A scan and an explain call it one time.
 	Procs func() []string
+	// Apps builds the evidence list of the installed apps (internal/apps). The default reads the registry and
+	// the folders of the environment. A test replaces it. A scan and an explain call it at most one time, and
+	// only when a built-in detector needs it.
+	Apps func(procs []string) *apps.Evidence
 
 	matcher *detect.Matcher
 }
 
 // New makes an engine.
 func New(e env.Env, p *rules.Pack, g *protect.Guard, s out.Sink) *Engine {
-	return &Engine{Env: e, Pack: p, Guard: g, Sink: s, Procs: apps.Running, matcher: detect.NewMatcher(p.Projects)}
+	return &Engine{Env: e, Pack: p, Guard: g, Sink: s, Procs: apps.Running, matcher: detect.NewMatcher(p.Projects),
+		Apps: func(procs []string) *apps.Evidence { return apps.Build(apps.ReadSources(), e, procs) }}
 }
 
 // Options are the options of a scan.
@@ -60,6 +65,8 @@ type Options struct {
 	MinSize    int64
 	// AllDrives makes the project search walk each fixed drive too. It is used only when Paths is empty.
 	AllDrives bool
+	// Limits are the thresholds of the built-in detectors. Zero values take the defaults.
+	Limits detect.Thresholds
 }
 
 // Summary is the result of a scan.
@@ -80,6 +87,10 @@ type item struct {
 	rule   *rules.Rule
 	hit    *detect.Hit
 	active bool // for a detector hit: the project is active (computed before)
+	// det is the built-in detector: detect.OrphanID, or detDownloads for an entry of Downloads.
+	det string
+	// entry is the folder entry of a file (kind "file"). It is nil for a folder.
+	entry *scan.Entry
 }
 
 // result is an item with its measures.
@@ -89,6 +100,7 @@ type result struct {
 	origin    protect.Origin
 	protected protect.Result
 	why       string // not empty when the item is not a candidate
+	evidence  string // the evidence name of an installed app that matched (why app_installed)
 }
 
 // run is the state of one scan.
@@ -107,6 +119,12 @@ type run struct {
 	active    map[string]*activeVal
 	allHits   map[string]bool
 	procs     []string // the processes that run, from one snapshot
+	limits    detect.Thresholds
+
+	evOnce   sync.Once
+	ev       *apps.Evidence
+	keysOnce sync.Once
+	ruleKeys []string // keys of all folders that a rule names (not limited to the paths)
 }
 
 type activeVal struct {
@@ -115,7 +133,8 @@ type activeVal struct {
 }
 
 func newRun(e *Engine, ctx context.Context, o Options) *run {
-	r := &run{e: e, ctx: ctx, opts: o, active: map[string]*activeVal{}, allHits: map[string]bool{}}
+	r := &run{e: e, ctx: ctx, opts: o, active: map[string]*activeVal{}, allHits: map[string]bool{},
+		limits: o.Limits.WithDefaults()}
 	if e.Procs != nil {
 		r.procs = e.Procs()
 	}
@@ -145,8 +164,11 @@ func (e *Engine) Scan(ctx context.Context, o Options) Summary {
 	e.Sink.Hello(out.Hello{Tool: "ravager", Version: Version, Rules: e.Pack.Version, Models: rank.Models})
 	stop := r.startProgress()
 
+	// The order sets the priority of overlapping items (see publish): the rules, then the project detectors,
+	// then the built-in detectors. The more exact item wins.
 	matched := r.scanRules()
 	r.scanProjects(matched)
+	r.scanBuiltins()
 
 	stop()
 	r.mu.Lock()
@@ -276,6 +298,9 @@ func (e *Engine) hasProof(dir string, names []string) bool {
 // evaluate measures an item and decides its group, reasons and scores.
 func (r *run) evaluate(it item) result {
 	e := r.e
+	if it.det != "" {
+		return r.evaluateBuiltin(it)
+	}
 	res := result{origin: it.origin}
 	d := &res.detail
 	d.Path, d.Kind = it.path, "dir"

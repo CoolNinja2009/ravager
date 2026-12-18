@@ -20,6 +20,8 @@ var folderIDs = map[Known]*windows.KNOWNFOLDERID{
 	ProgramFiles:    windows.FOLDERID_ProgramFiles,
 	ProgramFilesX86: windows.FOLDERID_ProgramFilesX86,
 	SystemRoot:      windows.FOLDERID_Windows,
+	Downloads:       windows.FOLDERID_Downloads,
+	LocalLow:        windows.FOLDERID_LocalAppDataLow,
 }
 
 // realFolder asks Windows for a known folder. It falls back to the variables when Windows gives no answer.

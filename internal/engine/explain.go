@@ -11,10 +11,16 @@ import (
 	"ravager/internal/scan"
 )
 
-// Explain tells why a path is, or is not, a candidate. It uses the same code as Scan.
+// Explain tells why a path is, or is not, a candidate. It uses the same code as Scan, with the default limits.
 func (e *Engine) Explain(ctx context.Context, path string) out.Explain {
+	return e.ExplainWith(ctx, path, Options{})
+}
+
+// ExplainWith is Explain with the limits of the built-in detectors of a scan (o.Limits). The other options
+// are not used.
+func (e *Engine) ExplainWith(ctx context.Context, path string, o Options) out.Explain {
 	path = filepath.Clean(env.Short(path))
-	r := newRun(e, ctx, Options{})
+	r := newRun(e, ctx, Options{Limits: o.Limits})
 	ex := out.Explain{Head: out.NewHead("explain"), Path: path}
 	if _, err := scan.Stat(path); err == nil {
 		ex.Exists = true
@@ -39,6 +45,9 @@ func (e *Engine) Explain(ctx context.Context, path string) out.Explain {
 		return ex
 	}
 	if !found {
+		it, found = r.builtinItem(path)
+	}
+	if !found {
 		if p := e.admit(path, protect.FromRule, nil); p.Protected {
 			ex.Protected, ex.Why = true, p.Why
 		} else {
@@ -51,7 +60,7 @@ func (e *Engine) Explain(ctx context.Context, path string) out.Explain {
 	case res.protected.Protected:
 		ex.Protected, ex.Why = true, res.protected.Why
 	case res.why != "":
-		ex.Why = res.why
+		ex.Why, ex.Evidence = res.why, res.evidence
 	default:
 		ex.Candidate = true
 		d := res.detail

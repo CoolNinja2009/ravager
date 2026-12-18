@@ -33,7 +33,10 @@ type Candidate struct {
 
 // Expected is the content of expected.json.
 type Expected struct {
-	Git           bool        `json:"git"` // the fixture has a git working tree
+	Git bool `json:"git"` // the fixture has a git working tree
+	// StaleMinSize is the value of --stale-min-size that the scan of the fixture needs (the stale download of
+	// the fixture is small, so the fixture stays small).
+	StaleMinSize  int64       `json:"stale_min_size"`
 	Candidates    []Candidate `json:"candidates"`
 	NotCandidates []string    `json:"not_candidates"` // paths that a scan must not report
 }
@@ -153,6 +156,9 @@ func (b *builder) put(path string, size int, age time.Duration) error {
 	if err := os.Chtimes(lp, t, t); err != nil {
 		return err
 	}
+	if err := SetCreated(lp, t); err != nil {
+		return err
+	}
 	b.files = append(b.files, fileRec{path: path, size: int64(size)})
 	return nil
 }
@@ -224,6 +230,7 @@ func (b *builder) finish() (*Fixture, error) {
 func (b *builder) base() error {
 	e := b.f.Env
 	for _, k := range []env.Known{env.Desktop, env.Documents, env.Pictures, env.Music, env.Videos, env.AppData, env.LocalAppData,
+		env.Downloads, env.LocalLow,
 		env.ProgramData, env.ProgramFiles, env.ProgramFilesX86, env.SystemRoot} {
 		if err := b.mkdir(e.Folder(k)); err != nil {
 			return err
@@ -238,7 +245,7 @@ func Build(root string) (*Fixture, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, step := range []func() error{b.base, b.seedRules, b.seedProjects, b.seedUserWork, b.seedJunction, b.seedGit} {
+	for _, step := range []func() error{b.base, b.seedRules, b.seedProjects, b.seedUserWork, b.seedJunction, b.seedGit, b.seedBuiltins} {
 		if err := step(); err != nil {
 			return nil, err
 		}
@@ -628,5 +635,36 @@ func (b *builder) seedGit() error {
 	b.expect(filepath.Join(dir, "build"), "review", "build", "cmake", "git_tracked")
 	b.expect(filepath.Join(dir, "web", "node_modules"), "safe", "build", "node", "git_untracked")
 	b.not(dir)
+	return nil
+}
+
+// seedBuiltins makes the items of the built-in detectors: an orphan folder, the folder of an app that is
+// installed (it has a folder in Program Files), a stale download and an old installer of the installed app.
+func (b *builder) seedBuiltins() error {
+	ap, dl := b.f.Env.Folder(env.AppData), b.f.Env.Folder(env.Downloads)
+	pf := b.f.Env.Folder(env.ProgramFiles)
+	b.f.Expected.StaleMinSize = 16 << 10
+	if err := b.putAll(300*day, map[string]int{
+		filepath.Join(ap, "OldTool", "data.bin"):     3000,
+		filepath.Join(ap, "LiveApp", "settings.ini"): 300,
+		filepath.Join(dl, "old-video.mkv"):           20000,
+	}); err != nil {
+		return err
+	}
+	b.expect(filepath.Join(ap, "OldTool"), "review", "orphan", "orphan", "detector", "orphan", "no_app", "idle_days:300")
+	b.not(filepath.Join(ap, "LiveApp"))
+	b.expect(filepath.Join(dl, "old-video.mkv"), "review", "stale", "stale", "detector", "stale")
+	if err := b.put(filepath.Join(pf, "LiveApp", "LiveApp.exe"), 100, 300*day); err != nil {
+		return err
+	}
+	b.files = b.files[:len(b.files)-1] // Program Files is Protected: no candidate holds this file
+	if err := b.putAll(60*day, map[string]int{filepath.Join(dl, "LiveApp-Setup-2.3.1.exe"): 1<<20 + 10}); err != nil {
+		return err
+	}
+	b.expect(filepath.Join(dl, "LiveApp-Setup-2.3.1.exe"), "review", "leftover", "old-installer", "installer", "app_installed")
+	if err := b.putAll(0, map[string]int{filepath.Join(dl, "notes.txt"): 100}); err != nil {
+		return err
+	}
+	b.not(filepath.Join(dl, "notes.txt"))
 	return nil
 }

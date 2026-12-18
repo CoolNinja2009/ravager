@@ -25,6 +25,8 @@ type Usage struct {
 	Shared int64
 	// Access is the newest last access time of the files.
 	Access time.Time
+	// Created is the newest creation time of the files.
+	Created time.Time
 	// LinkErrors counts the files that the link check could not open for a reason that is not expected.
 	LinkErrors int64
 }
@@ -57,7 +59,7 @@ func MeasureExact(ctx context.Context, path string, cfg Config, links bool) (Usa
 			links uint32
 		}
 		var list []one
-		var access time.Time
+		var access, created time.Time
 		var lerrs int64
 		for i := range d.Entries {
 			e := &d.Entries[i]
@@ -66,6 +68,9 @@ func MeasureExact(ctx context.Context, path string, cfg Config, links bool) (Usa
 			}
 			if e.Access.After(access) {
 				access = e.Access
+			}
+			if e.Created.After(created) {
+				created = e.Created
 			}
 			o := one{id: e.ID, alloc: e.Alloc}
 			if links {
@@ -90,6 +95,9 @@ func MeasureExact(ctx context.Context, path string, cfg Config, links bool) (Usa
 		u.Rec.Merge(&d.Rec)
 		if access.After(u.Access) {
 			u.Access = access
+		}
+		if created.After(u.Created) {
+			u.Created = created
 		}
 		u.LinkErrors += lerrs
 		for _, o := range list {
@@ -120,4 +128,20 @@ func MeasureExact(ctx context.Context, path string, cfg Config, links bool) (Usa
 		}
 	}
 	return u, err
+}
+
+// FileUsage gives the measure of one file from its folder entry. An online-only file counts 0 bytes. The
+// record counts the file name as a secret name when it is one.
+func FileUsage(e Entry) Usage {
+	var u Usage
+	size, alloc := e.Size, e.Alloc
+	if e.Cloud {
+		size, alloc = 0, 0
+	}
+	u.Rec.AddFile(e.Name, size, e.Mod)
+	if IsSecretName(e.Name) {
+		u.Rec.Secrets = 1
+	}
+	u.Alloc, u.Access, u.Created = alloc, e.Access, e.Created
+	return u
 }

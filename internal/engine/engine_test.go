@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"ravager/internal/apps"
+	"ravager/internal/detect"
 	"ravager/internal/env"
 	"ravager/internal/out"
 	"ravager/internal/protect"
@@ -39,6 +41,8 @@ func newEngine(t *testing.T, e env.Env, sink out.Sink) *Engine {
 	eng := New(e, p, protect.New(e), sink)
 	eng.Workers = 4
 	eng.Procs = func() []string { return nil } // a test never depends on the processes of the PC
+	// A test never reads the registry: the evidence comes from the folders of the fake environment only.
+	eng.Apps = func(procs []string) *apps.Evidence { return apps.Build(apps.Sources{}, e, procs) }
 	return eng
 }
 
@@ -103,7 +107,7 @@ func TestScanMatchesExpectedJSON(t *testing.T) {
 	if len(exp.Candidates) < 30 {
 		t.Fatalf("expected.json has only %d candidates", len(exp.Candidates))
 	}
-	res := runScan(t, f, f.Env, Options{}, nil)
+	res := runScan(t, f, f.Env, Options{Limits: detect.Thresholds{StaleMinSize: exp.StaleMinSize}}, nil)
 	for _, c := range exp.Candidates {
 		got, ok := res.cands[c.Path]
 		if !ok {

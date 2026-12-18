@@ -66,7 +66,7 @@ func New(e env.Env) *Guard {
 			*dst = append(*dst, env.Key(p))
 		}
 	}
-	for _, k := range []env.Known{env.Home, env.AppData, env.LocalAppData, env.ProgramData} {
+	for _, k := range []env.Known{env.Home, env.AppData, env.LocalAppData, env.ProgramData, env.Downloads, env.LocalLow} {
 		add(&g.exact, k)
 	}
 	for _, k := range []env.Known{env.SystemRoot, env.ProgramFiles, env.ProgramFilesX86} {

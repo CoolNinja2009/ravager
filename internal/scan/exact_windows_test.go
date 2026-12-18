@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+
+	"ravager/tools/mkfixture/fixture"
 )
 
 // ntfsTemp gives a temporary folder on an NTFS volume, or skips the test.
@@ -50,7 +52,7 @@ func TestExactReaderGivesAllocAndID(t *testing.T) {
 		t.Fatalf("entries = %+v", es)
 	}
 	e := es[0]
-	if !e.Exact || e.ID == 0 || e.Size != 10000 || e.Alloc < 10000 || e.Mod.IsZero() || e.Access.IsZero() {
+	if !e.Exact || e.ID == 0 || e.Size != 10000 || e.Alloc < 10000 || e.Mod.IsZero() || e.Access.IsZero() || e.Created.IsZero() {
 		t.Fatalf("entry = %+v", e)
 	}
 }
@@ -208,5 +210,25 @@ func TestFallbackRefusesAReparseFolder(t *testing.T) {
 	}
 	if _, err := ReadDirExact(filepath.Join(root, "missing")); err == nil {
 		t.Fatal("a missing folder gave no error")
+	}
+}
+
+func TestCreationTimeIsRead(t *testing.T) {
+	root := ntfsTemp(t)
+	p := filepath.Join(root, "x.bin")
+	write(t, p, 100)
+	old := time.Now().Add(-90 * 24 * time.Hour).Truncate(time.Second)
+	if err := fixture.SetCreated(p, old); err != nil {
+		t.Fatal(err)
+	}
+	for _, read := range []func(string) ([]Entry, error){ReadDirExact, ReadDir} {
+		es, err := read(root)
+		if err != nil || len(es) != 1 || !es[0].Created.Equal(old) {
+			t.Fatalf("created = %+v (%v), want %v", es, err, old)
+		}
+	}
+	u := measure(t, root, false)
+	if !u.Created.Equal(old) {
+		t.Fatalf("usage created %v", u.Created)
 	}
 }

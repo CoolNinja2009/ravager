@@ -24,3 +24,11 @@ func accessTime(fi interface{ Sys() any }) time.Time {
 	}
 	return time.Time{}
 }
+
+// createTime reads the creation time from the find data. It gives the zero time when the data is not there.
+func createTime(fi interface{ Sys() any }) time.Time {
+	if d, ok := fi.Sys().(*syscall.Win32FileAttributeData); ok && d != nil {
+		return time.Unix(0, d.CreationTime.Nanoseconds())
+	}
+	return time.Time{}
+}

@@ -135,3 +135,22 @@ func TestTableSplitsTheSkipNotes(t *testing.T) {
 		t.Fatalf("a count of 0 was written: %q", e.String())
 	}
 }
+
+func TestTableFileAndStaleRowsAreNotJoined(t *testing.T) {
+	var o, e bytes.Buffer
+	tb := NewTable(&o, &e)
+	tb.Candidate(Candidate{Detail: Detail{Path: `C:\u\Downloads\a.iso`, Kind: "file", Size: 300, Group: "review", Category: "stale", Rule: "stale"}})
+	tb.Candidate(Candidate{Detail: Detail{Path: `C:\u\Downloads\b`, Kind: "dir", Size: 200, Group: "review", Category: "stale", Rule: "stale"}})
+	tb.Candidate(Candidate{Detail: Detail{Path: `C:\u\Downloads\App-Setup.exe`, Kind: "file", Size: 100, Group: "review", Category: "leftover", App: "App", Rule: "old-installer"}})
+	tb.Candidate(Candidate{Detail: Detail{Path: `C:\u\Downloads\App-Setup2.exe`, Kind: "file", Size: 100, Group: "review", Category: "leftover", App: "App", Rule: "old-installer"}})
+	tb.Done(Done{Candidates: 4})
+	s := o.String()
+	for _, n := range []string{`a.iso`, `Downloads\b`, `App-Setup.exe`, `App-Setup2.exe`, "stale", "leftover"} {
+		if !strings.Contains(s, n) {
+			t.Fatalf("missing %s:\n%s", n, s)
+		}
+	}
+	if strings.Contains(s, "folders)") {
+		t.Fatalf("a file or a stale row was joined:\n%s", s)
+	}
+}

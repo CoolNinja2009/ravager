@@ -15,6 +15,10 @@ func fallbackFolder(k Known, getenv func(string) string) string {
 		names := map[Known]string{Desktop: "Desktop", Documents: "Documents", Pictures: "Pictures",
 			Music: "Music", Videos: "Videos"}
 		return joinNonEmpty(home, names[k])
+	case Downloads:
+		return joinNonEmpty(home, "Downloads")
+	case LocalLow:
+		return joinNonEmpty(home, `AppData\LocalLow`)
 	case LocalAppData:
 		return getenv("LOCALAPPDATA")
 	case AppData:

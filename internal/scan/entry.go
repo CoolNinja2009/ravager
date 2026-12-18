@@ -23,6 +23,8 @@ type Entry struct {
 	ID uint64
 	// Access is the last access time. It is a sign of use only when the system records it (see env).
 	Access time.Time
+	// Created is the creation time (for a download: the time of the download).
+	Created time.Time
 	// Exact is true when the exact reader (phase 2) made the entry.
 	Exact bool
 }
@@ -41,6 +43,7 @@ func entryOf(name string, fi interface {
 		Mod:     fi.ModTime(),
 		Alloc:   fi.Size(),
 		Access:  accessTime(fi),
+		Created: createTime(fi),
 	}
 }
 

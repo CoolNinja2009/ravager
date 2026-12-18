@@ -69,6 +69,20 @@ func TestVersionAndRules(t *testing.T) {
 	if code, o, _ = runCmd(t, f, "rules"); code != 0 || !strings.Contains(o, "nvidia-shader-cache") || !strings.Contains(o, "dotnet-project") {
 		t.Fatalf("rules text: %q", o)
 	}
+	// The built-in detectors with their thresholds (the options change them).
+	_, o, _ = runCmd(t, f, "rules", "--json", "--orphan-days", "90")
+	if !strings.Contains(o, `"type":"builtin","id":"orphan"`) || !strings.Contains(o, `"orphan-days":90`) ||
+		!strings.Contains(o, `"id":"stale"`) || !strings.Contains(o, `"id":"old-installer"`) {
+		t.Fatalf("builtin lines: %s", o)
+	}
+	if _, o, _ = runCmd(t, f, "rules"); !strings.Contains(o, "orphan-days=180") || !strings.Contains(o, "stale-min-size=104857600") {
+		t.Fatalf("builtin text: %q", o)
+	}
+	for _, a := range [][]string{{"scan", "--orphan-days", "x"}, {"scan", "--stale-days", "0"}, {"scan", "--stale-min-size", "big"}} {
+		if code, _, _ := runCmd(t, f, a...); code != 1 {
+			t.Errorf("%v: code %d", a, code)
+		}
+	}
 }
 
 func TestScanOfEmptyProfileAndOptions(t *testing.T) {

@@ -21,3 +21,6 @@ func rawAttr(fi fs.FileInfo) uint32 {
 
 // accessTime is not known on other systems.
 func accessTime(interface{ Sys() any }) time.Time { return time.Time{} }
+
+// createTime is not known on other systems.
+func createTime(interface{ Sys() any }) time.Time { return time.Time{} }

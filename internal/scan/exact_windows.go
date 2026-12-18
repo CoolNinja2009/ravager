@@ -47,6 +47,7 @@ const shareAll = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FI
 
 // Offsets in FILE_ID_BOTH_DIR_INFO.
 const (
+	offCreate   = 8
 	offAccess   = 16
 	offWrite    = 24
 	offEOF      = 40
@@ -124,6 +125,7 @@ func listExact(path string) ([]Entry, error) {
 					Alloc:   int64(binary.LittleEndian.Uint64(rec[offAlloc:])),
 					Mod:     fileTime(binary.LittleEndian.Uint64(rec[offWrite:])),
 					Access:  fileTime(binary.LittleEndian.Uint64(rec[offAccess:])),
+					Created: fileTime(binary.LittleEndian.Uint64(rec[offCreate:])),
 					Exact:   true,
 				}
 				if id := binary.LittleEndian.Uint64(rec[offFileID:]); useIDs && id != ^uint64(0) {

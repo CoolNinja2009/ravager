@@ -104,6 +104,8 @@ type Explain struct {
 	Protected bool    `json:"protected"`
 	Why       string  `json:"why"`
 	Item      *Detail `json:"item,omitempty"`
+	// Evidence is the evidence name of an installed app that matched (why app_installed).
+	Evidence string `json:"evidence,omitempty"`
 }
 
 // RuleLine describes one rule in the output of the rules command.
@@ -138,6 +140,17 @@ type DetectorLine struct {
 	Note     string   `json:"note"`
 	Source   string   `json:"source"`
 	Links    bool     `json:"links,omitempty"`
+}
+
+// BuiltinLine describes one built-in detector (orphan, stale, old-installer) with its thresholds.
+type BuiltinLine struct {
+	Head
+	ID       string           `json:"id"`
+	Category string           `json:"category"`
+	Group    string           `json:"group"`
+	Places   []string         `json:"places"`
+	Limits   map[string]int64 `json:"limits"`
+	Note     string           `json:"note"`
 }
 
 // RulesHead is the first line of the output of the rules command.
@@ -315,7 +328,7 @@ type row struct {
 // rows makes the rows of the table. Candidates of one project make one row when there are two or more: the
 // project folder, the total size, the detector ids and the number of folders. Candidates with no project that
 // have the same parent folder, the same app and the same group also make one row when there are two or more.
-// All other candidates have one row each. The group of a joined row is the most cautious one.
+// A file and an item with no app are never joined. All other candidates have one row each. The group of a joined row is the most cautious one.
 func (t *Table) rows() []row {
 	type bucket struct {
 		items []Candidate
@@ -327,9 +340,13 @@ func (t *Table) rows() []row {
 	for _, c := range t.items {
 		var key, path string
 		proj := c.Project != ""
-		if proj {
+		switch {
+		case proj:
 			key, path = "p|"+env.Key(c.Project), env.Short(c.Project)
-		} else {
+		case c.Kind == "file" || c.App == "":
+			// A file, or an item with no app (a stale entry): one row each.
+			key, path = "c|"+env.Key(c.Path), env.Short(c.Path)
+		default:
 			parent := filepath.Dir(env.Short(c.Path))
 			key = "d|" + env.Key(parent) + "|" + strings.ToLower(c.App) + "|" + c.Group
 			path = parent
@@ -422,11 +439,14 @@ func PrintExplain(w io.Writer, e Explain) {
 	}
 	if e.Item == nil {
 		fmt.Fprintf(w, "Why not:   %s\n", e.Why)
+		if e.Evidence != "" {
+			fmt.Fprintf(w, "Installed: %s\n", e.Evidence)
+		}
 		return
 	}
 	d := e.Item
-	fmt.Fprintf(w, "Group:     %s\nCategory:  %s\nRule:      %s\nSize:      %s in %d files\n",
-		d.Group, d.Category, d.Rule, HumanSize(d.Size), d.Files)
+	fmt.Fprintf(w, "Kind:      %s\nGroup:     %s\nCategory:  %s\nRule:      %s\nSize:      %s in %d files\n",
+		d.Kind, d.Group, d.Category, d.Rule, HumanSize(d.Size), d.Files)
 	if d.Shared > 0 {
 		fmt.Fprintf(w, "Shared:    %s (hard links outside the folder keep these files)\n", HumanSize(d.Shared))
 	}
