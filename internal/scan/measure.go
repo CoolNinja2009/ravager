@@ -41,8 +41,9 @@ type idUse struct {
 
 // MeasureExact measures one folder with the exact reader. It obeys the same rules as Walk: no reparse point
 // is entered, and an online-only file counts 0 bytes and is never opened. Two names of one file in the tree
-// count one time (the tree is on one volume, so the file ID is the key). When links is true, it also opens
-// each file for its attributes and reads its number of links, on the workers of the walk. The set of file IDs
+// count one time (the tree is on one volume, so the file ID is the key: no mount point is entered). When links
+// is true, it also needs the number of links of each file: from the entry when the reader gives it (macOS and
+// Linux), else it opens each file for its attributes on the workers of the walk (Windows). The set of file IDs
 // exists only during the call. cfg.ReadDir replaces the reader (tests); the default is ReadDirExact.
 func MeasureExact(ctx context.Context, path string, cfg Config, links bool) (Usage, error) {
 	if cfg.ReadDir == nil {
@@ -67,7 +68,7 @@ func MeasureExact(ctx context.Context, path string, cfg Config, links bool) (Usa
 		var lerrs int64
 		for i := range d.Entries {
 			e := &d.Entries[i]
-			if e.Err != nil || e.Dir || e.Reparse || e.Cloud {
+			if e.Err != nil || e.Dir || e.Reparse || e.Cloud || e.Mount {
 				continue
 			}
 			if e.Access.After(access) {
@@ -78,7 +79,11 @@ func MeasureExact(ctx context.Context, path string, cfg Config, links bool) (Usa
 				created = e.Created
 			}
 			o := one{id: e.ID, alloc: e.Alloc}
-			if links {
+			switch {
+			case links && e.Links > 0:
+				// The reader gave the number of links (macOS and Linux): no file is opened.
+				o.links = e.Links
+			case links:
 				p := env.Join(d.Path, e.Name)
 				n, hid, err := FileLinks(p)
 				switch {
