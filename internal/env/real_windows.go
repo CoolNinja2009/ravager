@@ -3,6 +3,9 @@
 package env
 
 import (
+	"os"
+	"path/filepath"
+
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
@@ -24,14 +27,37 @@ var folderIDs = map[Known]*windows.KNOWNFOLDERID{
 	LocalLow:        windows.FOLDERID_LocalAppDataLow,
 }
 
-// realFolder asks Windows for a known folder. It falls back to the variables when Windows gives no answer.
-func realFolder(k Known, getenv func(string) string) string {
-	if id, ok := folderIDs[k]; ok {
-		if p, err := windows.KnownFolderPath(id, windows.KF_FLAG_DEFAULT); err == nil && p != "" {
-			return p
+// realLayout computes the layout of Windows. The known folders come from the system. When the system gives no
+// answer, the layout falls back to the variables of the process.
+func realLayout() Layout {
+	getenv := func(name string) string {
+		v := os.Getenv(name)
+		if v == "" && name == "USERPROFILE" {
+			v, _ = os.UserHomeDir()
 		}
+		return v
 	}
-	return fallbackFolder(k, getenv)
+	known := func(k Known) string {
+		id, ok := folderIDs[k]
+		if !ok {
+			return ""
+		}
+		p, err := windows.KnownFolderPath(id, windows.KF_FLAG_DEFAULT)
+		if err != nil {
+			return ""
+		}
+		return p
+	}
+	return LayoutFor(Windows, Inputs{Getenv: getenv, Known: known})
+}
+
+// Canonical makes a path that the user types absolute and clean. On Windows it does not resolve links.
+func Canonical(p string) (string, error) {
+	a, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Clean(a), nil
 }
 
 // realLastAccess reads NtfsDisableLastAccessUpdate. The low bit 0 means that the system records the last

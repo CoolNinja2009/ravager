@@ -98,7 +98,7 @@ var aiFiles = []string{"claude.md", "agents.md", "gemini.md", ".claude.json", "s
 
 func matchAny(patterns []string, name string) bool {
 	for _, p := range patterns {
-		if env.MatchName(p, name) {
+		if env.MatchFold(p, name) {
 			return true
 		}
 	}

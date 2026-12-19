@@ -1,8 +1,6 @@
 package env
 
 import (
-	"path/filepath"
-	"runtime"
 	"strings"
 	"unicode/utf8"
 )
@@ -10,14 +8,17 @@ import (
 const longPrefix = `\\?\`
 const longUNC = `\\?\UNC\`
 
+// host is the path style of the program.
+var host = StyleOf(Host)
+
 // Long gives the form of a path that the file functions use inside the program. On Windows it has the
 // prefix \\?\, so a path longer than 260 characters works. The path is cleaned first, because the prefix
-// turns off the clean up of Windows.
+// turns off the clean up of Windows. On macOS and Linux it returns the cleaned path.
 func Long(p string) string {
-	if runtime.GOOS != "windows" {
-		return filepath.Clean(p)
+	if Host != Windows {
+		return host.Clean(p)
 	}
-	p = filepath.Clean(Short(p))
+	p = host.Clean(p)
 	if strings.HasPrefix(p, `\\`) {
 		return longUNC + p[2:]
 	}
@@ -27,8 +28,17 @@ func Long(p string) string {
 	return p
 }
 
-// Short removes the prefix \\?\ from a path. Use it for all output.
+// Short removes the prefix \\?\ from a path. Use it for all output. On macOS and Linux it returns the path
+// unchanged.
 func Short(p string) string {
+	if Host != Windows {
+		return p
+	}
+	return shortWin(p)
+}
+
+// shortWin removes the prefix \\?\ on each host. The style of windows uses it.
+func shortWin(p string) string {
 	switch {
 	case strings.HasPrefix(p, longUNC):
 		return `\\` + p[len(longUNC):]
@@ -38,62 +48,30 @@ func Short(p string) string {
 	return p
 }
 
-// Key gives the form of a path that programs compare: no prefix, cleaned, and lower case on Windows.
-func Key(p string) string {
-	k := filepath.Clean(Short(p))
-	if runtime.GOOS == "windows" {
-		k = strings.ToLower(k)
-	}
-	return k
-}
+// Key gives the form of a path that programs compare, in the style of the host (Style.Key).
+func Key(p string) string { return host.Key(p) }
 
-// Join joins a folder and a name with one separator. It does not clean the result.
-func Join(dir, name string) string {
-	sep := string(filepath.Separator)
-	if strings.HasSuffix(dir, sep) {
-		return dir + name
-	}
-	return dir + sep + name
-}
+// Join joins a folder and a name with the separator of the host. It does not clean the result.
+func Join(dir, name string) string { return host.Join(dir, name) }
 
-// Within is true when path is the same as root or is below it.
-func Within(path, root string) bool {
-	k, r := Key(path), Key(root)
-	return k == r || Strictly(k, r)
-}
+// Within is true when path is the same as root or is below it (style of the host).
+func Within(path, root string) bool { return host.Within(path, root) }
 
 // Strictly is true when path is below root (and not equal to it). Both are keys or paths.
-func Strictly(path, root string) bool {
-	k, r := Key(path), Key(root)
-	sep := string(filepath.Separator)
-	if !strings.HasSuffix(r, sep) {
-		r += sep
-	}
-	return len(k) > len(r) && strings.HasPrefix(k, r)
-}
+func Strictly(path, root string) bool { return host.Strictly(path, root) }
 
-// Segments splits a path into the names after the volume. "C:\a\b" gives [a b].
-func Segments(p string) []string {
-	p = Short(p)
-	p = p[len(filepath.VolumeName(p)):]
-	var out []string
-	for _, s := range strings.FieldsFunc(p, func(r rune) bool { return r == '\\' || r == '/' }) {
-		out = append(out, s)
-	}
-	return out
-}
+// Segments splits a path into the names after the volume (style of the host). "C:\a\b" gives [a b].
+func Segments(p string) []string { return host.Segments(p) }
 
-// IsAbs is true for a path with a volume and a root.
-func IsAbs(p string) bool { return filepath.IsAbs(Short(p)) }
+// IsAbs is true for an absolute path of the host.
+func IsAbs(p string) bool { return host.IsAbs(p) }
 
 // HasWild is true when s has a wildcard.
 func HasWild(s string) bool { return strings.ContainsAny(s, "*?") }
 
-// MatchName matches one name with a pattern. The wildcards are * (any run) and ? (one character). The
-// match ignores the case.
-func MatchName(pattern, name string) bool {
-	return wild([]rune(strings.ToLower(pattern)), []rune(strings.ToLower(name)))
-}
+// MatchName matches one name with a pattern in the style of the host. The wildcards are * (any run) and ?
+// (one character). The case is not important on Windows and macOS, and it is important on Linux.
+func MatchName(pattern, name string) bool { return host.MatchName(pattern, name) }
 
 func wild(p, s []rune) bool {
 	px, sx := 0, 0

@@ -15,7 +15,7 @@ func TestNewRealPanicsInTest(t *testing.T) {
 }
 
 func TestFakeFolders(t *testing.T) {
-	f := NewFake(`C:\fx`)
+	f := NewFakeOS(Windows, `C:\fx`)
 	if got := f.Folder(Documents); got != `C:\fx\Users\u\Documents` {
 		t.Fatalf("Documents = %q", got)
 	}
@@ -25,6 +25,9 @@ func TestFakeFolders(t *testing.T) {
 }
 
 func TestLongAndShort(t *testing.T) {
+	if Host != Windows {
+		t.Skip("the package functions use the style of the host; style_test.go checks each style")
+	}
 	long := Long(`C:\a\b`)
 	if long != `\\?\C:\a\b` {
 		t.Fatalf("Long = %q", long)
@@ -41,6 +44,9 @@ func TestLongAndShort(t *testing.T) {
 }
 
 func TestWithin(t *testing.T) {
+	if Host != Windows {
+		t.Skip("the package functions use the style of the host; style_test.go checks each style")
+	}
 	if !Within(`C:\A\b\c`, `c:\a`) || !Within(`C:\a`, `C:\A`) {
 		t.Fatal("Within false")
 	}
@@ -53,6 +59,9 @@ func TestWithin(t *testing.T) {
 }
 
 func TestMatchName(t *testing.T) {
+	if Host != Windows {
+		t.Skip("the package functions use the style of the host; style_test.go checks each style")
+	}
 	cases := []struct {
 		p, n string
 		ok   bool
@@ -73,6 +82,9 @@ func TestMatchName(t *testing.T) {
 }
 
 func TestSegments(t *testing.T) {
+	if Host != Windows {
+		t.Skip("the package functions use the style of the host; style_test.go checks each style")
+	}
 	got := Segments(`\\?\C:\a\b\c`)
 	if len(got) != 3 || got[0] != "a" || got[2] != "c" {
 		t.Fatalf("Segments = %v", got)

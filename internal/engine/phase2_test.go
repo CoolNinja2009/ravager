@@ -178,7 +178,7 @@ func TestAllDrivesAndKnownFolderRoots(t *testing.T) {
 	d1, d2 := filepath.Join(tmp, "D1"), filepath.Join(tmp, "D2")
 	f := env.NewFake(d1)
 	docs := filepath.Join(d2, "Docs")
-	f.Folders[env.Documents] = docs
+	f.SetFolder(env.Documents, docs)
 	f.Drives = []string{d1, d2}
 	home := f.Folder(env.Home)
 	inHome := project(t, filepath.Join(home, "src", "p1"))
@@ -229,7 +229,7 @@ func TestAllDrivesAndKnownFolderRoots(t *testing.T) {
 	}
 	// A drive or a known folder that does not exist is left out.
 	f.Drives = append(f.Drives, filepath.Join(tmp, "missing"))
-	f.Folders[env.Music] = filepath.Join(tmp, "nomusic")
+	f.SetFolder(env.Music, filepath.Join(tmp, "nomusic"))
 	r = newRun(newEngine(t, f, out.Discard{}), context.Background(), Options{AllDrives: true})
 	if roots := r.projectRoots(); len(roots) != 2 {
 		t.Errorf("roots = %v", roots)
