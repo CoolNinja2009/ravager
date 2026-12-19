@@ -1,14 +1,16 @@
 // Package recycle moves items to the Recycle Bin. It is the only package that can delete, move or rename a
 // file of the user (DESIGN.md section 4).
 //
-// A Bin is the mover of one kind: the Windows Shell (package recycle/shell) or a folder of a test (package
-// recycle/fakebin). The Mover puts the barriers around a Bin:
+// A Bin is the mover of one kind: the Windows Shell (package recycle/shell), the Trash of Linux and macOS
+// (package recycle/trash) or a folder of a test (package recycle/fakebin). The Mover puts the barriers around a
+// Bin:
 //
-//   - Before the move (Check): the volume is a fixed local drive, its Recycle Bin is not set to delete
-//     immediately, the item is not larger than the capacity of the bin, and the item fits in the free part of
-//     the bin (else Windows removes older items of the bin permanently).
-//   - After the move (Move): the original path does not exist, and the Recycle Bin has a record for the
-//     original path. When this check fails, the error is fatal and the clean run must stop.
+//   - Before the move (Check): the volume is a fixed local drive, its bin is not set to delete immediately (or
+//     the volume has a usable Trash), the item is not larger than the capacity of the bin, and the item fits in
+//     the free part of the bin (else Windows removes older items of the bin permanently). A bin without a
+//     capacity limit (Volume.NoLimit, the Trash) skips the two size barriers only.
+//   - After the move (Move): the original path does not exist, and the bin has a record for the original
+//     path. When this check fails, the error is fatal and the clean run must stop.
 //
 // When a bin has a path limit (the Recycle Bin of Windows), a folder with a path that is too long is folded
 // before the move: renames inside the item make all paths short (fold.go, DESIGN.md section 8, "Long
@@ -53,8 +55,12 @@ const (
 	WhyInUse = "in_use"
 	// WhyMoveFailed: the move failed for another reason. Error has the details.
 	WhyMoveFailed = "move_failed"
-	// WhyReparse: a path is a link (a junction, a symbolic link or another reparse point). Unfold uses it.
+	// WhyReparse: a path is a link (a junction, a symbolic link or another reparse point). Unfold and the Trash
+	// use it.
 	WhyReparse = "reparse"
+	// WhyMount: the item is the root of another file system (macOS and Linux). The Trash uses it. It is the
+	// same code as the why "mount" of the engine.
+	WhyMount = "mount"
 	// WhyNoFold: the folder has no fold to undo (no folder .ravager-long or no manifest). Unfold uses it.
 	WhyNoFold = "no_fold"
 	// WhyBadManifest: the manifest of a fold is not valid. Unfold changes nothing.
@@ -113,8 +119,11 @@ func WhyOf(err error) string {
 type Volume struct {
 	Fixed bool // the volume is a fixed local drive
 	// NoBin is true when the bin of the volume deletes items immediately (NukeOnDelete, or the policy
-	// NoRecycleFiles).
+	// NoRecycleFiles), or when the volume has no usable Trash (macOS and Linux; Source tells why).
 	NoBin bool
+	// NoLimit is true when the bin has no capacity limit (the Trash of macOS and Linux). Check then skips the
+	// size barriers and keeps each other barrier. Capacity and Used are not used.
+	NoLimit bool
 	// Capacity is the maximum size of the bin in bytes. 0 means that it is not known.
 	Capacity int64
 	// Used is the size of the items that are in the bin now, in bytes. -1 means that it is not known.
@@ -125,8 +134,8 @@ type Volume struct {
 
 // Receipt is what a Bin knows after a move.
 type Receipt struct {
-	// BinPath is the path of the item in the bin (for the Windows bin: ...\$Recycle.Bin\<SID>\$R...). It is
-	// empty when the bin did not tell it.
+	// BinPath is the path of the item in the bin (for the Windows bin: ...\$Recycle.Bin\<SID>\$R...; for the
+	// Trash: the path in the trash folder). It is empty when the bin did not tell it.
 	BinPath string
 }
 
@@ -141,7 +150,8 @@ type Outcome struct {
 
 // Bin is one kind of Recycle Bin.
 type Bin interface {
-	// Volume reads the settings of the bin of the volume of a path. It changes nothing.
+	// Volume reads the settings of the bin of the volume of a path. It changes nothing. An error that is an
+	// *Error (not fatal) keeps the item with its why code; another error keeps it with bin_unknown.
 	Volume(path string) (Volume, error)
 	// PathLimit gives the largest length (in UTF-16 code units) of a relative path inside the item that the
 	// bin takes for this item, with a margin. 0 means no limit. A value below 0 means that the path of the
@@ -151,8 +161,11 @@ type Bin interface {
 	// permanently.
 	Move(path string) (Receipt, error)
 	// Record tells if the bin has a record of an item with this original path that was moved at or after
-	// the time since.
+	// the time since. An error that is an *Error has the full text of the failed check.
 	Record(path string, r Receipt, since time.Time) (bool, error)
+	// Hold tells if the mover must make a hold link before the move of a regular file. The Recycle Bin of
+	// Windows needs it (it can delete a file permanently). The Trash does not: one rename cannot delete a file.
+	Hold() bool
 }
 
 // Mover moves items through a Bin, with the barriers before and after the move.
@@ -181,13 +194,26 @@ func Margin(capacity int64) int64 {
 func (m *Mover) Check(path string, size int64) (Outcome, error) {
 	v, err := m.Bin.Volume(path)
 	if err != nil {
+		// A bin can refuse the item itself with a why code (the Trash: reparse or mount). It keeps the item.
+		var re *Error
+		if errors.As(err, &re) && !re.Fatal {
+			return Outcome{}, re
+		}
 		return Outcome{}, Keep(WhyBinUnknown, err)
 	}
 	switch {
 	case !v.Fixed:
+		if v.Source != "" && v.NoLimit {
+			return Outcome{}, Keep(WhyNotFixed, errors.New(v.Source))
+		}
 		return Outcome{}, Keep(WhyNotFixed, nil)
+	case v.NoBin && v.NoLimit:
+		return Outcome{}, Keep(WhyNoBin, fmt.Errorf("the volume has no usable Trash: %s", v.Source))
 	case v.NoBin:
 		return Outcome{}, Keep(WhyNoBin, fmt.Errorf("the Recycle Bin of the volume deletes items immediately (%s)", v.Source))
+	case v.NoLimit:
+		// The Trash: one rename on the same file system. It needs no free space, and nothing removes older
+		// items to make space. Only the size barriers are skipped.
 	case v.Capacity <= 0:
 		// For a file that is too large for the bin, Windows announces a recycle and then deletes the file
 		// permanently (DESIGN.md section 12, item 7). The barriers need the capacity.
@@ -197,7 +223,7 @@ func (m *Mover) Check(path string, size int64) (Outcome, error) {
 	case size > v.Capacity:
 		return Outcome{}, Keep(WhyTooLarge, fmt.Errorf("%d bytes, the bin takes %d bytes (%s)", size, v.Capacity, v.Source))
 	}
-	if free := v.Capacity - v.Used - Margin(v.Capacity); size > free {
+	if free := v.Capacity - v.Used - Margin(v.Capacity); !v.NoLimit && size > free {
 		return Outcome{}, Keep(WhyBinFull, fmt.Errorf("%d bytes, the bin has %d free bytes after a margin of %d bytes (%s)",
 			size, v.Capacity-v.Used, Margin(v.Capacity), v.Source))
 	}
@@ -220,10 +246,12 @@ func (m *Mover) plan(path string) (*Plan, error) {
 // Move moves the item and runs the checks after the move. An error with Fatal set means that the result on
 // the disk is not the expected one: the caller must stop the complete run.
 //
-// For a regular file, Move first makes a hold link: a hard link to the file in the same folder. When the file
-// is gone after the move and the bin has no record of it (Windows deleted it permanently), the hold link still
-// has the data, and Move renames it back to the original name. The sink of the shell cannot stop the
-// permanent delete of a single file that is too large for the bin (DESIGN.md section 8).
+// For a regular file, when the bin asks for it (Bin.Hold), Move first makes a hold link: a hard link to the
+// file in the same folder. When the file is gone after the move and the bin has no record of it (Windows
+// deleted it permanently), the hold link still has the data, and Move renames it back to the original name.
+// The sink of the shell cannot stop the permanent delete of a single file that is too large for the bin
+// (DESIGN.md section 8). A bin without a hold link (the Trash) gets the same checks after the move: an item
+// that is gone without a record stops the run, but there is no hold link to restore from.
 //
 // For a folder with a path that is too long for the bin, Move first folds the item (fold.go). When the move
 // does not succeed and the item is still there, Move undoes the fold. When the undo fails, the error is fatal,
@@ -249,7 +277,7 @@ func (m *Mover) Move(path string) (Outcome, error) {
 		}
 	}
 	hold := ""
-	if fi.Mode().IsRegular() {
+	if fi.Mode().IsRegular() && m.Bin.Hold() {
 		hold, err = makeHold(path)
 		if err != nil {
 			return Outcome{}, Keep(WhyNoHold, err)
@@ -278,7 +306,13 @@ func (m *Mover) Move(path string) (Outcome, error) {
 		ok, err := m.Bin.Record(path, r, since)
 		switch {
 		case err != nil:
-			result = Fatal(WhyAfterCheck, fmt.Errorf("cannot read the Recycle Bin: %w", err))
+			var re *Error
+			if errors.As(err, &re) && re.Err != nil {
+				// The bin tells the failed check itself (the Trash names the path in the trash folder).
+				result = Fatal(WhyAfterCheck, re.Err)
+			} else {
+				result = Fatal(WhyAfterCheck, fmt.Errorf("cannot read the Recycle Bin: %w", err))
+			}
 		case !ok:
 			result = Fatal(WhyAfterCheck, errors.New("the item is gone, but the Recycle Bin has no record of it"))
 		default:

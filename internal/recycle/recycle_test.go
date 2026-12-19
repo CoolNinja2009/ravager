@@ -217,3 +217,122 @@ func TestHoldLinkIsRemoved(t *testing.T) {
 		t.Fatalf("hold files after a lie: %v", h)
 	}
 }
+
+// TestMoverNoLimit: a bin without a capacity limit (the Trash) skips the size barriers only. Each other barrier
+// stays.
+func TestMoverNoLimit(t *testing.T) {
+	const g = int64(1) << 40
+	cases := []struct {
+		vol recycle.Volume
+		why string
+	}{
+		// No capacity, no used size, an item larger than any bin: the move is permitted.
+		{recycle.Volume{Fixed: true, NoLimit: true, Capacity: 0, Used: -1}, ""},
+		{recycle.Volume{Fixed: true, NoLimit: true, Capacity: 10, Used: 10}, ""},
+		{recycle.Volume{Fixed: false, NoLimit: true, Source: "nfs"}, recycle.WhyNotFixed},
+		{recycle.Volume{Fixed: true, NoBin: true, NoLimit: true, Source: "no trash folder"}, recycle.WhyNoBin},
+	}
+	for _, c := range cases {
+		b := fakebin.New(t.TempDir())
+		b.Vol = c.vol
+		_, err := recycle.New(b).Check(item(t), 100*g)
+		if recycle.WhyOf(err) != c.why && !(c.why == "" && err == nil) {
+			t.Errorf("%+v: %v, want %q", c.vol, err, c.why)
+		}
+		if err != nil && recycle.IsFatal(err) {
+			t.Errorf("a barrier error must not be fatal: %v", err)
+		}
+		if c.vol.Source != "" && err != nil && !strings.Contains(err.Error(), c.vol.Source) {
+			t.Errorf("the error does not tell the source: %v", err)
+		}
+	}
+}
+
+// TestMoverWithoutHold: a bin that asks for no hold link (the Trash). The mover makes no hold link, and each
+// check after the move stays.
+func TestMoverWithoutHold(t *testing.T) {
+	b := fakebin.New(filepath.Join(t.TempDir(), "bin"))
+	b.NoHold = true
+	// A normal move of a file: no hold link at any time, and the data is in the bin.
+	p := file(t, "x")
+	links := 0
+	spy := holdSpy{b, &links}
+	if _, err := recycle.New(spy).Move(p); err != nil {
+		t.Fatal(err)
+	}
+	if links != 0 {
+		t.Fatalf("the mover made %d hold links", links)
+	}
+	if got, err := os.ReadFile(b.Where(p)); err != nil || string(got) != "x" {
+		t.Fatalf("the file in the bin: %v", err)
+	}
+	// A refused file stays, and the error is not fatal.
+	p = file(t, "y")
+	b.Refuse[env.Key(p)] = recycle.Keep(recycle.WhyMoveFailed, errors.New("refused"))
+	if _, err := recycle.New(b).Move(p); recycle.IsFatal(err) || recycle.WhyOf(err) != recycle.WhyMoveFailed {
+		t.Fatalf("refuse: %v", err)
+	}
+	if got, err := os.ReadFile(p); err != nil || string(got) != "y" {
+		t.Fatal("the refused file changed")
+	}
+	// A bin that lies: the file is still there, and the run stops.
+	p = file(t, "z")
+	b.Lie = true
+	if _, err := recycle.New(b).Move(p); !recycle.IsFatal(err) || recycle.WhyOf(err) != recycle.WhyAfterCheck {
+		t.Fatalf("lie: %v", err)
+	}
+	b.Lie = false
+	// A bin that moves the file but has no record: the run stops. There is no hold link to restore from.
+	p = file(t, "w")
+	b.Forget = true
+	_, err := recycle.New(b).Move(p)
+	if !recycle.IsFatal(err) || recycle.WhyOf(err) != recycle.WhyAfterCheck || strings.Contains(err.Error(), "restored") {
+		t.Fatalf("forget: %v", err)
+	}
+	b.Forget = false
+	// A bin that deletes the file: the run stops, and the error does not claim a restore.
+	p = file(t, "v")
+	b.Nuke = true
+	_, err = recycle.New(b).Move(p)
+	if !recycle.IsFatal(err) || recycle.WhyOf(err) != recycle.WhyAfterCheck || strings.Contains(err.Error(), "restored") {
+		t.Fatalf("nuke: %v", err)
+	}
+	b.Nuke = false
+	// A bin that refuses the file, but the file is gone: the run stops.
+	p = file(t, "u")
+	if _, err := recycle.New(goneBin{b}).Move(p); !recycle.IsFatal(err) {
+		t.Fatalf("gone: %v", err)
+	}
+	if h := holdFiles(t, filepath.Dir(p)); len(h) != 0 {
+		t.Fatalf("hold files: %v", h)
+	}
+}
+
+// holdSpy counts the hold links that are in the folder of the item when the bin moves it.
+type holdSpy struct {
+	*fakebin.Bin
+	n *int
+}
+
+func (h holdSpy) Move(path string) (recycle.Receipt, error) {
+	m, _ := filepath.Glob(filepath.Join(filepath.Dir(path), "*.ravager-hold-*"))
+	*h.n += len(m)
+	return h.Bin.Move(path)
+}
+
+// recordErrBin gives an *recycle.Error from Record, as the Trash does. The mover uses its text.
+type recordErrBin struct{ *fakebin.Bin }
+
+func (r recordErrBin) Record(path string, rc recycle.Receipt, since time.Time) (bool, error) {
+	return false, recycle.Fatal(recycle.WhyAfterCheck, errors.New("the entry /t/files/x has another inode"))
+}
+
+func TestMoverUsesTheTextOfRecord(t *testing.T) {
+	b := fakebin.New(filepath.Join(t.TempDir(), "bin"))
+	b.NoHold = true
+	_, err := recycle.New(recordErrBin{b}).Move(item(t))
+	if !recycle.IsFatal(err) || recycle.WhyOf(err) != recycle.WhyAfterCheck || !strings.Contains(err.Error(), "/t/files/x") ||
+		strings.Contains(err.Error(), "after_check: after_check") {
+		t.Fatalf("%v", err)
+	}
+}

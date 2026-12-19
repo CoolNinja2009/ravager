@@ -26,6 +26,10 @@ func renameNoReplace(src, dst string) error {
 	return windows.MoveFileEx(s16, d16, 0)
 }
 
+// noFlag is false on Windows: MoveFileExW without MOVEFILE_REPLACE_EXISTING never replaces an entry on each
+// file system.
+func noFlag(err error) bool { return false }
+
 // whyOfRename gives the why code of a failed rename. A folder with a file that a process keeps open cannot
 // be renamed (ERROR_ACCESS_DENIED), and a file that is open without FILE_SHARE_DELETE neither
 // (ERROR_SHARING_VIOLATION).

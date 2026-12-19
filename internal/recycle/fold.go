@@ -363,7 +363,7 @@ func fold(p *Plan) (*folding, error) {
 		}
 		src := filepath.Join(append([]string{p.Item}, part.Names...)...)
 		dst := filepath.Join(f.dir(), strconv.Itoa(part.N))
-		if err := renameNoReplace(src, dst); err != nil {
+		if err := RenameNoReplace(src, dst); err != nil {
 			return fail(whyOfRename(err), fmt.Errorf("cannot rename %s: %w", src, err))
 		}
 		f.parts = append(f.parts, part)
@@ -408,7 +408,7 @@ func (f *folding) undo() error {
 		part := f.parts[i]
 		src := filepath.Join(f.dir(), strconv.Itoa(part.N))
 		dst := filepath.Join(append([]string{f.item}, part.Names...)...)
-		if err := renameNoReplace(src, dst); err != nil {
+		if err := RenameNoReplace(src, dst); err != nil {
 			errs = append(errs, fmt.Errorf("cannot put part %d back to %s: %w", part.N, dst, err))
 		}
 	}
@@ -505,7 +505,8 @@ type UnfoldResult struct {
 // renames each part back (it never replaces an entry), and removes the manifest and the folder .ravager-long
 // when they hold nothing more. It treats the manifest as data that is not trusted: a part comes only from
 // .ravager-long\<number>, and goes only to a relative path in the folder with valid names and no link above
-// it. An error (an *Error) means that Unfold changed nothing.
+// it. It refuses a folder that is a link or that has a link in a folder above it (reparse). An error (an
+// *Error) means that Unfold changed nothing.
 func Unfold(folder string) (UnfoldResult, error) {
 	var res UnfoldResult
 	folder = filepath.Clean(env.Short(folder))
@@ -520,6 +521,10 @@ func Unfold(folder string) (UnfoldResult, error) {
 		return res, Keep(WhyReparse, fmt.Errorf("%s is a link: unfold does not follow links", folder))
 	case !e.Dir:
 		return res, Keep(WhyNoFold, fmt.Errorf("%s is not a folder", folder))
+	}
+	// A link in a folder above: the renames would go through the link, so unfold refuses, as clean does.
+	if part := scan.ReparseInChain(folder); part != "" {
+		return res, Keep(WhyReparse, fmt.Errorf("%s is a link: unfold does not follow links", part))
 	}
 	fd := filepath.Join(folder, FoldDir)
 	e, err = scan.Stat(fd)
@@ -600,7 +605,7 @@ func unfoldPart(folder, fd string, p Part) UnfoldPart {
 		}
 		return r
 	}
-	if err := renameNoReplace(src, dst); err != nil {
+	if err := RenameNoReplace(src, dst); err != nil {
 		r.Why, r.Err = whyOfRename(err), err
 		if errors.Is(err, fs.ErrExist) {
 			r.Why = WhyExists
