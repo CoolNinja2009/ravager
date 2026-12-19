@@ -68,7 +68,7 @@ func TestRealBinMovesAFolderAndAFile(t *testing.T) {
 	v, err := s.Volume(dir)
 	t.Logf("volume: %+v, err %v", v, err)
 	for _, p := range []string{dir, file} {
-		if err := m.Check(p, 3000); err != nil {
+		if _, err := m.Check(p, 3000); err != nil {
 			t.Fatalf("check %s: %v", p, err)
 		}
 		res, err := s.move(p)
@@ -107,7 +107,7 @@ func TestRealBinMoverWithJunction(t *testing.T) {
 		t.Skipf("no junction: %v %s", err, out)
 	}
 	m := recycle.New(s)
-	if err := m.Move(dir); err != nil {
+	if _, err := m.Move(dir); err != nil {
 		t.Fatalf("move: %v", err)
 	}
 	fi, err := os.Stat(filepath.Join(precious, "important.dat"))
@@ -130,7 +130,7 @@ func TestRealBinTooLargeBarrier(t *testing.T) {
 	if err := makeSparse(p, size); err != nil {
 		t.Skipf("no sparse file: %v", err)
 	}
-	if err := recycle.New(s).Check(p, size); recycle.WhyOf(err) != recycle.WhyTooLarge {
+	if _, err := recycle.New(s).Check(p, size); recycle.WhyOf(err) != recycle.WhyTooLarge {
 		t.Errorf("the barrier: %v", err)
 	}
 }
@@ -180,7 +180,7 @@ func TestRealBinTooLargeExperiment(t *testing.T) {
 	}
 	// The single file: the barrier is not used, so Windows deletes the file permanently. The hold link of
 	// the mover must bring it back.
-	err = recycle.New(s).Move(file)
+	_, err = recycle.New(s).Move(file)
 	t.Logf("Move of the file: %v", err)
 	fi, statErr := os.Stat(file)
 	if statErr != nil || fi.Size() != size {
@@ -209,7 +209,7 @@ func TestRealBinLockedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := recycle.New(s)
-	err = m.Move(dir)
+	_, err = m.Move(dir)
 	windows.CloseHandle(h)
 	t.Logf("move with a locked file: %v", err)
 	entries, _ := os.ReadDir(dir)
@@ -251,7 +251,7 @@ func TestRealBinLongPath(t *testing.T) {
 	// An item whose own path is long.
 	own := filepath.Join(long, "item")
 	write(t, filepath.Join(own, "y"), 100)
-	err = m.Move(own)
+	_, err = m.Move(own)
 	t.Logf("long item: %v", err)
 	if recycle.IsFatal(err) {
 		t.Fatalf("fatal: %v", err)
@@ -278,7 +278,7 @@ func TestRealBinManyFiles(t *testing.T) {
 	}
 	t.Logf("made 100,000 files in %v", time.Since(t0))
 	t1 := time.Now()
-	err := recycle.New(s).Move(dir)
+	_, err := recycle.New(s).Move(dir)
 	t.Logf("move of 100,000 files: %v, err %v", time.Since(t1), err)
 	if err != nil {
 		t.Fatal(err)

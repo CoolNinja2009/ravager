@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"ravager/internal/detect"
 	"ravager/internal/engine"
@@ -49,6 +50,7 @@ Usage:
   ravager version [--json]
   ravager clean --from <file> [--dry-run] [--review] [--json]
                [--orphan-days n] [--stale-days n] [--stale-min-size n]
+  ravager unfold <folder> [--json]
   ravager feedback ...   (not implemented)
 
 Run "ravager <command> --help" for the details of a command.
@@ -98,6 +100,12 @@ the path. Then it checks the Recycle Bin of the drive (a fixed drive, the bin is
 that fails a check is kept, and its line tells why. After each move, clean checks that the item is gone and
 that the Recycle Bin has it. If this check fails, clean stops at once.
 
+The Recycle Bin of Windows cannot take a folder when the full path of a file in it has more than 259
+characters. Then clean folds the folder before the move: it renames the parts with long paths into the
+folder .ravager-long in the item, with a manifest of their original places. The line of the item has
+"folded" (the number of parts). If you restore such a folder from the Recycle Bin, run
+"ravager unfold <folder>" to put the parts back. When the move does not succeed, clean undoes the fold.
+
 Options:
   --from <file>      The file with the items.
   --dry-run          Do all the checks, but move nothing. Nothing on the disk changes.
@@ -108,6 +116,23 @@ Options:
 
 Exit codes: 0 all items moved (or would move), 1 wrong usage or a bad file, 2 success but some items were
 kept, 3 failure (the run stopped).
+`
+
+const unfoldHelp = `Usage: ravager unfold <folder> [--json]
+
+Put the parts of a folded folder back at their original places. Use it after you restore a folded folder
+from the %s (the clean line of the folder had "folded").
+
+Unfold reads <folder>\.ravager-long\manifest.jsonl and renames each part back. It never replaces a file or
+a folder that exists: such a part stays in .ravager-long, and the output tells its path. Then make the
+place free and run unfold again. When all parts are back, unfold removes the manifest and the folder
+.ravager-long. Unfold does not follow links, and it refuses a manifest that is not valid.
+
+Options:
+  --json             Write one JSON object on each line (format version 1).
+
+Exit codes: 0 all parts are back, 1 wrong usage, 2 some parts stay in .ravager-long, 3 unfold refused the
+folder (nothing changed).
 `
 
 // newBin makes the Recycle Bin of clean. Tests replace it with a fake bin. The real bin panics in a test.
@@ -127,7 +152,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, e env.Env
 	case "feedback":
 		fmt.Fprintf(stderr, "ravager %s: not implemented\n", cmd)
 		return exitUsage
-	case "scan", "explain", "rules", "version", "clean":
+	case "scan", "explain", "rules", "version", "clean", "unfold":
 	default:
 		fmt.Fprintf(stderr, "ravager: unknown command %q\n\n%s", cmd, usage)
 		return exitUsage
@@ -143,6 +168,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, e env.Env
 			fmt.Fprint(stdout, scanHelp)
 		case "clean":
 			fmt.Fprint(stdout, cleanHelp)
+		case "unfold":
+			fmt.Fprintf(stdout, unfoldHelp, out.BinName(e.OS()))
 		default:
 			fmt.Fprint(stdout, usage)
 		}
@@ -166,6 +193,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, e env.Env
 		return cmdExplain(ctx, a, e, pack, stdout, stderr)
 	case "clean":
 		return cmdClean(ctx, a, e, pack, stdout, stderr)
+	case "unfold":
+		return cmdUnfold(a, e, pack, stdout, stderr)
 	}
 	return cmdScan(ctx, a, e, pack, stdout, stderr)
 }
@@ -205,6 +234,14 @@ func (a args) checkFor(cmd string) error {
 	}
 	if cmd != "clean" && (a.from != "" || a.dryRun || a.review) {
 		return fmt.Errorf("--from, --dry-run and --review are options of clean")
+	}
+	if cmd == "unfold" {
+		if a.scanOnly || a.limits != (detect.Thresholds{}) {
+			return fmt.Errorf("unfold takes only a folder and --json")
+		}
+		if len(a.paths) != 1 {
+			return fmt.Errorf("give one folder")
+		}
 	}
 	if cmd == "clean" {
 		if a.scanOnly {
@@ -546,6 +583,65 @@ func cmdClean(ctx context.Context, a args, e env.Env, p *rules.Pack, stdout, std
 		fmt.Fprintln(stderr, "ravager clean: stopped")
 		return exitFailure
 	case sum.Kept > 0:
+		return exitSkipped
+	}
+	return exitOK
+}
+
+// cmdUnfold puts the parts of a fold back (recycle.Unfold).
+func cmdUnfold(a args, e env.Env, p *rules.Pack, stdout, stderr io.Writer) int {
+	t0 := time.Now()
+	folder, err := absPath(a.paths[0])
+	if err != nil {
+		fmt.Fprintf(stderr, "ravager unfold: %v\n", err)
+		return exitUsage
+	}
+	var j *out.JSON
+	if a.json {
+		j = out.NewJSON(stdout, nil)
+		j.Hello(out.Hello{Tool: "ravager", Version: engine.Version, Rules: p.Version, Models: rank.Models,
+			OS: string(e.OS())})
+	}
+	res, err := recycle.Unfold(folder)
+	if err != nil {
+		if j != nil {
+			j.CleanError(out.CleanError{Path: folder, Why: recycle.WhyOf(err), Error: err.Error()})
+		} else {
+			fmt.Fprintf(stderr, "ravager unfold: %v. Nothing was changed.\n", err)
+		}
+		return exitFailure
+	}
+	d := out.UnfoldDone{Path: folder, Parts: len(res.Parts), Removed: res.Removed, Ignored: res.Ignored}
+	var lines []out.UnfoldPart
+	for _, pt := range res.Parts {
+		l := out.UnfoldPart{N: pt.N, Path: pt.Path, Result: pt.Result, Why: pt.Why}
+		if pt.Err != nil {
+			l.Error = pt.Err.Error()
+		}
+		switch pt.Result {
+		case recycle.UnfoldRestored:
+			d.Restored++
+		case recycle.UnfoldInPlace:
+			d.InPlace++
+		default:
+			d.Kept++
+		}
+		lines = append(lines, l)
+		if j != nil {
+			j.UnfoldPart(l)
+		}
+	}
+	d.ElapsedMS = time.Since(t0).Milliseconds()
+	if j != nil {
+		j.UnfoldDone(d)
+		if j.Err() != nil {
+			fmt.Fprintf(stderr, "ravager unfold: cannot write the output: %v\n", j.Err())
+			return exitFailure
+		}
+	} else {
+		out.PrintUnfold(stdout, e.OS(), lines, d)
+	}
+	if d.Kept > 0 || !d.Removed {
 		return exitSkipped
 	}
 	return exitOK

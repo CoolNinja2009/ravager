@@ -14,6 +14,9 @@ var errNoBin = errors.New("the Recycle Bin is not supported on this system")
 // Volume reports that there is no Recycle Bin.
 func (s *Shell) Volume(path string) (recycle.Volume, error) { return recycle.Volume{}, errNoBin }
 
+// PathLimit reports no limit.
+func (s *Shell) PathLimit(path string) int { return 0 }
+
 // Move refuses every item.
 func (s *Shell) Move(path string) (recycle.Receipt, error) {
 	return recycle.Receipt{}, recycle.Keep(recycle.WhyNoBin, errNoBin)

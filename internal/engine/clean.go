@@ -50,7 +50,7 @@ type CleanItem struct {
 
 // The types of lines that the file can have and that clean ignores.
 var ignoredTypes = map[string]bool{"hello": true, "progress": true, "skipped": true, "done": true, "explain": true,
-	"rules": true, "rule": true, "detector": true, "builtin": true, "clean": true, "error": true}
+	"rules": true, "rule": true, "detector": true, "builtin": true, "clean": true, "error": true, "part": true}
 
 // ReadCleanList reads the file of clean --from: JSON lines. It takes the lines of type candidate, and the
 // lines that have no type but an id and a path. It ignores the other known types and empty lines. Any other
@@ -143,7 +143,8 @@ type CleanSummary struct {
 // move, it runs the checks of DESIGN.md section 8 again. A fatal error of the mover stops the run at once.
 func (e *Engine) Clean(ctx context.Context, items []CleanItem, m *recycle.Mover, o CleanOptions, sink out.CleanSink) CleanSummary {
 	t0 := time.Now()
-	sink.Hello(out.Hello{Tool: "ravager", Version: Version, Rules: e.Pack.Version, Models: rank.Models})
+	sink.Hello(out.Hello{Tool: "ravager", Version: Version, Rules: e.Pack.Version, Models: rank.Models,
+		OS: string(e.Env.OS())})
 	var sum CleanSummary
 	// Each path one time, in the order of the file.
 	seen := map[string]bool{}
@@ -269,14 +270,16 @@ func (e *Engine) cleanOne(ctx context.Context, it CleanItem, inside bool, m *rec
 	if res.rec.Size > size {
 		size = res.rec.Size
 	}
-	if err := m.Check(path, size); err != nil {
+	plan, err := m.Check(path, size)
+	if err != nil {
 		return keep(recycle.WhyOf(err), err)
 	}
 	if o.DryRun {
-		line.Result = out.ResultWouldClean
+		line.Result, line.Folded = out.ResultWouldClean, plan.Folded
 		return line, nil
 	}
-	if err := m.Move(path); err != nil {
+	moved, err := m.Move(path)
+	if err != nil {
 		if recycle.IsFatal(err) {
 			return line, err
 		}
@@ -290,7 +293,7 @@ func (e *Engine) cleanOne(ctx context.Context, it CleanItem, inside bool, m *rec
 		}
 		return keep(recycle.WhyOf(err), err)
 	}
-	line.Result = out.ResultCleaned
+	line.Result, line.Folded, line.BinPath = out.ResultCleaned, moved.Folded, moved.BinPath
 	return line, nil
 }
 

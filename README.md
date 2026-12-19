@@ -43,6 +43,15 @@ empty the Recycle Bin. Ravager never empties it. An item that does not fit in th
 (`bin_full`), and an item that is larger than the bin is kept (`too_large_for_bin`). Then empty the Recycle Bin
 and run `clean` again.
 
+Long paths: the Recycle Bin of Windows cannot take a folder when the full path of a file in it has more than 259
+characters (deep `node_modules` folders, the npm cache). Then clean folds the folder before the move: it renames
+the parts with long paths into the folder `.ravager-long` in the item, with a manifest of their original places.
+Nothing is copied and nothing is deleted. The line of the item has `folded` (the number of parts). If the move
+does not succeed, clean puts the parts back. If you restore a folded folder from the Recycle Bin, it comes back
+folded. Then run `ravager unfold <folder>`: it puts each part back and removes `.ravager-long`. It never replaces
+a file or a folder that exists. If a part stays (the output tells its path), make its place free and run unfold
+again.
+
 `scan --out <file>` writes the JSON lines to a new file as UTF-8 (it never writes over a file). `clean --from` also
 reads UTF-16 with a BOM, so `scan --json > file` in Windows PowerShell 5.1 works too.
 
@@ -57,6 +66,7 @@ bin\ravager.exe scan --category orphan,stale,leftover
 bin\ravager.exe scan --out scan.jsonl
 bin\ravager.exe clean --from scan.jsonl --dry-run
 bin\ravager.exe clean --from scan.jsonl
+bin\ravager.exe unfold C:\Users\me\AppData\Local\npm-cache\_cacache
 ```
 
 Tests: `go test ./...` never uses the real Recycle Bin. The tests that move small fixture items (folders named

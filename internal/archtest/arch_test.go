@@ -73,7 +73,9 @@ func calls(t *testing.T, filter func(rel string) bool) []call {
 	return out
 }
 
-func TestOnlyRecycleChangesTheDisk(t *testing.T) {
+// diskChanges gives the calls that delete, move or rename a file, or set its time without a follow of links.
+// Only internal/recycle can make them.
+func diskChanges() map[string]bool {
 	banned := map[string]bool{"os.Remove": true, "os.RemoveAll": true, "os.Rename": true}
 	// The Windows functions that delete or move, in the forms of golang.org/x/sys/windows and syscall.
 	for _, pkg := range []string{"windows", "syscall"} {
@@ -82,6 +84,15 @@ func TestOnlyRecycleChangesTheDisk(t *testing.T) {
 			banned[pkg+"."+fn+"W"] = true
 		}
 	}
+	// The functions of golang.org/x/sys/unix that rename, delete or set times (macOS and Linux).
+	for _, fn := range []string{"Renameat2", "RenamexNp", "Renameat", "Rename", "Unlink", "Unlinkat", "Rmdir", "UtimesNanoAt"} {
+		banned["unix."+fn] = true
+	}
+	return banned
+}
+
+func TestOnlyRecycleChangesTheDisk(t *testing.T) {
+	banned := diskChanges()
 	n := 0
 	for _, c := range calls(t, func(rel string) bool {
 		return !strings.HasSuffix(rel, "_test.go") && !strings.HasPrefix(rel, "internal/recycle/") &&
@@ -94,6 +105,25 @@ func TestOnlyRecycleChangesTheDisk(t *testing.T) {
 	}
 	if n == 0 {
 		t.Fatal("the test saw no call: the filter is wrong")
+	}
+}
+
+// TestTheBanSeesTheRecycleCalls: the ban list must name the real calls of internal/recycle, else the test
+// above would not see such a call in another package.
+func TestTheBanSeesTheRecycleCalls(t *testing.T) {
+	banned := diskChanges()
+	found := map[string]bool{}
+	for _, c := range calls(t, func(rel string) bool {
+		return !strings.HasSuffix(rel, "_test.go") && strings.HasPrefix(rel, "internal/recycle/")
+	}) {
+		if banned[c.name] {
+			found[c.name] = true
+		}
+	}
+	for _, want := range []string{"windows.MoveFileEx", "unix.Renameat2", "unix.RenamexNp", "unix.UtimesNanoAt", "os.Remove"} {
+		if !found[want] {
+			t.Errorf("the walk did not find %s in internal/recycle", want)
+		}
 	}
 }
 

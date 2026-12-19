@@ -106,7 +106,9 @@ internal/feedback/  The Keep and Clean decisions of the user, and the exclusion 
 internal/recycle/   The move to the Recycle Bin. The only package that changes the disk. recycle.Mover has the
                     barriers before and after the move around a Bin (an interface). recycle/shell is the real
                     bin (IFileOperation, Windows only). Only cmd/ravager imports it. recycle/fakebin is the bin
-                    of the tests (a folder). The $I format of the bin is in recycle/irecord.go.
+                    of the tests (a folder). The $I format of the bin is in recycle/irecord.go. The fold for
+                    long paths, its undo and Unfold are in recycle/fold.go (no build tag). The rename that never
+                    replaces an entry and the time of a folder are in recycle/fsops_*.go and rename_*.go.
 internal/out/       The JSON lines writer and the text writer.
 train/              Python: the label generator, the training, the export of the models. Not shipped.
 testdata/, tools/   Fixtures and the fixture maker (`tools/mkfixture`, the library is `tools/mkfixture/fixture`).
@@ -122,7 +124,9 @@ Rules for the code:
 - Only `internal/recycle` can delete, move or rename a file of the user. A test fails the build when another
   package calls the functions that do this (`os.Remove`, `os.RemoveAll`, `os.Rename`, and `DeleteFile`,
   `RemoveDirectory`, `MoveFile`, `MoveFileEx` and `SHFileOperation` of `windows` and `syscall`, also with the
-  suffix `W`). Only `cmd/ravager` can import the real bin (`internal/recycle/shell`). The engine gets the bin
+  suffix `W`, and `Renameat2`, `RenamexNp`, `Renameat`, `Rename`, `Unlink`, `Unlinkat`, `Rmdir` and
+  `UtimesNanoAt` of `unix`). A second test checks that the list finds the real calls in `internal/recycle`.
+  Only `cmd/ravager` can import the real bin (`internal/recycle/shell`). The engine gets the bin
   through the interface `recycle.Bin`.
 - All access to the environment goes through `internal/env`. No package calls `os.Getenv` or `os.UserHomeDir`
   directly. Thus a test can give a fake profile, and no test scans the real profile of the developer.
@@ -428,6 +432,12 @@ version 1):
 - `result` is `cleaned`, `would_clean` (with `--dry-run`) or `kept`. A kept item has `why` and can have `error`
   (details for people, for example an HRESULT of Windows). `blocked_by` names the processes when `why` is
   `blocked`.
+- `folded` (optional, omitted when 0) is the number of parts that the fold renamed into `.ravager-long` before
+  the move (section 8, "Long paths"). With `--dry-run`, it is the number of parts that the move would fold. A
+  kept item has no `folded`: its fold was undone. After a restore of a folded item from the bin, the user runs
+  `ravager unfold <folder>`.
+- `bin_path` (optional) is the path of the item in the bin after a move, when the bin tells it (on Windows the
+  `$R...` path that `PostDeleteItem` gives).
 - `kind`, `size`, `group` and `rule` come from the evaluation at clean time. An item that was kept before the
   evaluation has the values of the file and `size` 0. The `done` line has the sums of `size`.
 - The `why` codes of clean: `id_mismatch`, `inside_other`, `missing`, `not_candidate`, `rule_changed`,
@@ -454,6 +464,30 @@ version 1):
 - Exit codes of clean: `0` all items moved (or would move), `1` wrong usage or a bad file (nothing moved), `2`
   success but some items were kept, `3` failure (an `error` line, a cancel, or the output cannot be written).
 
+`unfold <folder> --json` writes a `hello` line, one `part` line for each part of the manifest (in the order of
+the work, which is the opposite order of the fold), and a `done` line:
+
+```json
+{"v":1,"type":"part","n":2,"path":"C:\\Users\\u\\cache\\aaa\\bbb","result":"restored"}
+{"v":1,"type":"part","n":1,"path":"C:\\Users\\u\\cache\\x.bin","result":"kept","why":"exists","error":"..."}
+{"v":1,"type":"done","path":"C:\\Users\\u\\cache","parts":2,"restored":1,"kept":1,"in_place":0,"removed":false,
+ "elapsed_ms":3}
+```
+
+- `result` is `restored` (the part is back), `kept` (the part stays in `.ravager-long`) or `in_place` (the part
+  is already at its original place: a fold that stopped before the rename of this part, or an earlier unfold).
+- The `why` codes of a kept part: `exists` (an entry has the original path; unfold never replaces an entry),
+  `missing` (the part is not in `.ravager-long` and not at its original place), `parent_missing` (a folder above
+  the original path is not there or is not a folder), `reparse` (a folder above the original path is a link),
+  `in_use` and `move_failed`.
+- `removed` is true when unfold removed the manifest and the folder `.ravager-long` (only when it held nothing
+  else). `ignored` (optional) tells about a last line of the manifest that was not complete.
+- When unfold refuses the folder, it writes an `error` line and changes nothing. Its `why` is `no_fold` (no
+  `.ravager-long` or no manifest), `bad_manifest` or `reparse` (the folder or `.ravager-long` is a link).
+- Exit codes of unfold: `0` all parts are back and `.ravager-long` is removed, `1` wrong usage, `2` some parts
+  stay in `.ravager-long`, `3` unfold refused the folder (nothing changed).
+- Without `--json`, unfold writes the kept parts and a summary for people.
+
 Commands:
 
 | Command | Job |
@@ -462,6 +496,7 @@ Commands:
 | `scan ... [--orphan-days n] [--stale-days n] [--stale-min-size n]` | The thresholds of the built-in detectors (section 5a). `explain` and `rules` take them too |
 | `explain <path> [--json]` | Give the group, the scores and the reasons for one path, also when it is not a candidate |
 | `clean --from <file> [--dry-run] [--review] [--json]` | Move the listed candidates to the Recycle Bin (section 8). Also takes the thresholds of the built-in detectors |
+| `unfold <folder> [--json]` | Put the parts of a folded folder back after a restore from the Recycle Bin (section 8, "Long paths") |
 | `feedback <keep or clean or keep-always> <path>` | Record a decision of the user |
 | `rules [--json]` | List the rules and the detectors, with the version of the rule pack |
 | `version` | Write the versions of the tool, the rule pack and the models |
@@ -470,7 +505,7 @@ Commands:
 
 `clean --from <file>` reads the items from a file: the `candidate` lines of an earlier scan, or lines that have
 only `id` and `path`. It ignores the other known line types (`hello`, `progress`, `skipped`, `done`, `explain`,
-`rules`, `rule`, `detector`, `builtin`, `clean`, `error`). A line that is not valid JSON, an unknown type or
+`rules`, `rule`, `detector`, `builtin`, `clean`, `error`, `part`). A line that is not valid JSON, an unknown type or
 version, a line without `id` or `path`, a path that is not absolute or an unknown group stops the command
 before any move (exit code 1). Without `--from`, `clean` does nothing: there is no "clean all" command.
 
@@ -503,6 +538,8 @@ all items first):
      (capacity minus used size) with a margin of 1 % of the capacity or 16 MiB, the larger of the two (`bin_full`).
      Without this check, Windows removes older items of the bin permanently to make space. The margin exists
      because `MaxCapacity` is in megabytes and the comparison of Windows is not documented.
+   - The plan of the fold (section 8, "Long paths"): an item whose own path is too long for the bin, or that
+     no fold can make fit, is kept (`path_too_long`). The check only reads.
 6. Move the item (`recycle.Mover.Move`), then the checks after the move: the original path does not exist, and
    the bin has a `$I` record for the original path. If one of these fails, the run stops at once
    (`after_check`). If the move fails and a folder has fewer files than before, the run stops (`partial_move`).
@@ -546,43 +583,74 @@ and nothing is lost. For a single file that is too large, Windows announces the 
 and then deletes the file permanently. The sink cannot see this before the delete. Thus a file has two
 protections: the size barrier of step 5, and the hold link, which restores the file when Windows deleted it.
 
-**Long paths: the fold (design of step 5b, 2026-12-19, owner: "fix the character limit too").** The Recycle Bin
-of Windows cannot take a folder when a path in it is too long (about 260 characters, at the old place or in
-the bin). The sink stops the permanent delete, so the folder is kept (`permanent_delete` or `path_too_long`).
-Deep `node_modules` folders are in this group. The bin has no API for long paths, and a record that Ravager
-writes into `$Recycle.Bin` itself would use a format that Windows does not document. Thus Ravager makes the
-paths short before the move, with renames inside the item only:
+**Long paths: the fold (design of step 5b, 2026-12-19, owner: "fix the character limit too"; built in step 5b).**
+The Recycle Bin of Windows cannot take a folder when the full path of a file in it, at its old place, has more
+than 259 characters (the experiment of section 12, item 12). The sink stops the permanent delete, so before
+step 5b the folder was kept (`permanent_delete`). Deep `node_modules` folders are in this group. The bin has no
+API for long paths, and a record that Ravager writes into `$Recycle.Bin` itself would use a format that Windows
+does not document. Thus Ravager makes the paths short before the move, with renames inside the item only:
 
 - **The limit.** `Bin.PathLimit(path)` gives the largest length of a relative path inside the item that the bin
-  takes for this item (0: no limit). The shell computes it from the length of the item path and of the path of
-  the bin. The exact rule of Windows comes from experiments with fixture items (the results go to section 12).
-  The limit has a margin. The fake bin has a limit that a test sets.
-- **The plan** (read-only, `recycle.PlanFold`). Walk the item (no link is entered). From the deepest folders up,
-  when the paths below a folder do not fit, mark the entries with the longest paths as parts to fold, until all
-  that stays fits. A part is a folder or a file. The plan is the list of parts in the order of the renames.
-- **The fold.** Make the folder `.ravager-long` directly in the item. For each part: write one line to
-  `.ravager-long\manifest.jsonl` (the number of the part and its original relative path), then rename the part
-  to `.ravager-long\<number>`. A rename is on one volume and never copies. After the fold, each path in the
-  item fits, and the original name of each part is only in the manifest (a name can be too long itself).
+  takes for this item, in UTF-16 code units (0: no limit; below 0: the path of the item itself is too long).
+  The shell gives 259 less the length of the item path, less 1 for the separator, less a margin of 10. The
+  length of the path in the bin does not count (section 12, item 12). The rule of Windows is for files only;
+  the plan applies the limit to folders too, which is a second margin. The fake bin has a limit that a test
+  sets (`fakebin.Bin.Limit`), and it refuses a longer relative path with `permanent_delete`, as Windows does.
+- **The plan** (read-only, `recycle.PlanFold`). Walk the item (no link is entered; a link is one entry). Keep in
+  memory only the entries whose path does not fit at their place, and the folders above them. A part is a
+  folder or a file (or a link, which is renamed and never followed). A part goes to `.ravager-long\<number>`,
+  so the paths below a part can have the limit less 14 less the digits of the number. For each entry that does
+  not fit, the plan takes the choice with the smallest number of parts: fold the entry as a whole (when all
+  paths below it fit below a part), or keep it at its place and fold parts below it, or fold it and parts below
+  it. The plan is the list of parts in the order of the renames: a part inside another part comes first.
+- **The fold.** Read the modification times of the item and of the parent folder of each part. Make the folder
+  `.ravager-long` directly in the item and the manifest `.ravager-long\manifest.jsonl`. The manifest has JSON
+  lines: the head `{"v":1,"type":"fold"}`, one `time` line for each folder whose list of entries the fold
+  changes (`{"type":"time","path":["a","b"],"mtime":"<RFC 3339>"}`, no `path` for the item), then one `part`
+  line for each part (`{"type":"part","n":1,"path":["a","b","c"]}`). A path is a list of names, so no
+  separator is in the data. For each part, the line is written and flushed to the disk (`FlushFileBuffers`)
+  before the rename of the part. The rename (`MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` and without
+  `MOVEFILE_COPY_ALLOWED`) is on one volume, never replaces an entry and never copies. After the fold, each
+  path in the item fits, and the original name of each part is only in the manifest (a name can be too long
+  itself). The manifest is closed before the move.
 - **The move.** The normal move of the complete item: one `IFileOperation`, the sink, the `$I` record with the
   real original path of the item, and the checks after the move. Nothing here changes.
 - **When the move does not succeed** and the item is still there, Ravager undoes the fold: the renames in the
-  opposite order, then it removes the manifest and the folder `.ravager-long` (its own files). The item is then
-  as before, and it is kept with the why code of the move. When the undo fails, the run stops (`after_check`).
-  The manifest stays, so `unfold` can finish the work.
+  opposite order, then it removes the manifest and the folder `.ravager-long` (its own files), then it sets
+  the modification times of the folders back (best effort; a failure to set a time is not an error; the time
+  is set on the folder itself, never through a link). The item is then as before, and it is kept with the why
+  code of the move. When the undo fails, the run stops (`after_check`). The manifest stays, so `unfold` can
+  finish the work. When a rename of the fold fails, the fold is undone in the same way, and the item is kept
+  (`in_use` for a sharing, lock or access error of Windows, else `move_failed`).
 - **The restore.** An item that the user restores from the Recycle Bin comes back folded. `ravager unfold
-  <folder>` reads the manifest, puts each part back at its original place (it never replaces an entry) and
-  removes `.ravager-long`. The `clean` line has the new field `folded` (the number of parts), so a host can tell
-  the user.
+  <folder>` (`recycle.Unfold`) reads the manifest, puts each part back at its original place in the opposite
+  order, removes the manifest and `.ravager-long` when they hold nothing else, and sets the times back. The
+  `clean` line has the field `folded` (the number of parts), so a host can tell the user.
+- **Unfold trusts nothing in the manifest.** It refuses a folder or a `.ravager-long` that is a link. The source
+  of a part is only `.ravager-long\<number>`. The target is a list of names in the folder: each name is valid
+  (not empty, not `.` or `..`, no separator, no `:`, no character that Windows does not permit, no space or
+  dot at the end, no device name such as `CON`), the first name is not `.ravager-long`, and no number or path
+  is two times in the manifest. A manifest that breaks a rule is refused before any rename (`bad_manifest`).
+  Each folder above the target must be a folder that is not a link (else the part is kept: `reparse` or
+  `parent_missing`). Unfold never replaces an entry (`exists`). The plan uses the same rule for names, so a
+  fold never writes a name that unfold refuses (such an item is kept: `path_too_long`).
+- **Repair after a crash.** A line whose part is still at its original place is ignored (`in_place`). A last
+  line without an end of line that is not valid is ignored (the fold stopped while it wrote the line, so the
+  part was not renamed). A `.ravager-long` without a manifest is empty (the fold stopped before the first
+  rename): unfold removes it.
 - **What stays kept.** An item whose own path is too long for the shell (`path_too_long`), an item that already
-  has an entry `.ravager-long` and needs a new fold, and an item where a rename fails (for example a file in
-  use: `in_use`).
-- `Check` makes the plan too, so `--dry-run` tells the truth and changes nothing.
-- The fold is in `internal/recycle` (no build tag). Only a bin with a limit uses it. The Trash of macOS and
-  Linux has no limit (section 13.7), so the fold never runs there.
+  has an entry `.ravager-long` (any case) and needs a new fold (`path_too_long`), an item where a name of a part
+  is not valid for the manifest (`path_too_long`), and an item where a rename fails (for example a file in use:
+  `in_use`). An item that has `.ravager-long` and needs no fold moves as it is.
+- `Check` makes the plan too, so `--dry-run` tells the truth (the field `folded`) and changes nothing. `Move`
+  makes the plan again immediately before the fold.
+- The fold is in `internal/recycle/fold.go` (no build tag). The rename that never replaces an entry is
+  `MoveFileExW` on Windows, `renameat2(RENAME_NOREPLACE)` on Linux and `renamex_np(RENAME_EXCL)` on macOS. Only
+  a bin with a limit uses the fold. The Trash of macOS and Linux has no limit (section 13.7: its `PathLimit`
+  gives 0), so the fold never runs there. `unfold` works on each system.
 - All barriers stay as they are. The fold never deletes a file of the user, never copies, and there is no fall
   back to a delete. When the limit of the plan is wrong, the sink refuses the move, and the item is unfolded
-  and kept.
+  and kept (`TestRealBinFoldUndo`).
 
 Other ways that were not taken: (a) a record that Ravager writes into `$Recycle.Bin` by itself (the format is
 not documented, and Explorer may not be able to restore or remove such an item); (b) a quarantine folder of
@@ -683,6 +751,14 @@ candidate.
   parent became a junction, a process runs, the group or the rule changed, Protected, not a candidate, a wrong
   id, a missing item, an item inside another, a line two times), a bin that lies (the run stops), a partial
   move (the run stops), a refused item and each barrier.
+- **The fold tests** (`recycle/fold_test.go`, `recycle/fold_windows_test.go`, `engine/clean_test.go`, with the
+  fake bin and its `Limit`): the plan with the smallest number of parts, a fold and a move (the paths in the bin
+  fit, the manifest has the head, the times and the parts), unfold after the move (the tree is as before: names,
+  content and times), the undo after a refused move, a rename that fails in the middle (an open file:
+  `in_use`), an undo that fails (the run stops, the manifest stays), an item that already has `.ravager-long`,
+  an item path that is too long, parts with very long names (a file and a folder), a junction in the item (not
+  entered), unfold of bad manifests (`..`, an absolute path, a drive, a device name, a link in the chain), the
+  repair after a crash, unfold never replaces an entry, and `--dry-run` with a fold.
 - **The real bin tests** run only with `RAVAGER_REAL_BIN=1` (`RAVAGER_REAL_BIN_BIG=1` for 100,000 files,
   `RAVAGER_REAL_BIN_NUKE=1` for the experiment that can delete fixture files permanently). They use fixture
   items in a folder `ravager-fixture-*` of the system temporary folder only, so the owner can recognise them in
@@ -700,14 +776,14 @@ candidate.
 | 3 | The research note becomes rules: shader, app, browser, package manager and AI tool locations | normal. Done (2026-12-18) |
 | 4 | 4a: phase 2 sizes (hard links, allocated size, last access), `blocked_by`, the scan scope (`--all-drives`). 4b: installed apps, orphans, staleness | hard. Done (4a and 4b, 2026-12-18) |
 | 5 | `clean` with the Recycle Bin, the re-checks and the junction test | hard. Done (2026-12-18) |
-| 5b | Long paths in the Recycle Bin of Windows: the experiments for the limit, the fold and its undo, `unfold`, the fields `folded` and `bin_path` (section 8, "Long paths") | hard |
+| 5b | Long paths in the Recycle Bin of Windows: the experiments for the limit, the fold and its undo, `unfold`, the fields `folded` and `bin_path` (section 8, "Long paths") | hard. Done (2026-12-19) |
 | P1 | The three systems (section 13), part 1: the path styles, the layout of each system (known folders, folder sets, rule variables), the real and the fake environment of each system, `Canonical` | hard |
 | P2 | Part 2: the callers use the styles and the sets (`protect`, `rules`, `engine`, `apps`, `scan` helpers). No literal `\` outside Windows files. The tests use neutral paths. The results on Windows do not change | normal |
 | P3 | Part 3: the pack format for the three systems (`paths`, `running` and `source` for each system), the check of each system's section on each host, the pack of Windows in the new form | normal |
 | P4 | Part 4: the research notes `docs/research-macos.md` and `docs/research-linux.md` | normal (documents) |
 | P5 | Part 5: the rules, the skip lists and the installer names of macOS and Linux, from the research notes | normal |
 | P6 | Part 6: the readers of macOS and Linux (exact reader, mount points, access time for each volume, online-only files, final path, hard links from the listing) | hard |
-| P7 | Part 7: the Trash of Linux and macOS (`internal/recycle/trash`), the barriers, the mover without a hold link, `bin_path`, the bans of `archtest` | hard |
+| P7 | Part 7: the Trash of Linux and macOS (`internal/recycle/trash`), the barriers, the mover without a hold link, `bin_path` for the Trash (the field exists since step 5b), the bans of `archtest` | hard |
 | P8 | Part 8: the installed apps and the processes of macOS and Linux, the orphan places of each system | normal |
 | P9 | Part 9: the fixture maker and the tests of each system, the cross-build check, the workflow file, the documents | normal |
 | 6 | `train/`: the label generator, the network, the trees, the export. Go inference and the parity test | hard |
@@ -736,6 +812,7 @@ step that must do it.
 | 9 | **Small items from the review of step 3.** (a) `hasProof` in `internal/engine` calls `scan.ReadDir` directly. It must use the `ReadDir` of the engine, so a test with a fake reader also controls the proof. (b) The process names in `running` are not confirmed. Check each name against a real process before `blocked_by` uses it. (c) The marker `*.vcxproj` of `dotnet-project` is not in the table of kondo. Confirm that a C++ project puts its output in `bin` and `obj`, or remove the marker. Done in 4a: (a) `hasProof` and `findHit` use the reader of the engine. (b) The names were compared with a process list of a real PC (`docs/checks.md`, section "Process names"). (c) The marker `*.vcxproj` was removed | 4 (done 2026-12-18) |
 | 10 | **Open after step 4.** (a) Orphans in `%PROGRAMDATA%`: a clean there needs administrator rights, so the orphan detector does not look there. (b) Cloud folders: the walk does not enter OneDrive placeholder folders (item 8). (c) Old logs and the folders of Windows Error Reporting (`%LOCALAPPDATA%\Microsoft\Windows\WER`, `%PROGRAMDATA%\Microsoft\Windows\WER`) have no rule yet. (d) The orphan detector sees the registry that the process sees. A process in a sandbox with a private copy of HKCU can miss the apps that are installed for the user only, and report false orphans | open |
 | 11 | **Open after step 5.** (a) No test could make a volume without a Recycle Bin (no removable or network drive, no administrator rights). The barrier `not_fixed_drive` and `no_recycle_bin` are tested with the fake bin only. (b) The `$I` format is not documented. If Windows changes it, the after-check fails and the run stops (safe, but clean does not work). (c) The capacity of the bin when the BitBucket key is missing is not known, so clean keeps all items of that volume (`bin_unknown`). The same applies when `SHQueryRecycleBinW` fails. (g) A file system without hard links (for example FAT32 on a fixed drive) keeps all file items (`no_hold_link`). Folders do not get a hold link: the sink protects them. (h) A clean frees no disk space until the owner empties the bin. A host must tell the user this. (d) For a folder that the bin cannot take, the experiments saw the refused delete at the first child. If Windows deletes a child before it announces a refused one, the partial-move check stops the run, but that child is lost. (e) A move of a folder with 100,000 files takes about 25 s and the run has no progress line. (f) 8.3 short names in a path give `reparse` (the final path is the long name) | open |
+| 12 | **The path limit of the Recycle Bin (experiment of step 5b, 2026-12-19, Windows 11 build 26300, `LongPathsEnabled`=1, fixture items `ravager-fixture-lim-*` in the temporary folder, `TestRealBinPathLimit` and `TestRealBinFoldUndo` in `recycle/shell`).** A binary search for each kind of item found the largest relative path that the bin takes. The folder of the user in the bin was `C:\$Recycle.Bin\<SID>` (62 characters), and an item in the bin had 71 characters (`$R` and 6 characters, and the extension of the item). (a) An item of 62 characters with a file at the end of the chain: the largest relative path was 196 (full path 259, path in the bin 268). (b) An item of 163 characters with a file: 95 (full path 259, path in the bin 167). (c) An item of 123 characters with an extension of 61 characters: 135 (full path 259, path in the bin 268). (d) One file name of 196 characters in an item of 62 characters: taken (full path 259); 197 was refused. (e) A chain of folders with no file (empty folders): taken up to the end of the search (320 characters, full path 484). Thus the rule: the bin refuses a folder when the full path of a file in it, at its old place, has more than 259 characters (`MAX_PATH` less 1). The length of the path in the bin does not count, and `LongPathsEnabled` does not change the rule. For a refused item, `PostDeleteItem` came for the folder with `COPYENGINE_S_NOT_HANDLED` (0x00270003), then the sink refused the permanent delete of the first child (flags 0x1002, without the recycle flag): `permanent_delete`, and no file was lost. The item path changes the limit of the relative path one for one. (f) With the fold, the npm cache of the fixture (a relative path of 263 characters) went to the bin with 1 part, and all after-checks passed (`TestCleanRealBin`). With a limit that was 40 too large, the plan folded 1 part, the bin refused the item, the undo gave the item back as before (names, sizes and times), and with the real limit the item went to the bin with 2 parts (`TestRealBinFoldUndo`). Open: the rule was measured on one build of Windows; a later build can differ (the margin of 10 and the sink protect the items). The items of the experiments stay in the Recycle Bin of the test PC | 5b (done 2026-12-19) |
 
 ## 13. The three systems (design, 2026-12-19)
 
@@ -1009,8 +1086,10 @@ The package `internal/recycle/trash` is the real bin of Linux and macOS. It impl
   macOS has no limit that the move enforces. The rename needs no free space.
 - `Bin.Hold()`: tells if the mover must make a hold link for a file. The Recycle Bin of Windows needs it
   (section 8). The Trash of Linux and macOS does not: one `rename` cannot delete a file.
-- `Receipt.BinPath` goes to the output: the `clean` line has the new field `bin_path` (the path of the item in
-  the bin or the Trash). A host or the user can restore an item with it.
+- `Receipt.BinPath` goes to the output: the `clean` line has the field `bin_path` (the path of the item in the
+  bin or the Trash). A host or the user can restore an item with it. Step 5b added the field for the Recycle Bin
+  of Windows; the Trash must fill `Receipt.BinPath` too.
+- `Bin.PathLimit` (step 5b): the Trash gives 0 (no limit), so the fold never runs there.
 
 **The move, on both systems.**
 
@@ -1123,7 +1202,7 @@ All changes are compatible additions to format version 1.
 - The `hello` line has the new field `os` (`windows`, `darwin` or `linux`).
 - `skipped`: the new why code `mount` (macOS and Linux).
 - `candidate`: the new reason `mount_inside`.
-- `clean`: the new field `bin_path`, and the new why code `mount`.
+- `clean`: the field `bin_path` (added in step 5b for Windows), and the new why code `mount`.
 - The text for people says "Recycle Bin" on Windows and "Trash" on macOS and Linux.
 - Paths have the separator of the system. An `id` is valid only on the system that made it.
 
