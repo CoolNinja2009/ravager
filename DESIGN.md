@@ -383,7 +383,8 @@ error. The format has the version number `"v":1`. A change that breaks a reader 
   `...`, and ` (N folders)`. A project with one candidate is a normal row. JSON does not change.
 - `reasons` start with the source (`rule` or `detector`), then `regenerable`, then codes such as `project:<id>`,
   `marker:<file>`, `proof:<file>`, `git_tracked`, `git_untracked`, `git_unknown`, `project_active`, `review_only`,
-  `unread_part`, `age_days:<n>`, `last_access`, `bulk_access`, `shared_links`, `blocked` and `packages`.
+  `unread_part`, `mount_inside` (section 13.6), `age_days:<n>`, `last_access`, `bulk_access`, `shared_links`,
+  `blocked` and `packages`.
 - `size` is the allocated size that a clean gives back (section 5). `shared` (optional, omitted when 0) is the
   allocated size of the files that a hard link outside the folder keeps alive. These bytes are not in `size`. A
   candidate with `shared` has the reason `shared_links`.
@@ -400,12 +401,13 @@ error. The format has the version number `"v":1`. A change that breaks a reader 
 - Without `--json`, `scan` writes a table for people, sorted by size.
 
 Exit codes: `0` success, `1` wrong usage, `2` success but some folders could not be read (a `skipped` line with
-`denied` or `error`), `3` failure. A `skipped` line with `reparse` does not change the exit code. The `progress`
+`denied` or `error`), `3` failure. A `skipped` line with `reparse` or `mount` (section 13.6) does not change the
+exit code. The `progress`
 lines come from phase 1, which counts each name of a hard link. The `size` of a candidate comes from phase 2.
 
 `explain --json` writes one line: `{"v":1,"type":"explain","path":...,"exists":...,"candidate":...,"protected":...,
 "why":...,"item":{...},"evidence":...}`. The `item` has the fields of a candidate line. `why` is a code: `missing`,
-`reparse`, `no_rule`, `empty`, `too_new`, `too_small`, `no_proof`, `system_folder`, `rule_inside`, `online_only`,
+`reparse`, `mount` (the path is a mount point, section 13.6), `no_rule`, `empty`, `too_new`, `too_small`, `no_proof`, `system_folder`, `rule_inside`, `online_only`,
 `app_installed` (then `evidence` has the name of the installed app that matched) or a Protected code (`root`, `system`, `user_work`, `contains_protected`, `secret`,
 `contains_secret`, `game_save`, `vm_disk`, `git`, `ai_config`, `own_data`). `rules --json` writes a `rules` line, then a `rule` line for
 each rule and a `detector` line for each project detector. These lines have the field `source`. Then it writes a
@@ -441,7 +443,8 @@ version 1):
 - `kind`, `size`, `group` and `rule` come from the evaluation at clean time. An item that was kept before the
   evaluation has the values of the file and `size` 0. The `done` line has the sums of `size`.
 - The `why` codes of clean: `id_mismatch`, `inside_other`, `missing`, `not_candidate`, `rule_changed`,
-  `group_changed`, `kind_changed`, `review_needs_flag`, `blocked`, `reparse`, `cancelled`, a why code of explain
+  `group_changed`, `kind_changed`, `review_needs_flag`, `blocked`, `reparse`, `mount` (the item is a mount point or
+  has a mount point inside: section 13.6; also with `--review`), `cancelled`, a why code of explain
   (for example `contains_secret`, `too_new`, `no_proof`, `empty`) or a Protected code, and the codes of the bin:
   `not_fixed_drive`, `no_recycle_bin`, `too_large_for_bin`, `bin_full`, `bin_unknown`, `permanent_delete`,
   `path_too_long`, `unexpected_item`, `no_hold_link`, `in_use` and `move_failed`.
@@ -782,7 +785,7 @@ candidate.
 | P3 | Part 3: the pack format for the three systems (`paths`, `running` and `source` for each system), the check of each system's section on each host, the pack of Windows in the new form | normal |
 | P4 | Part 4: the research notes `docs/research-macos.md` and `docs/research-linux.md` | normal (documents) |
 | P5 | Part 5: the rules, the skip lists and the installer names of macOS and Linux, from the research notes | normal |
-| P6 | Part 6: the readers of macOS and Linux (exact reader, mount points, access time for each volume, online-only files, final path, hard links from the listing) | hard |
+| P6 | Part 6: the readers of macOS and Linux (exact reader, mount points, access time for each volume, online-only files, final path, hard links from the listing) | hard. Done (2026-12-19; the code of macOS and Linux did not run on a real system: section 13.13) |
 | P7 | Part 7: the Trash of Linux and macOS (`internal/recycle/trash`), the barriers, the mover without a hold link, `bin_path` for the Trash (the field exists since step 5b), the bans of `archtest` | hard |
 | P8 | Part 8: the installed apps and the processes of macOS and Linux, the orphan places of each system | normal |
 | P9 | Part 9: the fixture maker and the tests of each system, the cross-build check, the workflow file, the documents | normal |
@@ -843,7 +846,7 @@ Section 13.13 tells what is built and what is tested.
 |---|---|---|
 | `internal/env` | `real_windows.go`, `real_darwin.go`, `real_linux.go` | The inputs of the layout (known folders of Windows, `user-dirs.dirs`, the fixed drives), `Canonical` |
 | `internal/env` | `style.go`, `layout.go` (no build tag) | The path style and the folder layout of each system, as pure functions |
-| `internal/scan` | `attr_windows.go`, `attr_unix.go`, `exact_windows.go`, `exact_unix.go`, `exact_linux.go`, `exact_darwin.go`, `final_windows.go`, `final_linux.go`, `final_darwin.go`, `volume_*.go` | The fast reader data, the exact reader, the mount points, the access time for each volume, the final path |
+| `internal/scan` | `attr_windows.go`, `fast_windows.go`, `exact_windows.go`, `final_windows.go`; `attr_unix.go` (the fast reader), `exact_unix.go`, `stat_linux.go`, `stat_darwin.go` (the open of a folder and the stat calls), `volume_linux.go`, `volume_darwin.go` (the access time for each volume), `final_linux.go`, `final_darwin.go`; `stat.go` (no build tag: the decisions) | The fast reader, the exact reader, the mount points, the access time for each volume, the final path |
 | `internal/apps` | `procs_windows.go`, `procs_linux.go`, `procs_darwin.go`, `sources_windows.go`, `sources_linux.go`, `sources_darwin.go` | The processes that run, and the raw data of the installed apps |
 | `internal/apps` | `plist.go`, `desktop.go`, `dpkg.go` (no build tag) | The readers of `Info.plist`, `.desktop` files and package lists, as pure functions |
 | `internal/recycle/shell` | `*_windows.go` | The Recycle Bin of Windows (no change) |
@@ -1077,6 +1080,43 @@ names, and calls `fstatat` with `AT_SYMLINK_NOFOLLOW` for each name (on Linux `s
 - The walker never enters `.Trash`, `.Trashes`, a folder `.Trash-<number>`, `lost+found`, `$Recycle.Bin` and
   `System Volume Information`.
 
+**As built in step P6 (2026-12-19).** The code differs from the text above in these points:
+
+- **The fast reader** does not call `lstat` with a path for each entry. It opens the folder and calls `fstatat`
+  (`AT_SYMLINK_NOFOLLOW`) through the descriptor of the folder. This opens no file, and on macOS it never uses a
+  path through an online-only folder. The fast reader gives the zero access time: only the exact reader decides
+  the access time of a volume. It gives the number of links.
+- **Mount points.** An automount point (`STATX_ATTR_AUTOMOUNT`) also counts as a mount point, because an entry
+  into it mounts a file system. Each `statx` and `fstatat` call of Linux has `AT_NO_AUTOMOUNT`. A file on another
+  device (a bind mount of a file) is also a mount point: the walker skips it (`mount`) and does not count it.
+  `scan.Stat` compares a path with the folder above it, read with the links followed (on macOS `/var` is a link
+  to another volume). The engine checks if a candidate is a mount point itself with `scan.Stat` (the hook
+  `Engine.Stat` replaces it in tests). Clean keeps an item with `mount_inside` with the why `mount` also with
+  `--review`, before the checks of the group.
+- **The fallback of `openat2`** also covers `E2BIG`. Only `ENOSYS` is kept for the run; `EINVAL`, `E2BIG` and
+  `EPERM` fall back for one call. On macOS `EPERM` also falls back to `O_NOFOLLOW` (for a sandbox). `statx`
+  falls back to `fstatat` on `ENOSYS` (a kernel before 4.11). There is no fallback to the fast reader.
+- **A link above the folder.** `openat2` and `O_NOFOLLOW_ANY` refuse a link in each part of the path, so the
+  readers need a path with the links of the parents resolved. The layout and `env.Canonical` give such paths. A
+  link in a parent gives `ErrFolderReparse` (`reparse`), which is safe.
+- **The creation time of macOS.** When `st_birthtimespec` is 0 (the file system has no birth time), the reader
+  gives the change time, as on Linux.
+- **The access time of Linux.** The decision for a device uses the mount of the first folder that the process
+  reads on that device. A bind mount of the same device with other options gets the same decision. A path with
+  no mount, or a `mountinfo` that cannot be read, gives the zero time.
+- **`com.apple.lastuseddate#PS`.** The reader reads it with `Lgetxattr` (`XATTR_NOFOLLOW`) through the path of
+  the file: x/sys has no call that reads an attribute through the descriptor of the folder without an open of
+  the file. The path goes through the same folders as the open of the folder, which is not online-only. The
+  reader reads the attribute only of a regular file that is not online-only. The research note (section 6, fact
+  15) has no source for the format of this attribute; the format of this design is not confirmed.
+- **`F_GETPATH`.** x/sys has no `fcntl` call with a buffer. The reader gives the address of a heap buffer as
+  the integer argument of `unix.FcntlInt`. The C call gets the same value.
+- **Hard links.** On Windows `Links` is 0 (neither listing has the number), and the measure opens the file as
+  before. On macOS and Linux the measure with `links: true` uses `Links` of the entry and opens no file. A name
+  that goes away during a listing is left out with no line.
+- The tests of the decisions are in `internal/scan/stat_test.go` and `internal/engine/mount_test.go` and run
+  on each host. The tests `*_unix_test.go`, `*_linux_test.go` and `*_darwin_test.go` did not run (section 13.13).
+
 ### 13.7 The Trash on Linux and macOS
 
 The package `internal/recycle/trash` is the real bin of Linux and macOS. It implements `recycle.Bin`. The mover
@@ -1271,3 +1311,5 @@ Until a real run exists, treat macOS and Linux as not tested. The first run on e
 | 13 | macOS: Ravager cannot switch off the download of online-only files for its process (`setiopolicy_np` is not in `golang.org/x/sys`). The protection is that it never enters an online-only folder and never enters the cloud folders |
 | 14 | A fact of the research notes with the status NC is used only in a protective list (Protected, `private`, `no_walk`, skip names), where a wrong path can only protect more. It is never the path of a rule |
 | 15 | The owner must decide: are old backups of an iPhone (`~/Library/Application Support/MobileSync`) `protected` or `review`? Now they are Protected (set `private`) |
+| 16 | macOS: a firmlink (for example `/Users`) gives the device of the data volume, so a walk of `/` sees it as a mount point and does not enter it (step P6). No scan of Ravager starts at `/` now |
+| 17 | macOS: the format of `com.apple.lastuseddate#PS` (16 bytes, seconds and nanoseconds) has no source in the research note (fact 15 says "do not use it"). Step P6 reads it as the design says. A value with another length or a time in the future is ignored |
