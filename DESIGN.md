@@ -546,6 +546,49 @@ and nothing is lost. For a single file that is too large, Windows announces the 
 and then deletes the file permanently. The sink cannot see this before the delete. Thus a file has two
 protections: the size barrier of step 5, and the hold link, which restores the file when Windows deleted it.
 
+**Long paths: the fold (design of step 5b, 2026-12-19, owner: "fix the character limit too").** The Recycle Bin
+of Windows cannot take a folder when a path in it is too long (about 260 characters, at the old place or in
+the bin). The sink stops the permanent delete, so the folder is kept (`permanent_delete` or `path_too_long`).
+Deep `node_modules` folders are in this group. The bin has no API for long paths, and a record that Ravager
+writes into `$Recycle.Bin` itself would use a format that Windows does not document. Thus Ravager makes the
+paths short before the move, with renames inside the item only:
+
+- **The limit.** `Bin.PathLimit(path)` gives the largest length of a relative path inside the item that the bin
+  takes for this item (0: no limit). The shell computes it from the length of the item path and of the path of
+  the bin. The exact rule of Windows comes from experiments with fixture items (the results go to section 12).
+  The limit has a margin. The fake bin has a limit that a test sets.
+- **The plan** (read-only, `recycle.PlanFold`). Walk the item (no link is entered). From the deepest folders up,
+  when the paths below a folder do not fit, mark the entries with the longest paths as parts to fold, until all
+  that stays fits. A part is a folder or a file. The plan is the list of parts in the order of the renames.
+- **The fold.** Make the folder `.ravager-long` directly in the item. For each part: write one line to
+  `.ravager-long\manifest.jsonl` (the number of the part and its original relative path), then rename the part
+  to `.ravager-long\<number>`. A rename is on one volume and never copies. After the fold, each path in the
+  item fits, and the original name of each part is only in the manifest (a name can be too long itself).
+- **The move.** The normal move of the complete item: one `IFileOperation`, the sink, the `$I` record with the
+  real original path of the item, and the checks after the move. Nothing here changes.
+- **When the move does not succeed** and the item is still there, Ravager undoes the fold: the renames in the
+  opposite order, then it removes the manifest and the folder `.ravager-long` (its own files). The item is then
+  as before, and it is kept with the why code of the move. When the undo fails, the run stops (`after_check`).
+  The manifest stays, so `unfold` can finish the work.
+- **The restore.** An item that the user restores from the Recycle Bin comes back folded. `ravager unfold
+  <folder>` reads the manifest, puts each part back at its original place (it never replaces an entry) and
+  removes `.ravager-long`. The `clean` line has the new field `folded` (the number of parts), so a host can tell
+  the user.
+- **What stays kept.** An item whose own path is too long for the shell (`path_too_long`), an item that already
+  has an entry `.ravager-long` and needs a new fold, and an item where a rename fails (for example a file in
+  use: `in_use`).
+- `Check` makes the plan too, so `--dry-run` tells the truth and changes nothing.
+- The fold is in `internal/recycle` (no build tag). Only a bin with a limit uses it. The Trash of macOS and
+  Linux has no limit (section 13.7), so the fold never runs there.
+- All barriers stay as they are. The fold never deletes a file of the user, never copies, and there is no fall
+  back to a delete. When the limit of the plan is wrong, the sink refuses the move, and the item is unfolded
+  and kept.
+
+Other ways that were not taken: (a) a record that Ravager writes into `$Recycle.Bin` by itself (the format is
+not documented, and Explorer may not be able to restore or remove such an item); (b) a quarantine folder of
+Ravager in the place of the bin (the decision of version 1 is: always the Recycle Bin); (c) a move of each deep
+part to a short temporary path, then to the bin (the bin would have many items with wrong original paths).
+
 In Conqueror, the host does the removal through its own transfer engine, and uses `explain` for the checks of
 steps 1 to 4.
 
@@ -657,6 +700,7 @@ candidate.
 | 3 | The research note becomes rules: shader, app, browser, package manager and AI tool locations | normal. Done (2026-12-18) |
 | 4 | 4a: phase 2 sizes (hard links, allocated size, last access), `blocked_by`, the scan scope (`--all-drives`). 4b: installed apps, orphans, staleness | hard. Done (4a and 4b, 2026-12-18) |
 | 5 | `clean` with the Recycle Bin, the re-checks and the junction test | hard. Done (2026-12-18) |
+| 5b | Long paths in the Recycle Bin of Windows: the experiments for the limit, the fold and its undo, `unfold`, the fields `folded` and `bin_path` (section 8, "Long paths") | hard |
 | P1 | The three systems (section 13), part 1: the path styles, the layout of each system (known folders, folder sets, rule variables), the real and the fake environment of each system, `Canonical` | hard |
 | P2 | Part 2: the callers use the styles and the sets (`protect`, `rules`, `engine`, `apps`, `scan` helpers). No literal `\` outside Windows files. The tests use neutral paths. The results on Windows do not change | normal |
 | P3 | Part 3: the pack format for the three systems (`paths`, `running` and `source` for each system), the check of each system's section on each host, the pack of Windows in the new form | normal |
