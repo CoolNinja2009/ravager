@@ -30,8 +30,9 @@ func fixtureEnv(t *testing.T) (*env.Fake, string) {
 	return e, item
 }
 
+// The real environment is not in the list: env.NewReal itself panics in a test.
 func TestNewPanicsWithoutAFakeEnvironment(t *testing.T) {
-	for _, e := range []env.Env{nil, env.NewReal(), env.NewFake("/")} {
+	for _, e := range []env.Env{nil, env.NewFake("/"), env.NewFake(filepath.Dir(filepath.Clean(os.TempDir())))} {
 		func() {
 			defer func() {
 				if recover() == nil {

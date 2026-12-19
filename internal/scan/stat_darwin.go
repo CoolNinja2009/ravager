@@ -49,6 +49,25 @@ func fstatInfo(fd int) (statInfo, error) {
 	return infoOfStat(&st), nil
 }
 
+// markMountRoot finds the mount point of a volume that has the device number of the folder above it. On macOS
+// 11 and later the data volume (/System/Volumes/Data) is in one volume group with the system volume, and both
+// give the same st_dev, so the device rule of isMountPoint does not see it (measured on macOS 26.7). For a
+// folder with the device number of its parent, statfs tells the mount point of its volume: when that is the
+// path itself, the folder is a mount point. statfs follows a link, so it is called for a real folder only, and a
+// path with a link in it does not match.
+func markMountRoot(s *statInfo, dir statInfo, path string) {
+	if s.Mode&modeType != modeDir || s.Dev != dir.Dev {
+		return
+	}
+	var sf unix.Statfs_t
+	if err := unix.Statfs(path, &sf); err != nil {
+		return
+	}
+	if unix.ByteSliceToString(sf.Mntonname[:]) == path {
+		s.MountRoot, s.MountRootKnown = true, true
+	}
+}
+
 // lstatAt reads one name in the folder of dirfd without following a link. The call goes through the
 // descriptor of the folder, so it never uses a path through an online-only folder.
 func lstatAt(dirfd int, name string, _ bool) (statInfo, error) {

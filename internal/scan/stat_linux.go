@@ -63,6 +63,9 @@ func fstatInfo(fd int) (statInfo, error) {
 	return infoOfStat(&st), nil
 }
 
+// markMountRoot does nothing on Linux: statx gives STATX_ATTR_MOUNT_ROOT for each entry.
+func markMountRoot(*statInfo, statInfo, string) {}
+
 // lstatAt reads one name in the folder of dirfd without following a link. Both readers use statx: it gives the
 // creation time, the mount root bit and the mount ID (isMountPoint needs the bit, so a file of overlayfs with
 // another device number is not a mount point). On a kernel without statx it uses fstatat.

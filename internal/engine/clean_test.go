@@ -104,7 +104,9 @@ func runClean(t *testing.T, f *fixture.Fixture, input []string, o CleanOptions, 
 	return res
 }
 
-func newBin(t *testing.T) *fakebin.Bin { return fakebin.New(filepath.Join(t.TempDir(), "bin")) }
+func newBin(t *testing.T) *fakebin.Bin {
+	return fakebin.New(filepath.Join(fixture.Resolve(t.TempDir()), "bin"))
+}
 
 // listing gives each file and folder of the tree with its size and write time. It does not enter links.
 func listing(t *testing.T, root string) []string {
@@ -349,12 +351,19 @@ func TestCleanKeepsWhatTheBinRefuses(t *testing.T) {
 }
 
 func TestReadCleanList(t *testing.T) {
-	good := `{"v":1,"type":"hello","tool":"ravager"}
+	// The paths are paths of Windows. On macOS and Linux they become /x/a and so on (the JSON escape \\ is a \).
+	host := func(s string) string {
+		if env.Host == env.Windows {
+			return s
+		}
+		return strings.NewReplacer(`C:\\`, `/`, `\\`, `/`).Replace(s)
+	}
+	good := host(`{"v":1,"type":"hello","tool":"ravager"}
 {"v":1,"type":"candidate","id":"c1","path":"C:\\x\\a","group":"safe","rule":"r"}
 
 {"id":"c2","path":"C:\\x\\b"}
 {"v":1,"type":"skipped","path":"C:\\y","why":"reparse"}
-{"v":1,"type":"done","candidates":1}`
+{"v":1,"type":"done","candidates":1}`)
 	items, err := ReadCleanList(strings.NewReader(good))
 	if err != nil || len(items) != 2 || items[0].Rule != "r" || items[1].ID != "c2" || items[1].Line != 4 {
 		t.Fatalf("%+v %v", items, err)
@@ -368,7 +377,7 @@ func TestReadCleanList(t *testing.T) {
 		`{"id":"c1","path":"relative\\x"}`,
 		`{"id":"c1","path":"C:\\x","group":"protected"}`,
 	} {
-		if _, err := ReadCleanList(strings.NewReader(good + "\n" + bad)); err == nil {
+		if _, err := ReadCleanList(strings.NewReader(good + "\n" + host(bad))); err == nil {
 			t.Errorf("accepted %s", bad)
 		}
 	}

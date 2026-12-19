@@ -58,7 +58,7 @@ func TestNewPanicsInTests(t *testing.T) {
 func TestInsideTarget(t *testing.T) {
 	target := env.Key(`C:\x\cache`)
 	for p, want := range map[string]bool{
-		``: true, `C:\x\cache`: true, `c:\X\Cache\sub\a`: true, `C:\x\cache2`: false, `C:\x`: false, `D:\other`: false,
+		``: true, `C:\x\cache`: true, `c:\X\Cache\sub\a`: env.Host == env.Windows, `C:\x\cache2`: false, `C:\x`: false, `D:\other`: false,
 	} {
 		if got := insideTarget(p, target); got != want {
 			t.Errorf("%q: %v", p, got)

@@ -20,6 +20,17 @@ import (
 	"ravager/internal/recycle/fakebin"
 )
 
+// tempDir gives a temporary folder of the test with no link in its path. On macOS the temporary folder is below
+// the link /var, and the recycle code refuses a path with a link in it.
+func tempDir(t *testing.T) string {
+	t.Helper()
+	d, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
 // The fold tests use folders of the test and the fake bin only.
 
 // put makes a file with content (the folders above it too) and gives it an old time.
@@ -127,7 +138,7 @@ func chain(n, k int) []string {
 // with a very long name, and short entries. The longest relative path has 263 characters.
 func deepItem(t *testing.T) string {
 	t.Helper()
-	item := filepath.Join(t.TempDir(), "_cacache")
+	item := filepath.Join(tempDir(t), "_cacache")
 	put(t, filepath.Join(append(append([]string{item}, chain(5, 50)...), "deep.bin")...), "deep")
 	put(t, filepath.Join(item, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "near.bin"), "near")
 	put(t, filepath.Join(append(append([]string{item, "index-v5"}, chain(4, 40)...), "x.json")...), "index")
@@ -155,7 +166,7 @@ func readManifest(t *testing.T, p string) []map[string]any {
 }
 
 func TestPlanFoldChoosesFewParts(t *testing.T) {
-	item := filepath.Join(t.TempDir(), "npm")
+	item := filepath.Join(tempDir(t), "npm")
 	names := chain(5, 50)
 	put(t, filepath.Join(append(append([]string{item}, names...), "deep.bin")...), "x")
 	put(t, filepath.Join(item, "content-v2", "x"), "y")
@@ -191,7 +202,7 @@ func TestFoldAndMove(t *testing.T) {
 		t.Run(fmt.Sprint(limit), func(t *testing.T) {
 			item := deepItem(t)
 			before := tree(t, item)
-			b := fakebin.New(filepath.Join(t.TempDir(), "bin"))
+			b := fakebin.New(filepath.Join(tempDir(t), "bin"))
 			b.Limit = limit
 			m := recycle.New(b)
 			chk, err := m.Check(item, 100)
@@ -266,7 +277,7 @@ func TestFoldUndoAfterARefusedMove(t *testing.T) {
 	item := deepItem(t)
 	before := tree(t, item)
 	itemTime := mtime(t, item)
-	b := fakebin.New(filepath.Join(t.TempDir(), "bin"))
+	b := fakebin.New(filepath.Join(tempDir(t), "bin"))
 	b.Limit = 100
 	b.Refuse[env.Key(item)] = recycle.Keep(recycle.WhyInUse, errors.New("a file is open"))
 	out, err := recycle.New(b).Move(item)
@@ -306,9 +317,9 @@ func (s spoilBin) Move(path string) (recycle.Receipt, error) {
 }
 
 func TestFoldUndoFailureStopsTheRun(t *testing.T) {
-	item := filepath.Join(t.TempDir(), "item")
+	item := filepath.Join(tempDir(t), "item")
 	put(t, filepath.Join(item, strings.Repeat("f", 120)), "precious")
-	b := spoilBin{fakebin.New(filepath.Join(t.TempDir(), "bin")), filepath.Join(item, strings.Repeat("f", 120))}
+	b := spoilBin{fakebin.New(filepath.Join(tempDir(t), "bin")), filepath.Join(item, strings.Repeat("f", 120))}
 	b.Limit = 60
 	_, err := recycle.New(b).Move(item)
 	if !recycle.IsFatal(err) || recycle.WhyOf(err) != recycle.WhyAfterCheck || !strings.Contains(err.Error(), "unfold") {
@@ -344,7 +355,7 @@ func TestFoldKeepsAnItemThatHasAFoldFolder(t *testing.T) {
 	item := deepItem(t)
 	put(t, filepath.Join(item, ".RAVAGER-LONG", "x"), "mine")
 	before := tree(t, item)
-	b := fakebin.New(filepath.Join(t.TempDir(), "bin"))
+	b := fakebin.New(filepath.Join(tempDir(t), "bin"))
 	b.Limit = 100
 	m := recycle.New(b)
 	if _, err := m.Check(item, 10); recycle.WhyOf(err) != recycle.WhyPathTooLong {
@@ -362,9 +373,9 @@ func TestFoldKeepsAnItemThatHasAFoldFolder(t *testing.T) {
 }
 
 func TestFoldItemPathTooLong(t *testing.T) {
-	item := filepath.Join(t.TempDir(), "item")
+	item := filepath.Join(tempDir(t), "item")
 	put(t, filepath.Join(item, "a"), "x")
-	b := fakebin.New(filepath.Join(t.TempDir(), "bin"))
+	b := fakebin.New(filepath.Join(tempDir(t), "bin"))
 	b.Limit = -1
 	m := recycle.New(b)
 	if _, err := m.Check(item, 10); recycle.WhyOf(err) != recycle.WhyPathTooLong {
@@ -380,7 +391,7 @@ func TestFoldItemPathTooLong(t *testing.T) {
 
 // TestFoldLongNames: a file part and a folder part whose own names are very long.
 func TestFoldLongNames(t *testing.T) {
-	item := filepath.Join(t.TempDir(), "item")
+	item := filepath.Join(tempDir(t), "item")
 	longFile := strings.Repeat("F", 220)
 	longDir := strings.Repeat("D", 230)
 	put(t, filepath.Join(item, longFile), "file")
@@ -395,7 +406,7 @@ func TestFoldLongNames(t *testing.T) {
 	if p.Parts[0].Names[0] != longDir || p.Parts[1].Names[0] != longFile {
 		t.Fatalf("parts: %v", p.Parts)
 	}
-	b := fakebin.New(filepath.Join(t.TempDir(), "bin"))
+	b := fakebin.New(filepath.Join(tempDir(t), "bin"))
 	b.Limit = 80
 	out, err := recycle.New(b).Move(item)
 	if err != nil || out.Folded != 2 {
@@ -414,7 +425,7 @@ func TestFoldLongNames(t *testing.T) {
 // writeManifest makes a folder with a fold folder, a part 1 and a manifest of the given lines.
 func writeManifest(t *testing.T, lines ...string) string {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "item")
+	dir := filepath.Join(tempDir(t), "item")
 	put(t, filepath.Join(dir, recycle.FoldDir, "1"), "part one")
 	put(t, filepath.Join(dir, recycle.FoldDir, recycle.ManifestName), strings.Join(lines, "\n")+"\n")
 	return dir
@@ -432,7 +443,6 @@ func TestUnfoldRefusesBadManifests(t *testing.T) {
 		`{"type":"part","n":0,"path":["a"]}`,
 		`{"type":"part","n":1,"path":[".ravager-long","x"]}`,
 		`{"type":"part","n":1,"path":["a"]}` + "\n" + `{"type":"part","n":1,"path":["b"]}`,
-		`{"type":"part","n":1,"path":["a"]}` + "\n" + `{"type":"part","n":2,"path":["A"]}`,
 		`{"type":"run","n":1,"path":["a"]}`,
 		`{"type":"part","n":1,"path":["a"],"cmd":"x"}`,
 		`{"type":"time","path":["a"],"mtime":"yesterday"}`,
@@ -448,6 +458,11 @@ func TestUnfoldRefusesBadManifests(t *testing.T) {
 		)
 	} else {
 		bad = append(bad, `{"type":"part","n":1,"path":["/etc"]}`)
+	}
+	// Two names that differ only in case are one name on Windows and macOS (the key of the path style), and two
+	// names on Linux.
+	if runtime.GOOS != "linux" {
+		bad = append(bad, `{"type":"part","n":1,"path":["a"]}`+"\n"+`{"type":"part","n":2,"path":["A"]}`)
 	}
 	for _, b := range bad {
 		dir := writeManifest(t, head, b)
@@ -466,7 +481,7 @@ func TestUnfoldRefusesBadManifests(t *testing.T) {
 		}
 	}
 	// A folder without a fold.
-	if _, err := recycle.Unfold(t.TempDir()); recycle.WhyOf(err) != recycle.WhyNoFold {
+	if _, err := recycle.Unfold(tempDir(t)); recycle.WhyOf(err) != recycle.WhyNoFold {
 		t.Errorf("no fold: %v", err)
 	}
 }
@@ -475,7 +490,7 @@ func TestUnfoldRefusesBadManifests(t *testing.T) {
 // it wrote the line of part 4. Unfold puts parts 1 and 2 back, ignores the line of part 3 (the part is still at
 // its place) and the broken last line, and removes the fold.
 func TestUnfoldRepairsACrash(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "item")
+	dir := filepath.Join(tempDir(t), "item")
 	put(t, filepath.Join(dir, "keep.txt"), "keep")
 	put(t, filepath.Join(dir, "c", "three.txt"), "three")
 	put(t, filepath.Join(dir, recycle.FoldDir, "1"), "one")
@@ -517,7 +532,7 @@ func TestUnfoldRepairsACrash(t *testing.T) {
 		t.Errorf("the time of the item: %v", mtime(t, dir))
 	}
 	// A fold that stopped before it made the manifest leaves an empty folder. Unfold removes it.
-	empty := filepath.Join(t.TempDir(), "item")
+	empty := filepath.Join(tempDir(t), "item")
 	os.MkdirAll(filepath.Join(empty, recycle.FoldDir), 0o755)
 	if res, err := recycle.Unfold(empty); err != nil || !res.Removed {
 		t.Fatalf("empty fold: %+v %v", res, err)

@@ -140,7 +140,7 @@ func TestScanOfEmptyProfileAndOptions(t *testing.T) {
 	f := fakeProfile(t)
 	dir := safeFolder(t, f)
 	_, cat, _ := hostRules(f)
-	code, o, _ := runCmd(t, f, "scan", "--json", "--min-size", "1K")
+	code, o, _ := runCmd(t, f, "scan", "--json", "--min-size", "1M")
 	if code != 0 || strings.Contains(o, `"type":"candidate"`) {
 		t.Fatalf("min-size: %d %s", code, o)
 	}

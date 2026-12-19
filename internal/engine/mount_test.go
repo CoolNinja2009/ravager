@@ -100,7 +100,7 @@ func TestAMountPointIsNotACandidate(t *testing.T) {
 	gb := fxPath(f.Root).abs(f.Rel(fixture.GoBuild))
 	old := fxPath(f.Root).abs(f.Rel(fixture.Orphan))
 	dl := f.Env.Folder(env.Downloads)
-	inst := filepath.Join(dl, "LiveApp-Setup-2.3.1.exe")
+	inst := fxPath(f.Root).abs(f.Rel(fixture.Installer))
 	stat := func(p string) (scan.Entry, error) {
 		e, err := scan.Stat(p)
 		if k := env.Key(p); k == env.Key(gb) || k == env.Key(old) {

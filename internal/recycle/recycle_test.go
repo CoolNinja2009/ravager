@@ -17,7 +17,7 @@ import (
 
 func item(t *testing.T) string {
 	t.Helper()
-	p := filepath.Join(t.TempDir(), "cache")
+	p := filepath.Join(tempDir(t), "cache")
 	os.MkdirAll(filepath.Join(p, "sub"), 0o755)
 	os.WriteFile(filepath.Join(p, "sub", "a"), make([]byte, 10), 0o644)
 	return p
@@ -45,7 +45,7 @@ func TestMoverBarriers(t *testing.T) {
 		{recycle.Volume{Fixed: true, Capacity: 0}, 1, recycle.WhyBinUnknown},
 	}
 	for _, c := range cases {
-		b := fakebin.New(t.TempDir())
+		b := fakebin.New(tempDir(t))
 		b.Vol = c.vol
 		_, err := recycle.New(b).Check("C:\\x", c.size)
 		if recycle.WhyOf(err) != c.why && !(c.why == "" && err == nil) {
@@ -59,7 +59,7 @@ func TestMoverBarriers(t *testing.T) {
 
 func TestMoverMoveAndAfterCheck(t *testing.T) {
 	p := item(t)
-	b := fakebin.New(filepath.Join(t.TempDir(), "bin"))
+	b := fakebin.New(filepath.Join(tempDir(t), "bin"))
 	if _, err := recycle.New(b).Move(p); err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func (g goneBin) Move(path string) (recycle.Receipt, error) {
 
 func TestMoverRefusedButGoneIsFatal(t *testing.T) {
 	p := item(t)
-	_, err := recycle.New(goneBin{fakebin.New(t.TempDir())}).Move(p)
+	_, err := recycle.New(goneBin{fakebin.New(tempDir(t))}).Move(p)
 	if !recycle.IsFatal(err) {
 		t.Fatalf("%v", err)
 	}
@@ -153,7 +153,7 @@ func TestParseIRecord(t *testing.T) {
 
 func file(t *testing.T, content string) string {
 	t.Helper()
-	p := filepath.Join(t.TempDir(), "setup.exe")
+	p := filepath.Join(tempDir(t), "setup.exe")
 	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func holdFiles(t *testing.T, dir string) []string {
 // that is too large). The mover restores the file from the hold link and stops the run.
 func TestHoldLinkRestoresANukedFile(t *testing.T) {
 	p := file(t, "precious content")
-	b := fakebin.New(filepath.Join(t.TempDir(), "bin"))
+	b := fakebin.New(filepath.Join(tempDir(t), "bin"))
 	b.Nuke = true
 	_, err := recycle.New(b).Move(p)
 	if !recycle.IsFatal(err) || recycle.WhyOf(err) != recycle.WhyAfterCheck || !strings.Contains(err.Error(), "restored") {
@@ -188,7 +188,7 @@ func TestHoldLinkRestoresANukedFile(t *testing.T) {
 func TestHoldLinkIsRemoved(t *testing.T) {
 	// A normal move.
 	p := file(t, "x")
-	b := fakebin.New(filepath.Join(t.TempDir(), "bin"))
+	b := fakebin.New(filepath.Join(tempDir(t), "bin"))
 	if _, err := recycle.New(b).Move(p); err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +233,7 @@ func TestMoverNoLimit(t *testing.T) {
 		{recycle.Volume{Fixed: true, NoBin: true, NoLimit: true, Source: "no trash folder"}, recycle.WhyNoBin},
 	}
 	for _, c := range cases {
-		b := fakebin.New(t.TempDir())
+		b := fakebin.New(tempDir(t))
 		b.Vol = c.vol
 		_, err := recycle.New(b).Check(item(t), 100*g)
 		if recycle.WhyOf(err) != c.why && !(c.why == "" && err == nil) {
@@ -251,7 +251,7 @@ func TestMoverNoLimit(t *testing.T) {
 // TestMoverWithoutHold: a bin that asks for no hold link (the Trash). The mover makes no hold link, and each
 // check after the move stays.
 func TestMoverWithoutHold(t *testing.T) {
-	b := fakebin.New(filepath.Join(t.TempDir(), "bin"))
+	b := fakebin.New(filepath.Join(tempDir(t), "bin"))
 	b.NoHold = true
 	// A normal move of a file: no hold link at any time, and the data is in the bin.
 	p := file(t, "x")
@@ -328,7 +328,7 @@ func (r recordErrBin) Record(path string, rc recycle.Receipt, since time.Time) (
 }
 
 func TestMoverUsesTheTextOfRecord(t *testing.T) {
-	b := fakebin.New(filepath.Join(t.TempDir(), "bin"))
+	b := fakebin.New(filepath.Join(tempDir(t), "bin"))
 	b.NoHold = true
 	_, err := recycle.New(recordErrBin{b}).Move(item(t))
 	if !recycle.IsFatal(err) || recycle.WhyOf(err) != recycle.WhyAfterCheck || !strings.Contains(err.Error(), "/t/files/x") ||

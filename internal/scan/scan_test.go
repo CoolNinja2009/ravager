@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -39,17 +40,40 @@ func TestMeasureCountsFiles(t *testing.T) {
 	}
 }
 
+// linkDir makes a link to a folder: a junction on Windows (mklink /J), a symbolic link on macOS and Linux. It
+// skips the test when the link cannot be made.
+func linkDir(t *testing.T, link, target string) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("symlink failed: %v", err)
+		}
+		return
+	}
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+		t.Skipf("mklink /J failed (%v): %s", err, out)
+	}
+}
+
+// realTemp gives a temporary folder with no link in its path (on macOS the temporary folder is below /var, a
+// link, and the exact reader refuses a link in a path).
+func realTemp(t *testing.T) string {
+	t.Helper()
+	d, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
 func TestJunctionIsNotEntered(t *testing.T) {
-	root := t.TempDir()
+	root := realTemp(t)
 	target := filepath.Join(root, "precious")
 	write(t, filepath.Join(target, "keep.dat"), 5000)
 	cand := filepath.Join(root, "cand")
 	write(t, filepath.Join(cand, "own.bin"), 10)
 	link := filepath.Join(cand, "link")
-	out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput()
-	if err != nil {
-		t.Skipf("mklink /J failed (%v): %s", err, out)
-	}
+	linkDir(t, link, target)
 	var mu sync.Mutex
 	var skipped []string
 	cfg := Config{OnSkip: func(p, why string, _ error) {
@@ -64,7 +88,10 @@ func TestJunctionIsNotEntered(t *testing.T) {
 	if rec.Size != 10 || rec.Files != 1 {
 		t.Fatalf("the junction was followed: %+v", rec)
 	}
-	if len(skipped) != 1 || skipped[0] != "reparse:link" {
+	// A junction is a folder, so the walker writes a skipped line. A symbolic link of macOS and Linux does not tell
+	// the type of its target without a follow, so the walker writes no line for it.
+	if want := runtime.GOOS == "windows"; (len(skipped) == 1 && skipped[0] == "reparse:link") != want ||
+		(!want && len(skipped) != 0) {
 		t.Fatalf("skipped = %v", skipped)
 	}
 	// The raw attribute must show the reparse point, not the mode bits.
@@ -75,7 +102,7 @@ func TestJunctionIsNotEntered(t *testing.T) {
 	found := false
 	for _, e := range es {
 		if e.Name == "link" {
-			found = e.Reparse && e.Dir
+			found = e.Reparse && e.Dir == (runtime.GOOS == "windows")
 		}
 	}
 	if !found {
@@ -84,13 +111,11 @@ func TestJunctionIsNotEntered(t *testing.T) {
 }
 
 func TestRootThatIsAJunctionIsSkipped(t *testing.T) {
-	root := t.TempDir()
+	root := realTemp(t)
 	target := filepath.Join(root, "t")
 	write(t, filepath.Join(target, "f"), 7)
 	link := filepath.Join(root, "l")
-	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
-		t.Skipf("mklink /J failed (%v): %s", err, out)
-	}
+	linkDir(t, link, target)
 	rec, _ := Measure(context.Background(), link, Config{})
 	if rec.Files != 0 {
 		t.Fatalf("followed a junction root: %+v", rec)
@@ -261,15 +286,12 @@ func TestSecretNamesAreCounted(t *testing.T) {
 }
 
 func TestLinkWithSecretNameIsCounted(t *testing.T) {
-	root := t.TempDir()
+	root := realTemp(t)
 	target := filepath.Join(root, "elsewhere")
 	write(t, filepath.Join(target, "k"), 5)
 	cand := filepath.Join(root, "cand")
 	write(t, filepath.Join(cand, "own.bin"), 10)
-	out, err := exec.Command("cmd", "/c", "mklink", "/J", filepath.Join(cand, ".ssh"), target).CombinedOutput()
-	if err != nil {
-		t.Skipf("mklink /J failed (%v): %s", err, out)
-	}
+	linkDir(t, filepath.Join(cand, ".ssh"), target)
 	rec, err := Measure(context.Background(), cand, Config{})
 	if err != nil {
 		t.Fatal(err)

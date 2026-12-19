@@ -15,7 +15,7 @@ import (
 // TestUnfoldRefusesASymbolicLinkAbove: a folded item is in a folder that a symbolic link shows. Unfold through
 // the link refuses (reparse) and changes nothing.
 func TestUnfoldRefusesASymbolicLinkAbove(t *testing.T) {
-	base := t.TempDir()
+	base := tempDir(t)
 	realDir := filepath.Join(base, "real")
 	item := filepath.Join(realDir, "item")
 	put(t, filepath.Join(append(append([]string{item}, chain(3, 30)...), "deep.bin")...), "deep")

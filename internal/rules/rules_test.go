@@ -295,7 +295,10 @@ func TestUserRulesCannotUseProtectedPath(t *testing.T) {
 }
 
 func TestExpandWildcardAndMissing(t *testing.T) {
-	app := t.TempDir()
+	app, err := filepath.EvalSymlinks(t.TempDir()) // the temporary folder of macOS is below the link /var
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, d := range []string{"A/Cache", "B/Cache", "C/Other", "D"} {
 		if err := os.MkdirAll(filepath.Join(app, filepath.FromSlash(d)), 0o755); err != nil {
 			t.Fatal(err)

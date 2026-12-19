@@ -47,7 +47,8 @@ type statInfo struct {
 	HasBtime bool
 	// Flags is st_flags of macOS (for example SF_DATALESS). It is 0 on Linux.
 	Flags uint32
-	// MountRoot is STATX_ATTR_MOUNT_ROOT of Linux, and MountRootKnown tells that the kernel gives this bit.
+	// MountRoot is STATX_ATTR_MOUNT_ROOT of Linux, and MountRootKnown tells that the kernel gives this bit. On
+	// macOS markMountRoot sets both for a folder that statfs gives as the mount point of its volume.
 	MountRoot      bool
 	MountRootKnown bool
 	// AutoMount is STATX_ATTR_AUTOMOUNT of Linux: an automount point. An entry into it mounts a file system.

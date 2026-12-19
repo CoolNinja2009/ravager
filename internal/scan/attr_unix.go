@@ -70,6 +70,7 @@ func listAt(fd int, path string, dir statInfo, exact, atimeOK bool) ([]Entry, er
 			out = append(out, Entry{Name: n, Err: &os.PathError{Op: "lstat", Path: filepath.Join(path, n), Err: serr}})
 			continue
 		}
+		markMountRoot(&s, dir, filepath.Join(path, n))
 		e := entryOfStat(n, s, dir, exact, atimeOK)
 		if exact {
 			e.Access = newerTime(e.Access, extraAccess(path, n, s))
@@ -103,5 +104,6 @@ func Stat(path string) (Entry, error) {
 			dir = ps
 		}
 	}
+	markMountRoot(&s, dir, path)
 	return entryOfStat(filepath.Base(path), s, dir, false, false), nil
 }

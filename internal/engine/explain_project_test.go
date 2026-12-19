@@ -14,8 +14,8 @@ func TestExplainSeesTheOtherBuildFolders(t *testing.T) {
 	f := build(t)
 	res := runScan(t, f, f.Env, Options{}, nil)
 	eng := newEngine(t, f.Env, out.Discard{})
-	for _, rel := range []string{"Users/u/source/repos/cmakeproj/build", "Users/u/source/repos/cmakeproj/build-debug",
-		"Users/u/source/repos/dotnet/App/bin", "Users/u/source/repos/gradleproj/.gradle"} {
+	for _, rel := range []string{f.H("source/repos/cmakeproj/build"), f.H("source/repos/cmakeproj/build-debug"),
+		f.H("source/repos/dotnet/App/bin"), f.H("source/repos/gradleproj/.gradle")} {
 		d, ok := res.cands[rel]
 		if !ok {
 			t.Fatalf("the scan has no %s", rel)
