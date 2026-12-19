@@ -99,6 +99,8 @@ type item struct {
 	entry *scan.Entry
 	// app is the name of the app folder of an item of the network detector.
 	app string
+	// top is true for an item of the network detector directly in an orphan place (the folder of an app).
+	top bool
 }
 
 // result is an item with its measures.

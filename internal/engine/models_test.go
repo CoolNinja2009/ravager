@@ -120,8 +120,35 @@ func TestModelDoubt(t *testing.T) {
 	}
 }
 
-// TestNetworkFindsUnknownFolder checks gate 3 with the embedded models: a cache folder of an app that no rule
-// knows becomes a review candidate with the category unknown, and explain (and thus clean) finds the same item.
+// byName is a fake ranker that says "cache" for the folders with a name in the set, and "user_work" for the
+// other folders. The tests of the network detector use it, so they do not depend on the trained model.
+type byName map[string]bool
+
+func (b byName) Models() string { return "byname" }
+
+func (b byName) Rank(in rank.Input) rank.Result {
+	if b[in.Segments[len(in.Segments)-1]] {
+		return hostile.Rank(in)
+	}
+	return doubter.Rank(in)
+}
+
+func writeFiles(t *testing.T, dir string, names ...string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range names {
+		if err := os.WriteFile(filepath.Join(dir, n), make([]byte, 5000), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestNetworkFindsUnknownFolder checks gate 3: a folder of an app that no rule knows and that the network sees
+// as a cache becomes a review candidate with the category unknown, and explain (and thus clean) finds the same
+// item. The folder of an app is a candidate only when it has no sub folder, so the network never offers the
+// settings of an app with its cache.
 func TestNetworkFindsUnknownFolder(t *testing.T) {
 	f := build(t)
 	var place string
@@ -131,45 +158,57 @@ func TestNetworkFindsUnknownFolder(t *testing.T) {
 			break
 		}
 	}
-	dir := filepath.Join(place, "Fooviewer", "TileStore", "blobs")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
+	files := []string{"data_0", "data_1", "index", "f_000a1b", "f_000a1c"}
+	// Fooviewer: a cache two levels below, and settings next to it.
+	writeFiles(t, filepath.Join(place, "Fooviewer", "TileStore", "blobs"), files...)
+	writeFiles(t, filepath.Join(place, "Fooviewer", "Settings"), "settings.json")
+	// Barviewer: only files, all of a cache.
+	writeFiles(t, filepath.Join(place, "Barviewer"), files...)
+	// Bazviewer: the network sees the whole folder as a cache, but it has a sub folder with settings.
+	writeFiles(t, filepath.Join(place, "Bazviewer"), files...)
+	writeFiles(t, filepath.Join(place, "Bazviewer", "Settings"), "settings.json")
+	r := byName{"TileStore": true, "Barviewer": true, "Bazviewer": true, "Fooviewer": true}
+	res := runScan(t, f, f.Env, Options{}, withRanker(r))
+	rel := func(p ...string) string {
+		x, _ := filepath.Rel(f.Root, filepath.Join(append([]string{place}, p...)...))
+		return filepath.ToSlash(x)
 	}
-	for _, n := range []string{"data_0", "data_1", "data_2", "data_3", "index", "f_000a1b", "f_000a1c", "f_000a1d", "f_00b2e7"} {
-		if err := os.WriteFile(filepath.Join(dir, n), make([]byte, 5000), 0o644); err != nil {
-			t.Fatal(err)
+	for _, want := range []struct{ path, app string }{{rel("Fooviewer", "TileStore"), "Fooviewer"}, {rel("Barviewer"), "Barviewer"}} {
+		c, ok := res.cands[want.path]
+		if !ok {
+			t.Fatalf("the network did not find %s; candidates %v", want.path, keys(res.cands))
+		}
+		if c.Rule != "network" || c.Group != "review" || c.Category != "unknown" || c.App != want.app ||
+			!has(c.Reasons, "class:cache") {
+			t.Fatalf("candidate %+v", c)
 		}
 	}
-	// A settings folder of the same app is not removable.
-	cfg := filepath.Join(place, "Fooviewer", "Settings")
-	os.MkdirAll(cfg, 0o755)
-	os.WriteFile(filepath.Join(cfg, "settings.json"), []byte("{}"), 0o644)
-	r := embedded(t)
-	res := runScan(t, f, f.Env, Options{}, withRanker(r))
-	rel, _ := filepath.Rel(f.Root, filepath.Join(place, "Fooviewer", "TileStore"))
-	c, ok := res.cands[filepath.ToSlash(rel)]
-	if !ok {
-		t.Fatalf("the network did not find %s; candidates %v", rel, keys(res.cands))
-	}
-	if c.Rule != "network" || c.Group != "review" || c.Category != "unknown" || c.App != "Fooviewer" ||
-		!has(c.Reasons, "class:cache") {
-		t.Fatalf("candidate %+v", c)
-	}
-	for p, c := range res.cands {
-		if strings.Contains(p, "Settings") {
-			t.Errorf("the settings folder is a candidate: %+v", c)
+	for _, not := range []string{rel("Fooviewer"), rel("Fooviewer", "Settings"), rel("Bazviewer"), rel("Bazviewer", "Settings")} {
+		if c, ok := res.cands[not]; ok {
+			t.Errorf("%s is a candidate: %+v", not, c)
 		}
 	}
 	eng := newEngine(t, f.Env, nil)
 	eng.Ranker = r
 	ex := eng.Explain(context.Background(), filepath.Join(place, "Fooviewer", "TileStore"))
 	if !ex.Candidate || ex.Item.Rule != "network" || ex.Item.Group != "review" {
-		t.Fatalf("explain: %+v", ex)
+		t.Fatalf("explain TileStore: %+v", ex)
+	}
+	if ex := eng.Explain(context.Background(), filepath.Join(place, "Bazviewer")); ex.Candidate {
+		t.Fatalf("explain Bazviewer: %+v", ex.Item)
 	}
 	// Without the models there is no network detector.
-	if res := runScan(t, f, f.Env, Options{}, nil); len(res.cands) == 0 {
-		t.Fatal("no candidates")
-	} else if _, ok := res.cands[filepath.ToSlash(rel)]; ok {
-		t.Fatal("the network detector ran without a model")
+	res = runScan(t, f, f.Env, Options{}, nil)
+	for p, c := range res.cands {
+		if c.Rule == "network" {
+			t.Fatalf("the network detector ran without a model: %s", p)
+		}
+	}
+	// The real model runs on the same fixture. Its finds are always review (TestModelsNeverMakeSafe checks more).
+	res = runScan(t, f, f.Env, Options{}, withRanker(embedded(t)))
+	for p, c := range res.cands {
+		if c.Rule == "network" && c.Group != "review" {
+			t.Fatalf("%s: %+v", p, c)
+		}
 	}
 }

@@ -75,7 +75,8 @@ func (r *run) scoreModels(d *out.Detail, path string, rec *scan.Rec, src source)
 // scanNetwork finds the folders that only the name network knows (gate 3 of section 9.3): the folders one and
 // two levels below the orphan places that no rule, detector or Protected path covers, with a class cache,
 // build, log or temp of NetworkMin or more. Such a folder is a review candidate with the category unknown. A
-// folder two levels below goes first; its parent is a candidate only when none of its sub folders is.
+// folder two levels below goes first. The folder of an app (one level below) is a candidate only when it has
+// no sub folder (hasSubFolder): else the network would offer its settings with its cache.
 func (r *run) scanNetwork() {
 	if r.e.Ranker == nil || !r.wants("unknown") {
 		return
@@ -99,7 +100,6 @@ func (r *run) scanNetwork() {
 			}
 			subs, _ := r.e.readDir(app)
 			var all scan.Rec
-			found := false
 			for _, s := range subs {
 				switch {
 				case s.Err != nil || s.Reparse || s.Mount:
@@ -116,18 +116,25 @@ func (r *run) scanNetwork() {
 				}
 				p := env.Join(app, s.Name)
 				rec, _ := scan.Measure(r.ctx, p, r.scanCfg())
-				all.Merge(&rec)
 				if r.inScope(p) && r.networkLikely(p, &rec) {
-					if r.publish(r.evaluate(item{path: p, origin: protect.FromRule, det: detect.NetworkID, app: en.Name})) {
-						found = true
-					}
+					r.publish(r.evaluate(item{path: p, origin: protect.FromRule, det: detect.NetworkID, app: en.Name}))
 				}
 			}
-			if !found && r.inScope(app) && r.networkLikely(app, &all) {
-				r.publish(r.evaluate(item{path: app, origin: protect.FromRule, det: detect.NetworkID, app: en.Name}))
+			if !hasSubFolder(subs) && r.inScope(app) && r.networkLikely(app, &all) {
+				r.publish(r.evaluate(item{path: app, origin: protect.FromRule, det: detect.NetworkID, app: en.Name, top: true}))
 			}
 		}
 	}
+}
+
+// hasSubFolder tells if a listing has a folder (also a link to a folder or an entry that it could not read).
+func hasSubFolder(entries []scan.Entry) bool {
+	for _, en := range entries {
+		if en.Dir || en.Reparse || en.Err != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // touches tells if a folder and the paths of the scan meet: the folder is in a path, or a path is in it.
@@ -194,7 +201,7 @@ func (r *run) networkItem(path string) (item, bool) {
 		}
 		switch env.Key(p) {
 		case env.Key(parent):
-			return item{path: path, origin: protect.FromRule, det: detect.NetworkID, app: filepath.Base(env.Short(path))}, true
+			return item{path: path, origin: protect.FromRule, det: detect.NetworkID, app: filepath.Base(env.Short(path)), top: true}, true
 		case env.Key(grand):
 			return item{path: path, origin: protect.FromRule, det: detect.NetworkID, app: filepath.Base(parent)}, true
 		}

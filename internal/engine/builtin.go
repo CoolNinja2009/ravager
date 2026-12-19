@@ -249,6 +249,11 @@ func (r *run) evaluateBuiltin(it item) result {
 		case r.ruleNear(it.path):
 			res.why = "rule_inside"
 			return res
+		case it.top:
+			if entries, err := e.readDir(it.path); err != nil || hasSubFolder(entries) {
+				res.why = "has_sub_folders"
+				return res
+			}
 		}
 	}
 	if it.det == detect.OrphanID {

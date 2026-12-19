@@ -843,13 +843,14 @@ days from the last use, the git inputs, "owner app installed" and "runs", the ca
    the published project folders, and the folders of its skip list (`detect.IsNetworkSkipFor`: app containers,
    installer caches, the folders of the system, the Trash, the keyrings). A folder is a candidate when the
    class cache, build, log or temp has a probability of 0.9 or more, first from the fast walk and then from the
-   exact measure. A folder two levels below goes first; its parent is a candidate only when none of its sub
-   folders is. `explain` and `clean` find the same item (`networkItem`).
+   exact measure. The folder of an app (one level below) is a candidate only when it has no sub folder, so
+   the network never offers the settings of an app with its cache. `explain` and `clean` find the same item
+   (`networkItem`).
 4. The Protected check runs last, as for all candidates.
 
 `engine/models_test.go` checks that a model that says "safe" for each folder makes no item safe that was not
 safe without it, that no Protected item becomes a candidate, that `model_doubt` works, and that the network
-finds a new cache folder. `rank/parity_test.go` checks the tokens, the shape features, the probabilities
+finds a new cache folder (with a fake model, so the test does not depend on the training). `rank/parity_test.go` checks the tokens, the shape features, the probabilities
 (largest difference 3e-7), the tree inputs, the scores and the contributions against the 200 examples of
 Python.
 
@@ -857,6 +858,11 @@ Python.
 network found 73 folders (2.9 GB), for example the shader caches of NVIDIA and AMD, `Code/CachedData` and
 many `logs` and `Crashpad` folders. A first run also found `Package Cache`, the app container of Notepad and
 `Microsoft/TokenBroker`; the skip list now removes them.
+
+**The VMs (2026-12-19).** All tests pass on the Arch VM and the macOS VM (x86_64). A read-only scan of the
+Arch VM: 36 candidates, the network found 22 (the `qmlcache` and shader caches of KDE in `~/.cache`, the cache
+and the logs of an app in `~/.local/share`). The macOS VM: 5 candidates, the network found 3 (in
+`~/Library/Caches`: PassKit, CloudKit, familycircled). No `model_doubt` on either VM.
 
 ## 10. Tests
 
