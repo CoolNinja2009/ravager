@@ -784,7 +784,7 @@ candidate.
 | P2 | Part 2: the callers use the styles and the sets (`protect`, `rules`, `engine`, `apps`, `scan` helpers). No literal `\` outside Windows files. The tests use neutral paths. The results on Windows do not change | normal. Done (2026-12-19) |
 | P3 | Part 3: the pack format for the three systems (`paths`, `running` and `source` for each system), the check of each system's section on each host, the pack of Windows in the new form | normal. Done (2026-12-19) |
 | P4 | Part 4: the research notes `docs/research-macos.md` and `docs/research-linux.md` | normal (documents). Done (2026-12-19) |
-| P5 | Part 5: the rules, the skip lists and the installer names of macOS and Linux, from the research notes | normal |
+| P5 | Part 5: the rules, the skip lists and the installer names of macOS and Linux, from the research notes | normal. Done (2026-12-19) |
 | P6 | Part 6: the readers of macOS and Linux (exact reader, mount points, access time for each volume, online-only files, final path, hard links from the listing) | hard. Done (2026-12-19; the code of macOS and Linux did not run on a real system: section 13.13) |
 | P7 | Part 7: the Trash of Linux and macOS (`internal/recycle/trash`), the barriers, the mover without a hold link, `bin_path` for the Trash (the field exists since step 5b), the bans of `archtest` | hard |
 | P8 | Part 8: the installed apps and the processes of macOS and Linux, the orphan places of each system | normal |
