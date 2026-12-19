@@ -137,6 +137,9 @@ func TestLinuxFailures(t *testing.T) {
 	}{
 		{"the rename fails", func(f *fakeFS) { f.renameErr = errors.New("permission denied") }, recycle.WhyMoveFailed, "permission denied", true},
 		{"EXDEV", func(f *fakeFS) { f.renameErr = errXDev }, recycle.WhyMoveFailed, "EXDEV", true},
+		{"the file system has no flag for the rename", func(f *fakeFS) {
+			f.renameErr = errors.New("the file system cannot rename without a replace, so the item stays")
+		}, recycle.WhyMoveFailed, "the item stays", true},
 		{"the info file cannot be made", func(f *fakeFS) { f.createErr[info] = errors.New("read-only file system") }, recycle.WhyMoveFailed, "info file", false},
 		{"the info file cannot be written", func(f *fakeFS) { f.writeErr = errors.New("no space") }, recycle.WhyMoveFailed, "no space", true},
 		{"the info file cannot be synced", func(f *fakeFS) { f.syncErr = errors.New("I/O error") }, recycle.WhyMoveFailed, "I/O error", true},

@@ -379,7 +379,7 @@ func releaseHold(path, hold string, gone, recorded bool, result error) error {
 	if errors.As(result, &re) && re.Err != nil {
 		result = re.Err
 	}
-	if err := os.Rename(env.Long(hold), env.Long(path)); err != nil {
+	if err := RenameNoReplace(hold, path); err != nil {
 		return Fatal(why, fmt.Errorf("%v. Ravager could not restore the file: the data is in %s (%v)", result, hold, err))
 	}
 	return Fatal(why, fmt.Errorf("%v. Ravager restored the file from its hold link", result))
