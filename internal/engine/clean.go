@@ -50,7 +50,7 @@ type CleanItem struct {
 
 // The types of lines that the file can have and that clean ignores.
 var ignoredTypes = map[string]bool{"hello": true, "progress": true, "skipped": true, "done": true, "explain": true,
-	"rules": true, "rule": true, "detector": true, "builtin": true, "clean": true, "error": true}
+	"rules": true, "rule": true, "detector": true, "builtin": true, "clean": true, "error": true, "part": true}
 
 // ReadCleanList reads the file of clean --from: JSON lines. It takes the lines of type candidate, and the
 // lines that have no type but an id and a path. It ignores the other known types and empty lines. Any other
