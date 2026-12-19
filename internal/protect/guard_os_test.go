@@ -197,3 +197,33 @@ func TestTrashNames(t *testing.T) {
 		}
 	}
 }
+
+// darwinWithTmpdir makes a fake macOS environment with a TMPDIR that the test chooses.
+func darwinWithTmpdir(tmpdir string) *env.Fake {
+	f := env.NewFakeOS(env.Darwin, "")
+	f.Vars["TMPDIR"] = tmpdir
+	l := env.LayoutFor(env.Darwin, env.Inputs{Getenv: f.Getenv, UserDirs: f.UserDirs})
+	f.KnownFolders, f.Sets, f.RuleVars = l.Folders, l.Sets, l.Vars
+	return f
+}
+
+func TestDarwinTmpdirOutsideSystemTempFoldersKeepsProtection(t *testing.T) {
+	// A wrong TMPDIR must not take the system protection from a system folder.
+	g := New(darwinWithTmpdir("/usr"))
+	runCases(t, g, []osCase{
+		{"usr entry", "/usr/x", FromRule, WhySystem},
+		{"usr local", "/usr/local/x", FromRule, WhySystem},
+	})
+	// TMPDIR is allowed below /var/folders and below /private/var/folders.
+	for _, tmp := range []string{"/var/folders/zz/T", "/private/var/folders/zz/T"} {
+		g = New(darwinWithTmpdir(tmp))
+		runCases(t, g, []osCase{
+			{"temp entry " + tmp, tmp + "/x", FromRule, ""},
+			{"private tmp entry", "/private/tmp/x", FromRule, ""},
+			{"private db", "/private/var/db/x", FromRule, WhySystem},
+		})
+	}
+	// TMPDIR that is /var/folders itself is not an exception.
+	g = New(darwinWithTmpdir("/private/var/folders"))
+	runCases(t, g, []osCase{{"folders entry", "/private/var/folders/x", FromRule, WhySystem}})
+}

@@ -2,7 +2,7 @@
 # candidates. The Go language needs no detector: the Go caches are global (see pkgcache.yaml).
 # The markers and the folder names come from the table of kondo (MIT, see NOTICE.md). A row of kondo with a
 # path in place of a name is not used, because a detector names folders only.
-version: 2026.12.3
+version: 2026.12.4
 projects:
   - id: rust-cargo
     app: Rust (Cargo)

@@ -272,7 +272,12 @@ func darwinLayout(in Inputs) Layout {
 	b.add(SetSystem, b.sys("/System"), b.sys("/Library"), b.sys("/Applications"), b.sys("/usr"), b.sys("/bin"),
 		b.sys("/sbin"), b.sys("/opt"), b.sys("/cores"), b.sys("/private"), b.under(home, "Applications"),
 		b.under(home, ".Trash"))
-	b.add(SetAllowed, f[Temp], b.sys("/private/tmp"))
+	// The temporary folder is an exception inside /private only when it is below the folders of the system for
+	// temporary files. A wrong TMPDIR (for example /usr) must not take the protection from a system folder.
+	if st := b.st; st.Strictly(f[Temp], b.sys("/var/folders")) || st.Strictly(f[Temp], b.sys("/private/var/folders")) {
+		b.add(SetAllowed, f[Temp])
+	}
+	b.add(SetAllowed, b.sys("/private/tmp"))
 	for _, n := range []string{"Keychains", "Mail", "Messages", "Safari", "Calendars", "Accounts", "Cookies",
 		"Mobile Documents", "CloudStorage"} {
 		b.add(SetPrivate, b.under(lib, n))

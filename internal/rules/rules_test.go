@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,17 +12,38 @@ import (
 	"ravager/internal/protect"
 )
 
-func loader(t *testing.T) (Loader, *env.Fake) {
-	t.Helper()
-	root := t.TempDir()
-	f := env.NewFake(root)
+// fakeFor makes a fake environment of a system. It is pure: it does not use the disk, so the tests that use it
+// run the same on each host. A path of Windows needs a drive, so its root has one.
+func fakeFor(os env.OS) *env.Fake {
+	if os == env.Windows {
+		return env.NewFakeOS(env.Windows, `C:\fx`)
+	}
+	return env.NewFakeOS(os, "")
+}
+
+func loaderFor(os env.OS) (Loader, *env.Fake) {
+	f := fakeFor(os)
 	return Loader{Env: f, Guard: protect.New(f)}, f
 }
 
-// fullEnv is a fake environment that has every variable that the pack uses.
-func fullEnv(t *testing.T) *env.Fake {
+// loader is the loader of a fake Windows environment. Most tests use paths of Windows.
+func loader(t *testing.T) (Loader, *env.Fake) {
+	t.Helper()
+	return loaderFor(env.Windows)
+}
+
+// hostLoader is the loader of a fake profile of the host below a folder of the disk. A test that reads or
+// writes files uses it.
+func hostLoader(t *testing.T) (Loader, *env.Fake) {
 	t.Helper()
 	f := env.NewFake(t.TempDir())
+	return Loader{Env: f, Guard: protect.New(f)}, f
+}
+
+// fullEnv is a fake environment of Windows that has every variable that the pack uses.
+func fullEnv(t *testing.T) *env.Fake {
+	t.Helper()
+	f := fakeFor(env.Windows)
 	for _, v := range []string{"TEMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "PROGRAMDATA"} {
 		if f.Getenv(v) == "" {
 			t.Fatalf("the fake environment has no %s", v)
@@ -37,7 +59,7 @@ func TestEmbeddedPackLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Version != "2026.12.3" || len(p.Rules) < 40 || len(p.Projects) < 20 || len(p.Projects) > 64 {
+	if p.Version != "2026.12.4" || len(p.Rules) < 40 || len(p.Projects) < 20 || len(p.Projects) > 64 {
 		t.Fatalf("version %s rules %d projects %d", p.Version, len(p.Rules), len(p.Projects))
 	}
 	for _, r := range p.Rules {
@@ -66,7 +88,7 @@ func TestSourceIsRequiredForEmbeddedPack(t *testing.T) {
 	checks := map[string]bool{"known-check": true}
 	st := &strict{checks: checks}
 	rule := func(src string) string {
-		y := "version: 2026.12.2\nrules:\n  - id: a-rule\n    app: App\n    category: shader\n    group: safe\n    regenerable: true\n    paths: ['%LOCALAPPDATA%\\x']\n"
+		y := "version: 2026.12.2\nrules:\n  - id: a-rule\n    app: App\n    category: shader\n    group: safe\n    regenerable: true\n    paths:\n      windows: ['%LOCALAPPDATA%\\x']\n"
 		if src != "" {
 			y += "    source: " + src + "\n"
 		}
@@ -245,13 +267,14 @@ func TestDuplicateAcrossFilesAndVersions(t *testing.T) {
 }
 
 func TestUserRulesCannotUseProtectedPath(t *testing.T) {
-	l, f := loader(t)
+	l, f := hostLoader(t)
 	dir := filepath.Join(f.Folder(env.DataDir), "rules.d")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	good := "rules:\n  - id: mine\n    app: Mine\n    category: leftover\n    group: review\n    paths: ['%LOCALAPPDATA%\\Mine']\n"
-	bad := "rules:\n  - id: evil\n    app: Evil\n    category: leftover\n    group: review\n    paths: ['%USERPROFILE%\\Documents']\n"
+	head := "rules:\n  - id: %s\n    app: App\n    category: leftover\n    group: review\n    paths:\n"
+	good := fmt.Sprintf(head, "mine") + "      windows: ['%LOCALAPPDATA%\\Mine']\n      unix: ['%HOME%/.mine']\n"
+	bad := fmt.Sprintf(head, "evil") + "      windows: ['%USERPROFILE%\\Documents']\n      unix: ['%HOME%/Documents']\n"
 	os.WriteFile(filepath.Join(dir, "a.yaml"), []byte(good), 0o644)
 	os.WriteFile(filepath.Join(dir, "b.yaml"), []byte(bad), 0o644)
 	p, err := l.LoadEmbedded()
@@ -266,26 +289,28 @@ func TestUserRulesCannotUseProtectedPath(t *testing.T) {
 	if len(p.Rules) != n+1 || p.Rules[n].ID != "mine" {
 		t.Fatalf("rules = %d", len(p.Rules))
 	}
+	if len(p.Rules[n].Paths) != 1 {
+		t.Fatalf("the rule has the paths of one system: %v", p.Rules[n].Paths)
+	}
 }
 
 func TestExpandWildcardAndMissing(t *testing.T) {
-	l, f := loader(t)
-	app := f.Folder(env.AppData)
-	for _, d := range []string{"A\\Cache", "B\\Cache", "C\\Other", "D"} {
-		if err := os.MkdirAll(filepath.Join(app, d), 0o755); err != nil {
+	app := t.TempDir()
+	for _, d := range []string{"A/Cache", "B/Cache", "C/Other", "D"} {
+		if err := os.MkdirAll(filepath.Join(app, filepath.FromSlash(d)), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	os.WriteFile(filepath.Join(app, "E"), []byte("x"), 0o644) // a file: not a match
-	_ = l
-	got := Expand(app+`\*\Cache`, nil)
+	sep := string(filepath.Separator)
+	got := Expand(app+sep+"*"+sep+"Cache", nil)
 	if len(got) != 2 {
 		t.Fatalf("got %v", got)
 	}
-	if len(Expand(app+`\Z\Cache`, nil)) != 0 {
+	if len(Expand(app+sep+"Z"+sep+"Cache", nil)) != 0 {
 		t.Fatal("a missing path matched")
 	}
-	if !MatchPath(app+`\*\Cache`, app+`\q\cache`) || MatchPath(app+`\*\Cache`, app+`\q\r\cache`) {
+	if !MatchPath(app+sep+"*"+sep+"Cache", app+sep+"q"+sep+"Cache") || MatchPath(app+sep+"*"+sep+"Cache", app+sep+"q"+sep+"r"+sep+"Cache") {
 		t.Fatal("MatchPath")
 	}
 }
@@ -306,7 +331,8 @@ func TestPackagesOnlyInEmbeddedPackAndProofChecks(t *testing.T) {
 		t.Errorf("a proof with a path: %v", err)
 	}
 	st := &strict{checks: map[string]bool{}}
-	if _, err := l.parse([]byte(y+"    packages: true\n    source: https://example.com/a\n"), false, st); err != nil {
+	ym := "rules:\n  - id: a-rule\n    app: App\n    category: pkgcache\n    group: review\n    paths:\n      windows: ['%LOCALAPPDATA%\\x']\n"
+	if _, err := l.parse([]byte(ym+"    packages: true\n    source: https://example.com/a\n"), false, st); err != nil {
 		t.Errorf("embedded packages: %v", err)
 	}
 	// The embedded pack sets packages on the package caches only.

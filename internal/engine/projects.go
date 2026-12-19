@@ -53,7 +53,11 @@ func (r *run) scanProjects(matched map[string]bool) {
 	for k := range matched {
 		addSpecial(k)
 	}
-	addSpecial(e.Env.Folder(env.SystemRoot))
+	// The walk never enters a folder of the set system, with or without paths of the user. A path that the user
+	// types can name such a folder too. addSpecial ignores an empty path.
+	for _, p := range e.Env.Folders(env.SetSystem) {
+		addSpecial(p)
+	}
 	if defaultMode {
 		// Installed apps have node_modules too. Do not read the folders of the set no_walk: the data folders of
 		// apps, the program folders and the system folders (--all-drives can reach them).

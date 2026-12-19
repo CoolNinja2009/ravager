@@ -1,7 +1,6 @@
 package rules
 
 import (
-	"path/filepath"
 	"strings"
 
 	"ravager/internal/env"
@@ -23,10 +22,11 @@ func Expand(pattern string, skip SkipFunc) []string {
 	if skip == nil {
 		skip = func(string, string) {}
 	}
+	st := env.HostStyle()
 	pattern = env.Short(pattern)
-	vol := filepath.VolumeName(pattern)
+	vol := st.Volume(pattern)
 	segs := env.Segments(pattern)
-	cur := []string{vol + `\`}
+	cur := []string{vol + st.Sep()}
 	for _, seg := range segs {
 		var next []string
 		for _, base := range cur {
@@ -82,7 +82,8 @@ func MatchPath(pattern, path string) bool {
 	if len(ps) != len(ss) {
 		return false
 	}
-	if !strings.EqualFold(filepath.VolumeName(env.Short(pattern)), filepath.VolumeName(env.Short(path))) {
+	st := env.HostStyle()
+	if !strings.EqualFold(st.Volume(pattern), st.Volume(path)) {
 		return false
 	}
 	for i := range ps {

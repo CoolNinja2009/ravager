@@ -3,7 +3,7 @@
 # A folder is a candidate only when it has the proof: a name that the Chromium cache formats have. A folder
 # with the same name from another kind of app is not a candidate.
 # Rules match folders only. A web storage folder (Local Storage, IndexedDB, Network, Service Worker) is never named here.
-version: 2026.12.3
+version: 2026.12.4
 rules:
   - id: electron-cache
     app: Electron app
@@ -11,10 +11,12 @@ rules:
     group: review
     regenerable: true
     paths:
-      - '%APPDATA%\*\Cache'
+      windows:
+        - '%APPDATA%\*\Cache'
     proof: [Cache_Data]
     running_app: true
-    source: test:electron-chromium-cache
+    source:
+      windows: test:electron-chromium-cache
     note: The app makes the cache again. The app can be open now.
   - id: electron-code-cache
     app: Electron app
@@ -22,10 +24,12 @@ rules:
     group: review
     regenerable: true
     paths:
-      - '%APPDATA%\*\Code Cache'
+      windows:
+        - '%APPDATA%\*\Code Cache'
     proof: [js, wasm]
     running_app: true
-    source: test:electron-chromium-cache
+    source:
+      windows: test:electron-chromium-cache
     note: The app makes the cache again. The app can be open now.
   - id: electron-gpu-cache
     app: Electron app
@@ -33,15 +37,17 @@ rules:
     group: review
     regenerable: true
     paths:
-      - '%APPDATA%\*\GPUCache'
-      - '%APPDATA%\*\GrShaderCache'
-      - '%APPDATA%\*\DawnCache'
-      - '%APPDATA%\*\DawnGraphiteCache'
-      - '%APPDATA%\*\DawnWebGPUCache'
-      - '%APPDATA%\*\ShaderCache'
+      windows:
+        - '%APPDATA%\*\GPUCache'
+        - '%APPDATA%\*\GrShaderCache'
+        - '%APPDATA%\*\DawnCache'
+        - '%APPDATA%\*\DawnGraphiteCache'
+        - '%APPDATA%\*\DawnWebGPUCache'
+        - '%APPDATA%\*\ShaderCache'
     proof: [data_1, index]
     running_app: true
-    source: test:electron-chromium-cache
+    source:
+      windows: test:electron-chromium-cache
     note: The app makes the cache again. The app can be open now.
   - id: edge-cache
     app: Microsoft Edge
@@ -49,10 +55,13 @@ rules:
     group: review
     regenerable: true
     paths:
-      - '%LOCALAPPDATA%\Microsoft\Edge\User Data\*\Cache'
+      windows:
+        - '%LOCALAPPDATA%\Microsoft\Edge\User Data\*\Cache'
     proof: [Cache_Data]
-    running: [msedge.exe]
-    source: test:chromium-profile-cache
+    running:
+      windows: [msedge.exe]
+    source:
+      windows: test:chromium-profile-cache
     note: The browser makes the cache again. Pages load slower for a short time. Close the browser first.
   - id: edge-code-cache
     app: Microsoft Edge
@@ -60,10 +69,13 @@ rules:
     group: review
     regenerable: true
     paths:
-      - '%LOCALAPPDATA%\Microsoft\Edge\User Data\*\Code Cache'
+      windows:
+        - '%LOCALAPPDATA%\Microsoft\Edge\User Data\*\Code Cache'
     proof: [js, wasm]
-    running: [msedge.exe]
-    source: test:chromium-profile-cache
+    running:
+      windows: [msedge.exe]
+    source:
+      windows: test:chromium-profile-cache
     note: The browser makes the cache again. Pages load slower for a short time. Close the browser first.
   - id: edge-gpu-cache
     app: Microsoft Edge
@@ -71,10 +83,13 @@ rules:
     group: review
     regenerable: true
     paths:
-      - '%LOCALAPPDATA%\Microsoft\Edge\User Data\*\GPUCache'
+      windows:
+        - '%LOCALAPPDATA%\Microsoft\Edge\User Data\*\GPUCache'
     proof: [data_1, index]
-    running: [msedge.exe]
-    source: test:chromium-profile-cache
+    running:
+      windows: [msedge.exe]
+    source:
+      windows: test:chromium-profile-cache
     note: The browser makes the cache again. Pages load slower for a short time. Close the browser first.
   - id: chrome-cache
     app: Google Chrome
@@ -82,10 +97,13 @@ rules:
     group: review
     regenerable: true
     paths:
-      - '%LOCALAPPDATA%\Google\Chrome\User Data\*\Cache'
+      windows:
+        - '%LOCALAPPDATA%\Google\Chrome\User Data\*\Cache'
     proof: [Cache_Data]
-    running: [chrome.exe]
-    source: test:chromium-profile-cache
+    running:
+      windows: [chrome.exe]
+    source:
+      windows: test:chromium-profile-cache
     note: The browser makes the cache again. Pages load slower for a short time. Close the browser first.
   - id: chrome-code-cache
     app: Google Chrome
@@ -93,10 +111,13 @@ rules:
     group: review
     regenerable: true
     paths:
-      - '%LOCALAPPDATA%\Google\Chrome\User Data\*\Code Cache'
+      windows:
+        - '%LOCALAPPDATA%\Google\Chrome\User Data\*\Code Cache'
     proof: [js, wasm]
-    running: [chrome.exe]
-    source: test:chromium-profile-cache
+    running:
+      windows: [chrome.exe]
+    source:
+      windows: test:chromium-profile-cache
     note: The browser makes the cache again. Pages load slower for a short time. Close the browser first.
   - id: chrome-gpu-cache
     app: Google Chrome
@@ -104,10 +125,13 @@ rules:
     group: review
     regenerable: true
     paths:
-      - '%LOCALAPPDATA%\Google\Chrome\User Data\*\GPUCache'
+      windows:
+        - '%LOCALAPPDATA%\Google\Chrome\User Data\*\GPUCache'
     proof: [data_1, index]
-    running: [chrome.exe]
-    source: test:chromium-profile-cache
+    running:
+      windows: [chrome.exe]
+    source:
+      windows: test:chromium-profile-cache
     note: The browser makes the cache again. Pages load slower for a short time. Close the browser first.
   - id: brave-cache
     app: Brave
@@ -115,10 +139,13 @@ rules:
     group: review
     regenerable: true
     paths:
-      - '%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\*\Cache'
+      windows:
+        - '%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\*\Cache'
     proof: [Cache_Data]
-    running: [brave.exe]
-    source: test:chromium-profile-cache
+    running:
+      windows: [brave.exe]
+    source:
+      windows: test:chromium-profile-cache
     note: The browser makes the cache again. Pages load slower for a short time. Close the browser first.
   - id: brave-code-cache
     app: Brave
@@ -126,10 +153,13 @@ rules:
     group: review
     regenerable: true
     paths:
-      - '%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\*\Code Cache'
+      windows:
+        - '%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\*\Code Cache'
     proof: [js, wasm]
-    running: [brave.exe]
-    source: test:chromium-profile-cache
+    running:
+      windows: [brave.exe]
+    source:
+      windows: test:chromium-profile-cache
     note: The browser makes the cache again. Pages load slower for a short time. Close the browser first.
   - id: brave-gpu-cache
     app: Brave
@@ -137,8 +167,11 @@ rules:
     group: review
     regenerable: true
     paths:
-      - '%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\*\GPUCache'
+      windows:
+        - '%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\*\GPUCache'
     proof: [data_1, index]
-    running: [brave.exe]
-    source: test:chromium-profile-cache
+    running:
+      windows: [brave.exe]
+    source:
+      windows: test:chromium-profile-cache
     note: The browser makes the cache again. Pages load slower for a short time. Close the browser first.
