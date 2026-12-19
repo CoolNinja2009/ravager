@@ -58,6 +58,16 @@ the network sees as a cache, build output, logs or temporary files with a probab
 `RAVAGER_MODELS=none` to use the fixed table of scores and no network detector. The models run on the CPU in
 microseconds, with no library. `train/` has the training (Python, PyTorch and LightGBM); see `train/README.md`.
 
+Feedback: `ravager feedback keep <path>` and `ravager feedback clean <path>` record your decision about one item
+in `feedback.jsonl` in the data folder of Ravager. From these lines Ravager counts the decisions for each rule,
+app, category and parent folder, and the trees use the counts: more `clean` decisions raise `score_want`, more
+`keep` decisions lower it (reason `feedback`). Feedback never changes `score_safe` and never makes an item `safe`.
+`ravager feedback keep-always <path>` puts the path on the exclusion list: the path, and each item inside it or
+that holds it, is never a candidate (`excluded`, `contains_excluded`), also for `clean`. `ravager feedback forget
+<path>` removes the path from the list, and `ravager feedback list` shows the list. The data folder is
+`%LOCALAPPDATA%\Ravager` on Windows, `~/Library/Application Support/Ravager` on macOS and
+`$XDG_DATA_HOME/ravager` (`~/.local/share/ravager`) on Linux. No data leaves the PC. `clean` writes no feedback.
+
 Clean: `clean --from <file>` moves the items of a file (the output of `scan --json`, or lines with `id` and
 `path`) to the bin of the system. Only `safe` items move; `--review` also moves `review` items. Immediately before
 each move, clean checks the item again (the Protected check, the rule and the group, the processes that run,

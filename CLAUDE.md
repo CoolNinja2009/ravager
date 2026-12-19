@@ -77,7 +77,13 @@ embedded files `model/*.rvnn`, `model/*.rvgb`, the Ranker), `path.go`. The gates
 in `internal/engine/models.go`, the skip list of the network in `internal/detect/builtin.go`
 (`IsNetworkSkipFor`). The training is in `train/` (Python; `train/README.md`). It writes the model files and
 `internal/rank/testdata/parity.json`; after a new training, run `go test ./internal/rank` (the parity test).
-`tools/namedump` writes the names of a read-only scan to `train/data/`. Never put `train/data/` in git: it has
+`tools/namedump` writes the names of a read-only scan to `train/data/`.
+The feedback of the user (`DESIGN.md` section 9.5) is in `internal/feedback` (the file `feedback.jsonl`, the
+counts, the exclusion list, the only `O_APPEND`), the exclusion check in `internal/engine/feedback.go` (called at
+the start of `run.evaluate`), the counts for the ranker in `internal/engine/models.go` (`feedbackCounts`), and
+the command in `cmd/ravager/feedback.go`. The 8 feedback inputs of the trees are the last ones of
+`rank.FeatureNames`; the safe model always gets them as 0. Tests of feedback set a fake `DataDir`: never write to
+the real data folder of the owner. Never put `train/data/` in git: it has
 the folder names of the owner. The tests that do not set `Engine.Ranker` use the fixed table ("models":"none");
 the tests of `cmd/ravager` set `RAVAGER_MODELS=none`. Tests with the real
 Recycle Bin need `RAVAGER_REAL_BIN=1` and use fixture items only. Never empty the Recycle Bin.

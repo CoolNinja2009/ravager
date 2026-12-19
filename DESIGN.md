@@ -106,7 +106,10 @@ internal/rank/      Features, the neural network, the tree model, the reason tex
                     reader and the inference of RVNN1, gb.go the reader, the evaluator and the Saabas
                     contributions of RVGB1, model.go the features and the Ranker, path.go the path segments,
                     table.go the fixed table and the text. engine/models.go applies the gates of section 9.3.
-internal/feedback/  The Keep and Clean decisions of the user, and the exclusion list.
+internal/feedback/  The Keep and Clean decisions of the user, and the exclusion list (feedback.jsonl in the data
+                    folder). Load and LoadFile make a Book (a nil Book is empty): the counts for each rule, app,
+                    category and parent folder, and the exclusion list. Append writes one line (O_APPEND). It is
+                    the only package that uses O_APPEND (archtest). No build tag.
 internal/recycle/   The move to the Recycle Bin or the Trash. The only package that changes the disk.
                     recycle.Mover has the barriers before and after the move around a Bin (an interface).
                     recycle/shell is the real bin of Windows (IFileOperation). recycle/trash is the real bin of
@@ -402,7 +405,9 @@ error. The format has the version number `"v":1`. A change that breaks a reader 
 - `reasons` start with the source (`rule` or `detector`), then `regenerable`, then codes such as `project:<id>`,
   `marker:<file>`, `proof:<file>`, `git_tracked`, `git_untracked`, `git_unknown`, `project_active`, `review_only`,
   `unread_part`, `mount_inside` (section 13.6), `age_days:<n>`, `last_access`, `bulk_access`, `shared_links`,
-  `blocked` and `packages`.
+  `blocked` and `packages`. With models, the reasons also have `model:<input>:+` or `-`, `model_doubt`, and
+  `feedback` (the feedback counts of the user for the rule, app, category or parent folder of the item are more than 0;
+  they change `score_want` only).
 - `size` is the allocated size that a clean gives back (section 5). `shared` (optional, omitted when 0) is the
   allocated size of the files that a hard link outside the folder keeps alive. These bytes are not in `size`. A
   candidate with `shared` has the reason `shared_links`.
@@ -426,7 +431,7 @@ lines come from phase 1, which counts each name of a hard link. The `size` of a 
 `explain --json` writes one line: `{"v":1,"type":"explain","path":...,"exists":...,"candidate":...,"protected":...,
 "why":...,"item":{...},"evidence":...}`. The `item` has the fields of a candidate line. `why` is a code: `missing`,
 `reparse`, `mount` (the path is a mount point, section 13.6), `no_rule`, `empty`, `too_new`, `too_small`, `no_proof`, `system_folder`, `rule_inside`, `online_only`, `no_evidence` (macOS and Linux: the list of installed apps is empty or not complete, section 13.8),
-`app_installed` (then `evidence` has the name of the installed app that matched) or a Protected code (`root`, `system`, `user_work`, `contains_protected`, `secret`,
+`app_installed` (then `evidence` has the name of the installed app that matched), `excluded` (the path is on the exclusion list, or inside a path on it: section 9.5) or `contains_excluded` (a path on the exclusion list is inside the path) or a Protected code (`root`, `system`, `user_work`, `contains_protected`, `secret`,
 `contains_secret`, `game_save`, `vm_disk`, `git`, `ai_config`, `own_data`). `rules --json` writes a `rules` line, then a `rule` line for
 each rule and a `detector` line for each project detector. These lines have the field `source`. Then it writes a
 `builtin` line for each built-in detector, with `places` and `limits` (the thresholds after the options).
@@ -463,7 +468,7 @@ version 1):
 - The `why` codes of clean: `id_mismatch`, `inside_other`, `missing`, `not_candidate`, `rule_changed`,
   `group_changed`, `kind_changed`, `review_needs_flag`, `blocked`, `reparse`, `mount` (the item is a mount point or
   has a mount point inside: section 13.6; also with `--review`), `cancelled`, a why code of explain
-  (for example `contains_secret`, `too_new`, `no_proof`, `empty`) or a Protected code, and the codes of the bin:
+  (for example `contains_secret`, `too_new`, `no_proof`, `empty`, `excluded`, `contains_excluded`) or a Protected code, and the codes of the bin:
   `not_fixed_drive`, `no_recycle_bin`, `too_large_for_bin`, `bin_full`, `bin_unknown`, `permanent_delete`,
   `path_too_long`, `unexpected_item`, `no_hold_link`, `in_use` and `move_failed`.
 - An `error` line stops the run. Its `why` is `after_check` (the item is still there after a move that Windows
@@ -518,9 +523,27 @@ Commands:
 | `explain <path> [--json]` | Give the group, the scores and the reasons for one path, also when it is not a candidate |
 | `clean --from <file> [--dry-run] [--review] [--json]` | Move the listed candidates to the Recycle Bin (section 8). Also takes the thresholds of the built-in detectors |
 | `unfold <folder> [--json]` | Put the parts of a folded folder back after a restore from the Recycle Bin (section 8, "Long paths") |
-| `feedback <keep or clean or keep-always> <path>` | Record a decision of the user |
+| `feedback <keep or clean or keep-always or forget> <path> [--json]` | Record a decision of the user in `feedback.jsonl` (section 9.5). The path goes through `env.Canonical` and need not exist. `keep-always` puts the path on the exclusion list, and `forget` takes it off (the path must be on the list as it is: not a path inside it). `clean` itself writes no feedback line |
+| `feedback list [--json]` | Write the exclusion list |
 | `rules [--json]` | List the rules and the detectors, with the version of the rule pack |
 | `version` | Write the versions of the tool, the rule pack and the models |
+
+`feedback --json` writes one line, and `feedback list --json` one line for each excluded path:
+
+```json
+{"v":1,"type":"feedback","decision":"keep","path":"C:\\Users\\u\\AppData\\Local\\X\\Cache","rule":"x-cache","app":"X","category":"app-cache","group":"safe"}
+{"v":1,"type":"exclude","path":"C:\\Users\\u\\Work\\old","time":"2026-12-19T10:11:12Z"}
+```
+
+- A `feedback` line has all six fields. `rule`, `app`, `category` and `group` are empty texts when Ravager does not
+  know them. For `keep`, `clean` and `keep-always`, Ravager takes them from `explain` when the path is a candidate,
+  else from the rule that names the path, else they are empty. `forget` has no fields.
+- Without `--json`, `feedback` writes one line, for example `Recorded keep: <path> (rule x-cache)`, and `list` writes
+  one path on each line.
+- Exit codes of `feedback`: `0` done, `1` wrong usage (also `forget` of a path that is not on the list: nothing is
+  written), `3` the file cannot be read or written (for example it is a link or a folder).
+- `scan`, `explain` and `clean` read `feedback.jsonl`. `scan` and `explain` warn on `stderr` when they cannot read it.
+  `clean` stops with exit code `3` before it moves anything, because the file can hold an exclusion.
 
 ## 8. The clean
 
@@ -768,6 +791,49 @@ each rule, app, category and parent folder. The counts are inputs of the tree mo
 change with no new training. `keep-always` adds the path to the exclusion list. An excluded path is never a
 candidate.
 
+**As built (step 7, 2026-12-19).** The decisions of the owner: the trees get the counts as inputs and were trained
+again; feedback changes `score_want` only; `clean` writes no feedback (only the command `feedback` writes, and
+Conqueror calls it in step 8); one file holds the decisions and the exclusion list.
+
+- **The file (`internal/feedback`, no build tag).** `<data folder>/feedback.jsonl`, one JSON line for each
+  decision: `v`, `time`, `decision` (`keep`, `clean`, `keep-always`, `forget`), `path`, and `rule`, `app`,
+  `category`, `group` when they are known. Only this package opens a file with `O_APPEND` (`archtest`). The append
+  refuses a file that is a link, a reparse point or a folder, and starts on a new line when the last line has no
+  newline. A line that is not valid is skipped (`Book.Bad`). The data folder is Protected (`own_data`).
+- **The counts.** For each path only the last keep, clean or keep-always line counts (keep-always counts as keep;
+  forget does not change the counts). The counts are summed by rule id, by app (lower case), by category and by
+  parent folder (the key of the system: the case is important on Linux only).
+- **The exclusion list.** For each path, the last keep-always or forget line wins. The list is a protective list
+  (section 13.3): the case is not important on each system. The check is at the start of `run.evaluate`, so it
+  covers the rules, the project detectors, the built-in detectors and the network detector. An excluded path or a
+  path inside it gives the why `excluded`; a path with an excluded path inside gives `contains_excluded`. `explain`
+  gives these codes also for a path that no rule names. `clean` evaluates each item again, so it keeps an excluded
+  item. When `clean` cannot read the file, it moves nothing (exit code 3); `scan` and `explain` write a warning and
+  go on.
+- **The command.** `feedback <keep|clean|keep-always|forget> <path> [--json]` and `feedback list [--json]`. The
+  path need not exist (a decision after a clean). The fields come from `explain` when the path is a candidate,
+  else from the rule whose pattern matches the path, else they are empty. `forget` of a path that is not on the
+  list is an error (exit code 1); for a path inside an excluded folder it names the folder.
+- **The tree inputs.** 8 inputs at the end of `rank.FeatureNames`: `fb_rule_keep`, `fb_rule_clean`, `fb_app_keep`,
+  `fb_app_clean`, `fb_cat_keep`, `fb_cat_clean`, `fb_parent_keep`, `fb_parent_clean` (the count, at most 1,000).
+  The `safe` model always gets them as 0, in the training and in Go (`withoutFeedback`), so feedback never changes
+  `score_safe`, its reasons or gate 2. The `want` model has monotone constraints: a clean count can only raise
+  `score_want`, a keep count can only lower it. A candidate with a count gets the reason `feedback`. With no models
+  (`"models":"none"`) only the exclusion list works.
+- **The training.** No real feedback exists yet, so `train/gb.py` simulates it: the true preference of a row is
+  Beta(4·b, 4·(1−b)), where b is the target of step 6; half of the rows get no feedback; the other rows get counts
+  for each key (mostly 0 to 5, sometimes 5 to 50) from that preference, mixed with noise (the weight of the key:
+  rule 0.8, app 0.7, category 0.5, parent 0.9). The target of `want` is the true preference. The network did not
+  change (the training is deterministic). The new trees: `safe` 58 trees, `want` 119 trees, 333.9 KB. Test part:
+  `score_safe` log loss 0.052, accuracy 0.983; `model_doubt` on safe sources 16 of 445, 0 of 14 without
+  `packages: true`; the target of 9.4 still holds (highest 0.880). Rows with no feedback: mean `score_want` 0.1144,
+  the same as the table of step 6 (mean difference 0.016). 9,600 monotone checks: 0 faults. The safe model does
+  not change with the counts.
+- **Tests.** `internal/feedback` (the three path styles), `engine/feedback_test.go` (scan, explain and clean with
+  the list; forget; the gate test: with the real and with a fake ranker, 40 keep or 40 clean lines for each
+  candidate never change a group, never make an item safe and never change `score_safe`, and `score_want` moves
+  in the right direction), `rank/feedback_test.go`, `cmd/ravager/feedback_test.go`.
+
 ### 9.6 As built (step 6, 2026-12-19)
 
 **Training (`train/`, Python, PyTorch on the GPU, LightGBM).** `python train/train.py` makes the labels, trains
@@ -820,6 +886,7 @@ row with the flags of its source. Some rows of safe sources get the probabilitie
 the label 0, so the trees learn to doubt. The target of `want` is the fixed table of section 9 for removable
 classes and 0.2 of it for other classes: the real target comes from the feedback of step 7. Not built yet:
 days from the last use, the git inputs, "owner app installed" and "runs", the category and the feedback counts.
+Step 7 added the 8 feedback inputs and trained the trees again (section 9.5); the numbers below are of step 6.
 
 **Results on the test part (the 8-bit file).**
 
@@ -916,7 +983,7 @@ and the logs of an app in `~/.local/share`). The macOS VM: 5 candidates, the net
 | P8 | Part 8: the installed apps and the processes of macOS and Linux, the orphan places of each system | normal. Done (2026-12-19; the code of macOS and Linux did not run on a real system: section 13.13) |
 | P9 | Part 9: the fixture maker and the tests of each system, the cross-build check, the workflow file, the documents | normal. Done (2026-12-19; the tests of macOS and Linux did not run: section 13.13) |
 | 6 | `train/`: the label generator, the network, the trees, the export. Go inference and the parity test | hard. Done (2026-12-19; section 9.6) |
-| 7 | `feedback`, the exclusion list, the feedback inputs | normal |
+| 7 | `feedback`, the exclusion list, the feedback inputs | normal. Done (2026-12-19; section 9.5) |
 | 8 | Conqueror: `clean.c` and `ui_clean.c` (in the Conqueror repository) | normal |
 
 Exit criteria of version 1: on the fixture, Ravager finds all seeded `safe` items, offers no Protected item,
