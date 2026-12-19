@@ -236,6 +236,10 @@ func (r *run) evaluateBuiltin(it item) result {
 		res.protected = p
 		return res
 	}
+	if (it.entry != nil && it.entry.Mount) || e.isMount(it.path) {
+		res.why = scan.WhyMount
+		return res
+	}
 	name := filepath.Base(env.Short(it.path))
 	if it.det == detect.OrphanID {
 		switch {
@@ -256,7 +260,7 @@ func (r *run) evaluateBuiltin(it item) result {
 		}
 	}
 	var use scan.Usage
-	var unread atomic.Int64
+	var unread, mounts atomic.Int64
 	if it.entry != nil {
 		if it.entry.Reparse || it.entry.Cloud {
 			res.why = "reparse"
@@ -268,13 +272,7 @@ func (r *run) evaluateBuiltin(it item) result {
 		use = scan.FileUsage(*it.entry)
 	} else {
 		cfg := r.scanCfg()
-		base := cfg.OnSkip
-		cfg.OnSkip = func(p, why string, err error) {
-			if why != scan.WhyReparse {
-				unread.Add(1)
-			}
-			base(p, why, err)
-		}
+		cfg.OnSkip = countSkips(cfg.OnSkip, &unread, &mounts)
 		use, _ = scan.MeasureExact(r.ctx, it.path, cfg, false)
 		if r.ctx.Err() != nil {
 			res.why = "cancelled"
@@ -342,6 +340,9 @@ func (r *run) evaluateBuiltin(it item) result {
 	d.Reasons = append(d.Reasons, accessReasons...)
 	if unread.Load() > 0 {
 		d.Reasons = append(d.Reasons, "unread_part")
+	}
+	if mounts.Load() > 0 {
+		d.Reasons = append(d.Reasons, ReasonMountInside)
 	}
 	d.ScoreSafe, d.ScoreWant = rank.Scores(d.Group, d.Size, idle)
 	res.protected = e.admit(it.path, protect.FromRule, &rec)

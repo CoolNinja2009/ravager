@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -36,6 +37,8 @@ const (
 	WhyBlocked      = "blocked"
 	WhyReparse      = "reparse"
 	WhyCancelled    = "cancelled"
+	// WhyMount: the item is a mount point, or has a mount point inside (macOS and Linux).
+	WhyMount = scan.WhyMount
 )
 
 // CleanItem is one item of the file of clean --from.
@@ -239,6 +242,11 @@ func (e *Engine) cleanOne(ctx context.Context, it CleanItem, inside bool, m *rec
 	}
 	d := *ex.Item
 	line.Kind, line.Size, line.Group, line.Rule = d.Kind, d.Size, d.Group, d.Rule
+	// A mount point inside the item (also one that came after the scan: the measure of explain uses the same
+	// reader): a move to the Trash would take the files of the other file system. Also with --review.
+	if slices.Contains(d.Reasons, ReasonMountInside) {
+		return keep(WhyMount, fmt.Errorf("another file system is mounted inside the item"))
+	}
 	switch {
 	case it.Rule != "" && it.Rule != d.Rule:
 		return keep(WhyRuleChanged, fmt.Errorf("the rule is now %s", d.Rule))

@@ -1,6 +1,6 @@
 // Package scan walks folders fast and in parallel (phase 1 of the scanner). It reads only the folder
-// listing: names, sizes, times and attributes. It never opens a file, never goes into a reparse point and
-// keeps one small record for each folder.
+// listing: names, sizes, times and attributes. It never opens a file, never goes into a reparse point or a
+// mount point below its start folder, and keeps one small record for each folder.
 package scan
 
 import (
@@ -20,7 +20,13 @@ const (
 	WhyReparse = "reparse"
 	WhyDenied  = "denied"
 	WhyError   = "error"
+	// WhyMount: the entry is the root of another file system (macOS and Linux). The walker does not enter it.
+	WhyMount = "mount"
 )
+
+// Expected tells if a skip reason is expected and is not a read error: a link (reparse) or a mount point
+// (mount). An expected skip does not change the exit code.
+func Expected(why string) bool { return why == WhyReparse || why == WhyMount }
 
 // Dir is one folder that the walker has read.
 type Dir struct {
@@ -63,6 +69,7 @@ type Stats struct {
 	Files        atomic.Int64
 	Bytes        atomic.Int64
 	Reparse      atomic.Int64 // reparse points that the walker did not enter
+	Mounts       atomic.Int64 // mount points (other file systems) that the walker did not enter
 	ReadErrors   atomic.Int64 // folders or entries that the walker could not read
 	cur          atomic.Value
 	sinceCurTick atomic.Int64
@@ -245,7 +252,7 @@ func errWhy(err error) string {
 }
 
 func (w *walker) skip(path, why string, err error) {
-	if why != WhyReparse {
+	if !Expected(why) {
 		w.cfg.Stats.ReadErrors.Add(1)
 	}
 	if w.cfg.OnSkip != nil {
@@ -273,6 +280,11 @@ func (w *walker) process(j job) {
 			if e.Dir {
 				w.skip(env.Join(j.path, e.Name), WhyReparse, nil)
 			}
+		case e.Mount:
+			// The root of another file system below the start folder: the size, the file IDs and a move to the
+			// Trash are valid on one volume only. A mount point above the start folder is not a problem.
+			st.Mounts.Add(1)
+			w.skip(env.Join(j.path, e.Name), WhyMount, nil)
 		case e.Dir:
 			d.Rec.Dirs++
 		case e.Cloud:
@@ -293,7 +305,7 @@ func (w *walker) process(j job) {
 	}
 	for i := range entries {
 		e := &entries[i]
-		if !e.Dir || e.Reparse || e.Err != nil {
+		if !e.Dir || e.Reparse || e.Mount || e.Err != nil {
 			continue
 		}
 		if w.skips(e.Name) || dec.Skip[env.NameKey(e.Name)] {

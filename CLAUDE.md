@@ -40,7 +40,10 @@ The map of the packages is in section 4 of `DESIGN.md`. `internal/apps` lists th
 `blocked_by`) and builds the evidence names of the installed apps (`apps.go`, registry in `sources_windows.go`).
 The built-in detectors (orphan, stale, old-installer) are in `internal/detect/builtin.go` (ids, thresholds, skip
 list of system folders) and `internal/engine/builtin.go` (the pipeline). The exact reader and the measure of phase 2 are in `internal/scan/exact_windows.go` and
-`internal/scan/measure.go`. `docs/research.md` has the sources of the rules and
+`internal/scan/measure.go`. The readers of macOS and Linux are in `internal/scan/attr_unix.go` (fast),
+`exact_unix.go`, `stat_linux.go`, `stat_darwin.go`, `volume_*.go` (the access time for each volume) and `final_linux.go`,
+`final_darwin.go`. Their decisions (mount points, online-only, creation and access time) are pure code in
+`internal/scan/stat.go`, which the tests on Windows run. `docs/research.md` has the sources of the rules and
 the licenses of other tools. `docs/checks.md` has the checks that a rule can name as `source: test:<id>`; the same ids are in
 `internal/rules/pack/checks.txt`. `NOTICE.md` has the notice of kondo. The list of secret names is in `internal/scan/secret.go`.
 The clean pipeline (the file reader and the checks before each move) is in `internal/engine/clean.go`. The
