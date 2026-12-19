@@ -1,6 +1,6 @@
 # Data of AI tools. A session log, a model or a download is review, never safe, unless the tool makes it again.
 # Memory, settings and credentials of AI tools are Protected (see internal/protect). No rule names them.
-version: 2026.12.3
+version: 2026.12.5
 rules:
   - id: hf-hub-repos
     app: Hugging Face
@@ -8,10 +8,17 @@ rules:
     group: review
     regenerable: false
     paths:
-      - '%USERPROFILE%\.cache\huggingface\hub\models--*'
-      - '%USERPROFILE%\.cache\huggingface\hub\datasets--*'
-      - '%USERPROFILE%\.cache\huggingface\hub\spaces--*'
-    source: https://huggingface.co/docs/huggingface_hub/guides/manage-cache
+      windows:
+        - '%USERPROFILE%\.cache\huggingface\hub\models--*'
+        - '%USERPROFILE%\.cache\huggingface\hub\datasets--*'
+        - '%USERPROFILE%\.cache\huggingface\hub\spaces--*'
+      unix:
+        - '%HOME%/.cache/huggingface/hub/models--*'
+        - '%HOME%/.cache/huggingface/hub/datasets--*'
+        - '%HOME%/.cache/huggingface/hub/spaces--*'
+    source:
+      windows: https://huggingface.co/docs/huggingface_hub/guides/manage-cache
+      unix: https://huggingface.co/docs/huggingface_hub/guides/manage-cache
     note: One downloaded repo. A gated or private repo can need a token to get it again. Offer the whole repo folder only. The tool has its own command, hf cache rm. The variable HF_HOME can move the cache.
   - id: hf-xet-cache
     app: Hugging Face
@@ -19,8 +26,13 @@ rules:
     group: safe
     regenerable: true
     paths:
-      - '%USERPROFILE%\.cache\huggingface\xet'
-    source: https://huggingface.co/docs/huggingface_hub/guides/manage-cache
+      windows:
+        - '%USERPROFILE%\.cache\huggingface\xet'
+      unix:
+        - '%HOME%/.cache/huggingface/xet'
+    source:
+      windows: https://huggingface.co/docs/huggingface_hub/guides/manage-cache
+      unix: https://huggingface.co/docs/huggingface_hub/guides/manage-cache
     note: The Xet cache is for uploads. The documents say to remove this folder to get the space back.
   - id: ollama-models
     app: Ollama
@@ -28,8 +40,13 @@ rules:
     group: review
     regenerable: false
     paths:
-      - '%USERPROFILE%\.ollama\models'
-    source: https://docs.ollama.com/faq
+      windows:
+        - '%USERPROFILE%\.ollama\models'
+      darwin:
+        - '%HOME%/.ollama/models'
+    source:
+      windows: https://docs.ollama.com/faq
+      darwin: https://docs.ollama.com/faq
     note: Downloaded models. They are large. A partial delete breaks a model. The variable OLLAMA_MODELS can move this folder.
   - id: claude-shell-snapshots
     app: Claude Code
@@ -37,9 +54,15 @@ rules:
     group: safe
     regenerable: true
     paths:
-      - '%USERPROFILE%\.claude\shell-snapshots'
-    running: [claude.exe]
-    source: https://code.claude.com/docs/en/claude-directory
+      windows:
+        - '%USERPROFILE%\.claude\shell-snapshots'
+      unix:
+        - '%HOME%/.claude/shell-snapshots'
+    running:
+      windows: [claude.exe]
+    source:
+      windows: https://code.claude.com/docs/en/claude-directory
+      unix: https://code.claude.com/docs/en/claude-directory
     note: Claude Code removes these files when it exits. A crash leaves them.
   - id: claude-legacy
     app: Claude Code
@@ -47,11 +70,19 @@ rules:
     group: safe
     regenerable: true
     paths:
-      - '%USERPROFILE%\.claude\todos'
-      - '%USERPROFILE%\.claude\statsig'
-      - '%USERPROFILE%\.claude\logs'
-    running: [claude.exe]
-    source: https://code.claude.com/docs/en/claude-directory
+      windows:
+        - '%USERPROFILE%\.claude\todos'
+        - '%USERPROFILE%\.claude\statsig'
+        - '%USERPROFILE%\.claude\logs'
+      unix:
+        - '%HOME%/.claude/todos'
+        - '%HOME%/.claude/statsig'
+        - '%HOME%/.claude/logs'
+    running:
+      windows: [claude.exe]
+    source:
+      windows: https://code.claude.com/docs/en/claude-directory
+      unix: https://code.claude.com/docs/en/claude-directory
     note: Old folders that Claude Code no longer writes. The documents say that nothing is lost.
   - id: claude-debug
     app: Claude Code
@@ -59,9 +90,15 @@ rules:
     group: review
     regenerable: false
     paths:
-      - '%USERPROFILE%\.claude\debug'
-    running: [claude.exe]
-    source: https://code.claude.com/docs/en/claude-directory
+      windows:
+        - '%USERPROFILE%\.claude\debug'
+      unix:
+        - '%HOME%/.claude/debug'
+    running:
+      windows: [claude.exe]
+    source:
+      windows: https://code.claude.com/docs/en/claude-directory
+      unix: https://code.claude.com/docs/en/claude-directory
     note: Debug logs. Claude Code writes them only when debug is on.
   - id: claude-paste-cache
     app: Claude Code
@@ -69,10 +106,17 @@ rules:
     group: review
     regenerable: false
     paths:
-      - '%USERPROFILE%\.claude\paste-cache'
-      - '%USERPROFILE%\.claude\image-cache'
-    running: [claude.exe]
-    source: https://code.claude.com/docs/en/claude-directory
+      windows:
+        - '%USERPROFILE%\.claude\paste-cache'
+        - '%USERPROFILE%\.claude\image-cache'
+      unix:
+        - '%HOME%/.claude/paste-cache'
+        - '%HOME%/.claude/image-cache'
+    running:
+      windows: [claude.exe]
+    source:
+      windows: https://code.claude.com/docs/en/claude-directory
+      unix: https://code.claude.com/docs/en/claude-directory
     note: Pasted text and old images. A recalled prompt can need them.
   - id: claude-file-history
     app: Claude Code
@@ -80,9 +124,15 @@ rules:
     group: review
     regenerable: false
     paths:
-      - '%USERPROFILE%\.claude\file-history'
-    running: [claude.exe]
-    source: https://code.claude.com/docs/en/claude-directory
+      windows:
+        - '%USERPROFILE%\.claude\file-history'
+      unix:
+        - '%HOME%/.claude/file-history'
+    running:
+      windows: [claude.exe]
+    source:
+      windows: https://code.claude.com/docs/en/claude-directory
+      unix: https://code.claude.com/docs/en/claude-directory
     note: Snapshots for the restore of a checkpoint. A restore needs them.
   - id: claude-temp
     app: Claude Code
@@ -90,7 +140,67 @@ rules:
     group: review
     regenerable: false
     paths:
-      - '%TEMP%\claude'
-    running: [claude.exe]
-    source: https://code.claude.com/docs/en/claude-directory
+      windows:
+        - '%TEMP%\claude'
+    running:
+      windows: [claude.exe]
+    source:
+      windows: https://code.claude.com/docs/en/claude-directory
     note: Scratch data of Claude Code. It lasts as long as the transcript.
+  - id: ollama-logs
+    app: Ollama
+    category: ai
+    group: review
+    regenerable: false
+    paths:
+      darwin:
+        - '%HOME%/.ollama/logs'
+    source:
+      darwin: https://docs.ollama.com/troubleshooting
+    note: Logs of the Ollama server. Nothing makes old logs again.
+  - id: whisper-models
+    app: Whisper
+    category: ai
+    group: review
+    regenerable: false
+    paths:
+      darwin:
+        - '%HOME%/.cache/whisper'
+      linux:
+        - '%XDG_CACHE_HOME%/whisper'
+    source:
+      unix: https://raw.githubusercontent.com/openai/whisper/main/whisper/__init__.py
+    note: Speech models. They are large. Check them before you remove them. The variable XDG_CACHE_HOME can move this folder.
+  - id: claude-plans
+    app: Claude Code
+    category: ai
+    group: review
+    regenerable: false
+    paths:
+      unix:
+        - '%HOME%/.claude/plans'
+    source:
+      unix: https://code.claude.com/docs/en/claude-directory
+    note: Plans that Claude Code wrote. Claude Code removes old ones by itself. Nothing makes a removed plan again.
+  - id: claude-uploads
+    app: Claude Code
+    category: ai
+    group: review
+    regenerable: false
+    paths:
+      unix:
+        - '%HOME%/.claude/uploads'
+    source:
+      unix: https://code.claude.com/docs/en/claude-directory
+    note: Files that you gave to Claude Code. Claude Code removes old ones by itself. Nothing makes a removed file again.
+  - id: claude-backups
+    app: Claude Code
+    category: ai
+    group: review
+    regenerable: false
+    paths:
+      unix:
+        - '%HOME%/.claude/backups'
+    source:
+      unix: https://code.claude.com/docs/en/claude-directory
+    note: Session data that Claude Code keeps in the folder backups. Claude Code removes old ones by itself. Nothing makes a removed file again.

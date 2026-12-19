@@ -45,8 +45,8 @@ func (t Thresholds) WithDefaults() Thresholds {
 	return t
 }
 
-// The skip list of the orphan detector: folders in %APPDATA%, %LOCALAPPDATA% and LocalLow that Windows or many
-// apps together own. Such a folder is never an orphan. The names are in lower case.
+// The skip list of the orphan detector for Windows: folders in %APPDATA%, %LOCALAPPDATA% and LocalLow that
+// Windows or many apps together own. Such a folder is never an orphan. The names are in lower case.
 var systemExact = map[string]bool{
 	// Folders of Windows itself (a clean Windows 11 has them).
 	"packages": true, "temp": true, "programs": true, "virtualstore": true, "connecteddevicesplatform": true,
@@ -67,13 +67,69 @@ var systemExact = map[string]bool{
 // Names that start with these prefixes belong to Windows.
 var systemPrefix = []string{"microsoft", "windows"}
 
-// IsSystemFolder tells if a folder name is on the skip list of the orphan detector.
-func IsSystemFolder(name string) bool {
+// The skip list of macOS: folders in ~/Library/Application Support, Caches, Logs and Saved Application State
+// that the system, a vendor or a developer tool owns. A name in this list is never offered, so a doubt means
+// that the name is in the list. The names are in lower case.
+var darwinExact = map[string]bool{
+	// Data of the system that the notes name (the user data classes of Apple).
+	"addressbook": true, "mobilesync": true, "icloud": true, "clouddocs": true, "cloudstorage": true,
+	"crashreporter": true, "diagnosticreports": true, "knowledge": true, "callhistorydb": true,
+	"differentialprivacy": true, "fileprovider": true, "apple": true, "com.apple": true,
+	// Browsers and editors (the profile folders are protected, and the caches are not orphans).
+	"google": true, "firefox": true, "microsoft edge": true, "bravesoftware": true, "vivaldi": true,
+	"chromium": true, "code": true, "cursor": true, "claude": true, "jetbrains": true,
+	// Developer tools (the notes list these folders).
+	"pip": true, "go-build": true, "homebrew": true, "cocoapods": true, "org.carthage.carthagekit": true,
+	"org.swift.swiftpm": true, "ms-playwright": true, "electron": true, "ccache": true,
+	"mozilla.sccache": true, "pypoetry": true, "pnpm": true, "typescript": true, "docker": true,
+}
+
+// Names that start with these prefixes belong to macOS or to a tool that runs on it.
+var darwinPrefix = []string{"com.apple.", "com.docker."}
+
+// The skip list of Linux: folders in $XDG_CONFIG_HOME, $XDG_DATA_HOME, $XDG_CACHE_HOME, $XDG_STATE_HOME,
+// ~/.var/app and ~/snap that the system, the desktop, a vendor or a developer tool owns. The names are in lower
+// case (the orphan detector compares names with no difference of case).
+var linuxExact = map[string]bool{
+	// The desktop and the system services of the user.
+	"dconf": true, "pulse": true, "pipewire": true, "wireplumber": true, "gvfs": true, "gtk-3.0": true,
+	"gtk-4.0": true, "fontconfig": true, "systemd": true, "mime": true, "applications": true, "icons": true,
+	"autostart": true, "dbus-1": true, "xdg-desktop-portal": true, "menus": true, "recently-used.xbel": true,
+	"flatpak": true, "trash": true, "keyrings": true, "kwalletd": true, "akonadi": true, "evolution": true,
+	"tracker3": true, "thumbnails": true, "containers": true, "docker": true, "libvirt": true,
+	"gnome-boxes": true, "steam": true, "wine": true, "gcloud": true, "gnupg": true,
+	// Browsers and editors (the profile folders are protected, and the caches are not orphans).
+	"google-chrome": true, "google-chrome-beta": true, "google-chrome-unstable": true,
+	"google-chrome-canary": true, "google-chrome-for-testing": true, "chromium": true, "microsoft-edge": true,
+	"bravesoftware": true, "vivaldi": true, "mozilla": true, "code": true, "cursor": true, "jetbrains": true,
+	// Developer tools and drivers (the notes list these folders).
+	"pip": true, "uv": true, "pypoetry": true, "go-build": true, "huggingface": true, "ms-playwright": true,
+	"puppeteer": true, "electron": true, "ccache": true, "sccache": true, "nuget": true, "nvidia": true,
+	"mesa_shader_cache": true, "mesa_shader_cache_db": true, "mesa_shader_cache_sf": true, "ravager": true,
+}
+
+// Names that start with these prefixes belong to the desktop or to the system of Linux.
+var linuxPrefix = []string{"org.gnome.", "org.kde.", "org.freedesktop.", "org.gtk.", "org.flatpak.",
+	"io.snapcraft.", "snap-"}
+
+// IsSystemFolder tells if a folder name is on the skip list of the orphan detector for Windows. It is
+// IsSystemFolderFor with the system Windows.
+func IsSystemFolder(name string) bool { return IsSystemFolderFor(env.Windows, name) }
+
+// IsSystemFolderFor tells if a folder name is on the skip list of the orphan detector of a system.
+func IsSystemFolderFor(os env.OS, name string) bool {
 	n := strings.ToLower(strings.TrimSpace(name))
-	if systemExact[n] {
+	exact, prefix := systemExact, systemPrefix
+	switch os {
+	case env.Darwin:
+		exact, prefix = darwinExact, darwinPrefix
+	case env.Linux:
+		exact, prefix = linuxExact, linuxPrefix
+	}
+	if exact[n] {
 		return true
 	}
-	for _, p := range systemPrefix {
+	for _, p := range prefix {
 		if strings.HasPrefix(n, p) {
 			return true
 		}
@@ -81,12 +137,30 @@ func IsSystemFolder(name string) bool {
 	return false
 }
 
+// The extensions of installers. The names are in lower case.
 var installerExt = []string{".exe", ".msi", ".msix", ".msixbundle", ".appx"}
+var darwinInstallerExt = []string{".dmg", ".pkg"}
+var linuxInstallerExt = []string{".deb", ".rpm", ".appimage", ".flatpak", ".flatpakref", ".snap"}
 
-// IsInstallerName tells if a file name has the extension of an installer.
-func IsInstallerName(name string) bool {
+func installerExtFor(os env.OS) []string {
+	switch os {
+	case env.Darwin:
+		return darwinInstallerExt
+	case env.Linux:
+		return linuxInstallerExt
+	}
+	return installerExt
+}
+
+// IsInstallerName tells if a file name has the extension of an installer of Windows. It is IsInstallerNameFor
+// with the system Windows.
+func IsInstallerName(name string) bool { return IsInstallerNameFor(env.Windows, name) }
+
+// IsInstallerNameFor tells if a file name has the extension of an installer of a system. The case of the
+// extension is not important.
+func IsInstallerNameFor(os env.OS, name string) bool {
 	ext := strings.ToLower(filepath.Ext(name))
-	for _, e := range installerExt {
+	for _, e := range installerExtFor(os) {
 		if ext == e {
 			return true
 		}
@@ -94,21 +168,44 @@ func IsInstallerName(name string) bool {
 	return false
 }
 
-// Words of installer names that do not name the app.
+// Words of installer names that do not name the app. The first list is for all systems. The other lists add the
+// words of one system.
 var installerNoise = map[string]bool{"setup": true, "installer": true, "install": true, "x64": true, "x86": true,
 	"win64": true, "win32": true, "win": true, "windows": true, "amd64": true, "arm64": true, "bit": true,
 	"full": true, "offline": true, "online": true, "web": true, "latest": true, "release": true, "stable": true,
 	"portable": true, "x86_64": true}
+var darwinInstallerNoise = map[string]bool{"macos": true, "mac": true, "osx": true, "darwin": true,
+	"universal": true, "apple": true, "silicon": true, "intel": true, "aarch64": true}
+var linuxInstallerNoise = map[string]bool{"linux": true, "aarch64": true, "i386": true, "i686": true,
+	"noarch": true}
 
-// InstallerApp gives the app name in the file name of an installer: no extension, no version numbers and no
+// isNoise tells if a lower case word does not name the app on a system.
+func isNoise(os env.OS, w string) bool {
+	if installerNoise[w] {
+		return true
+	}
+	switch os {
+	case env.Darwin:
+		return darwinInstallerNoise[w]
+	case env.Linux:
+		return linuxInstallerNoise[w]
+	}
+	return false
+}
+
+// InstallerApp gives the app name in the file name of an installer of Windows. It is InstallerAppFor with the
+// system Windows.
+func InstallerApp(file string) string { return InstallerAppFor(env.Windows, file) }
+
+// InstallerAppFor gives the app name in the file name of an installer: no extension, no version numbers and no
 // words such as "setup" or "x64". It returns an empty string when fewer than 5 letters or digits are left.
 // Example: "Firefox Setup 133.0.3.exe" gives "Firefox".
-func InstallerApp(file string) string {
+func InstallerAppFor(os env.OS, file string) string {
 	base := strings.TrimSuffix(file, filepath.Ext(file))
 	var keep []string
 	for _, w := range strings.FieldsFunc(base, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
 		lw := strings.ToLower(w)
-		if installerNoise[lw] || isVersion(lw) {
+		if isNoise(os, lw) || isVersion(lw) {
 			continue
 		}
 		keep = append(keep, w)
@@ -149,22 +246,46 @@ type Builtin struct {
 	Note     string
 }
 
-// Builtins lists the built-in detectors with their thresholds.
-func Builtins(t Thresholds) []Builtin {
+// Builtins lists the built-in detectors of the host system with their thresholds.
+func Builtins(t Thresholds) []Builtin { return BuiltinsFor(env.Host, t) }
+
+// BuiltinsFor lists the built-in detectors of a system with their thresholds. The places are text for people:
+// they are written with the variables of the rule paths and with the separator of the system.
+func BuiltinsFor(os env.OS, t Thresholds) []Builtin {
 	t = t.WithDefaults()
-	// The places are written with the separator of the host. The folders of macOS and Linux are step P5.
-	sep := env.HostStyle().Sep()
+	sep := env.StyleOf(os).Sep()
 	place := func(parts ...string) string { return strings.Join(parts, sep) }
+	var orphan, installer []string
+	switch os {
+	case env.Darwin:
+		orphan = []string{place("%HOME%", "Library", "Application Support", "*"), place("%HOME%", "Library", "Caches", "*"),
+			place("%HOME%", "Library", "Logs", "*"), place("%HOME%", "Library", "Saved Application State", "*")}
+	case env.Linux:
+		orphan = []string{place("%XDG_CONFIG_HOME%", "*"), place("%XDG_DATA_HOME%", "*"), place("%XDG_CACHE_HOME%", "*"),
+			place("%XDG_STATE_HOME%", "*"), place("%HOME%", ".var", "app", "*"), place("%HOME%", "snap", "*")}
+	default:
+		orphan = []string{place("%APPDATA%", "*"), place("%LOCALAPPDATA%", "*"),
+			place("%USERPROFILE%", "AppData", "LocalLow", "*")}
+	}
+	for _, e := range installerExtFor(os) {
+		installer = append(installer, place("Downloads", "*"+e))
+	}
+	if os == env.Linux {
+		// The extension AppImage has a capital A and a capital I in the usual file name.
+		for i, p := range installer {
+			if strings.HasSuffix(p, "*.appimage") {
+				installer[i] = strings.TrimSuffix(p, "*.appimage") + "*.AppImage"
+			}
+		}
+	}
 	return []Builtin{
-		{ID: OrphanID, Category: "orphan", Places: []string{place("%APPDATA%", "*"), place("%LOCALAPPDATA%", "*"),
-			place("%USERPROFILE%", "AppData", "LocalLow", "*")},
+		{ID: OrphanID, Category: "orphan", Places: orphan,
 			Limits: map[string]int64{"orphan-days": int64(t.OrphanDays)},
 			Note:   "A folder that no rule names, that is not a system folder and that no installed app matches."},
 		{ID: StaleID, Category: "stale", Places: []string{place("Downloads", "*")},
 			Limits: map[string]int64{"stale-days": int64(t.StaleDays), "stale-min-size": t.StaleMinSize},
 			Note:   "A large file or folder in Downloads that nobody used for a long time."},
-		{ID: InstallerID, Category: "leftover", Places: []string{place("Downloads", "*.exe"), place("Downloads", "*.msi"), place("Downloads", "*.msix"),
-			place("Downloads", "*.msixbundle"), place("Downloads", "*.appx")},
+		{ID: InstallerID, Category: "leftover", Places: installer,
 			Limits: map[string]int64{"days": InstallerDays, "min-size": InstallerMinSize},
 			Note:   "An installer in Downloads of an app that is installed."},
 	}

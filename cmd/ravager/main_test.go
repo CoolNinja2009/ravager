@@ -53,7 +53,7 @@ func TestUsageErrors(t *testing.T) {
 func TestVersionAndRules(t *testing.T) {
 	f := fakeProfile(t)
 	code, o, _ := runCmd(t, f, "version")
-	if code != 0 || !strings.Contains(o, "models none") || !strings.Contains(o, "rules 2026.12.3") {
+	if code != 0 || !strings.Contains(o, "models none") || !strings.Contains(o, "rules 2026.12.5") {
 		t.Fatalf("%d %q", code, o)
 	}
 	code, o, _ = runCmd(t, f, "rules", "--json")

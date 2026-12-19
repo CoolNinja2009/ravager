@@ -236,7 +236,7 @@ func (r *run) evaluateBuiltin(it item) result {
 	name := filepath.Base(env.Short(it.path))
 	if it.det == detect.OrphanID {
 		switch {
-		case detect.IsSystemFolder(name):
+		case detect.IsSystemFolderFor(e.Env.OS(), name):
 			res.why = "system_folder"
 			return res
 		case r.ruleInside(it.path):
@@ -301,8 +301,8 @@ func (r *run) evaluateBuiltin(it item) result {
 		d.Text = rank.OrphanText(name, idle)
 	default:
 		inst := ""
-		if it.entry != nil && detect.IsInstallerName(name) && d.Size >= detect.InstallerMinSize && idle >= detect.InstallerDays {
-			if app := detect.InstallerApp(name); app != "" {
+		if it.entry != nil && detect.IsInstallerNameFor(e.Env.OS(), name) && d.Size >= detect.InstallerMinSize && idle >= detect.InstallerDays {
+			if app := detect.InstallerAppFor(e.Env.OS(), name); app != "" {
 				if ev, ok := r.evidence().Match(app); ok {
 					inst = ev
 				}

@@ -10,7 +10,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -29,17 +28,19 @@ var Categories = []string{"build", "shader", "appcache", "pkgcache", "ai", "orph
 
 // Rule is a known location of a regenerable or unused item.
 type Rule struct {
-	ID          string   `yaml:"id"`
-	App         string   `yaml:"app"`
-	Category    string   `yaml:"category"`
-	Group       string   `yaml:"group"`
-	Regenerable bool     `yaml:"regenerable"`
-	Paths       []string `yaml:"paths"`
-	Running     []string `yaml:"running"`
-	MinAgeDays  int      `yaml:"min_age_days"`
-	Note        string   `yaml:"note"`
-	// Source is an https URL of a primary source, or "test:<check-id>" (a row of docs/checks.md).
-	Source string `yaml:"source"`
+	ID          string `yaml:"id"`
+	App         string `yaml:"app"`
+	Category    string `yaml:"category"`
+	Group       string `yaml:"group"`
+	Regenerable bool   `yaml:"regenerable"`
+	MinAgeDays  int    `yaml:"min_age_days"`
+	Note        string `yaml:"note"`
+	// PathSpec, RunningSpec and SourceSpec are the keys paths, running and source as the file has them: for
+	// all systems or for each system (DESIGN.md section 13.5). The loader fills Paths, Running and Source from
+	// them for the system of the environment.
+	PathSpec    PerSystem[[]string] `yaml:"paths"`
+	RunningSpec PerSystem[[]string] `yaml:"running"`
+	SourceSpec  PerSystem[string]   `yaml:"source"`
 	// Proof lists names (wildcards allowed) of files or folders. One of them must be directly in the matched
 	// folder, or the folder is not a candidate (why no_proof).
 	Proof StringList `yaml:"proof"`
@@ -55,6 +56,13 @@ type Rule struct {
 	// process with that name blocks the candidate.
 	RunningApp bool `yaml:"running_app"`
 
+	// Paths are the paths of the system of the environment, with the variables as the file has them.
+	Paths []string `yaml:"-"`
+	// Running are the process names of that system.
+	Running []string `yaml:"-"`
+	// Source is the source of that system: an https URL of a primary source, or "test:<check-id>" (a row of
+	// docs/checks.md).
+	Source string `yaml:"-"`
 	// Patterns are the Paths with the variables expanded. The loader fills them.
 	Patterns []string `yaml:"-"`
 }
@@ -98,9 +106,13 @@ func (s *StringList) UnmarshalYAML(n *yaml.Node) error {
 
 // Pack is a set of rules and detectors with a version.
 type Pack struct {
-	Version  string
+	Version string
+	// Rules are the rules that are active on the system of the environment.
 	Rules    []Rule
 	Projects []Project
+	// inactive has the ids of the rules that have no path for the system of the environment. The pack keeps
+	// them to refuse a duplicate id.
+	inactive map[string]bool
 }
 
 type file struct {
@@ -217,16 +229,20 @@ func (l Loader) parse(data []byte, needVersion bool, st *strict) (*Pack, error) 
 			return nil, fmt.Errorf("version %q is not in the form YYYY.MM.N", f.Version)
 		}
 	}
-	p := &Pack{Version: f.Version, Rules: f.Rules, Projects: f.Projects}
+	p := &Pack{Version: f.Version, Projects: f.Projects}
+	host := l.Env.OS()
+	cx := newCheckCtx(l)
 	ids := map[string]bool{}
-	for i := range p.Rules {
-		r := &p.Rules[i]
-		if err := l.checkRule(r); err != nil {
+	for i := range f.Rules {
+		r := &f.Rules[i]
+		if err := l.checkRule(cx, r, st != nil); err != nil {
 			return nil, fmt.Errorf("rule %q: %w", r.ID, err)
 		}
 		if st != nil {
-			if err := st.checkSource(r.Source); err != nil {
-				return nil, fmt.Errorf("rule %q: %w", r.ID, err)
+			for _, os := range r.ruleSystems(host) {
+				if err := st.checkSource(r.sourceFor(os)); err != nil {
+					return nil, fmt.Errorf("rule %q: system %s: %w", r.ID, os, err)
+				}
 			}
 		} else if r.Packages {
 			return nil, fmt.Errorf("rule %q: only the embedded pack can set packages", r.ID)
@@ -235,10 +251,18 @@ func (l Loader) parse(data []byte, needVersion bool, st *strict) (*Pack, error) 
 			return nil, fmt.Errorf("duplicate id %q", r.ID)
 		}
 		ids[r.ID] = true
+		if len(r.pathsFor(host, host)) == 0 {
+			if p.inactive == nil {
+				p.inactive = map[string]bool{}
+			}
+			p.inactive[r.ID] = true
+			continue
+		}
+		p.Rules = append(p.Rules, *r)
 	}
 	for i := range p.Projects {
 		d := &p.Projects[i]
-		if err := l.checkProject(d); err != nil {
+		if err := l.checkProject(cx, d); err != nil {
 			return nil, fmt.Errorf("project %q: %w", d.ID, err)
 		}
 		if st != nil {
@@ -263,11 +287,20 @@ func (p *Pack) Merge(o *Pack) error {
 		p.Version = o.Version
 	}
 	seen := map[string]bool{}
+	for id := range p.inactive {
+		seen[id] = true
+	}
 	for _, r := range p.Rules {
 		seen[r.ID] = true
 	}
 	for _, d := range p.Projects {
 		seen[d.ID] = true
+	}
+	for id := range o.inactive {
+		if seen[id] {
+			return fmt.Errorf("duplicate id %q", id)
+		}
+		seen[id] = true
 	}
 	for _, r := range o.Rules {
 		if seen[r.ID] {
@@ -280,6 +313,12 @@ func (p *Pack) Merge(o *Pack) error {
 			return fmt.Errorf("duplicate id %q", d.ID)
 		}
 		seen[d.ID] = true
+	}
+	if len(o.inactive) > 0 && p.inactive == nil {
+		p.inactive = map[string]bool{}
+	}
+	for id := range o.inactive {
+		p.inactive[id] = true
 	}
 	p.Rules = append(p.Rules, o.Rules...)
 	p.Projects = append(p.Projects, o.Projects...)
@@ -311,7 +350,8 @@ func (l Loader) LoadUser(p *Pack) []error {
 	if dir == "" {
 		return nil
 	}
-	dir = dir + `\rules.d`
+	st := env.StyleOf(l.Env.OS())
+	dir = st.Join(dir, "rules.d")
 	if _, err := os.Stat(dir); err != nil {
 		return nil
 	}
@@ -319,7 +359,7 @@ func (l Loader) LoadUser(p *Pack) []error {
 	sort.Strings(names)
 	var errs []error
 	for _, n := range names {
-		data, err := os.ReadFile(dir + `\` + n)
+		data, err := os.ReadFile(st.Join(dir, n))
 		if err != nil {
 			errs = append(errs, fmt.Errorf("rules: %s: %w", n, err))
 			continue
@@ -336,7 +376,51 @@ func (l Loader) LoadUser(p *Pack) []error {
 	return errs
 }
 
-func (l Loader) checkRule(r *Rule) error {
+// checkCtx has, for each system, the environment, the guard and the path style that the checks use. The system
+// of the loader uses the environment and the guard of the loader. Another system uses a sample environment
+// (env.NewFakeOS), so a test on one host checks the paths of the other systems.
+type checkCtx struct {
+	l     Loader
+	cache map[env.OS]*sysCheck
+}
+
+type sysCheck struct {
+	os    env.OS
+	env   env.Env
+	guard *protect.Guard
+	st    env.Style
+}
+
+func newCheckCtx(l Loader) *checkCtx { return &checkCtx{l: l, cache: map[env.OS]*sysCheck{}} }
+
+// sample is the root of the sample environment of a system. A path of Windows needs a drive.
+func sampleRoot(os env.OS) string {
+	if os == env.Windows {
+		return "C:"
+	}
+	return ""
+}
+
+func (c *checkCtx) system(os env.OS) *sysCheck {
+	if s, ok := c.cache[os]; ok {
+		return s
+	}
+	s := &sysCheck{os: os, st: env.StyleOf(os)}
+	if os == c.l.Env.OS() {
+		s.env, s.guard = c.l.Env, c.l.Guard
+	} else {
+		f := env.NewFakeOS(os, sampleRoot(os))
+		s.env, s.guard = f, protect.New(f)
+	}
+	c.cache[os] = s
+	return s
+}
+
+// checkRule checks a rule for each system that it names. embedded is true for the embedded pack: it must use
+// the map of systems for paths. When the check passes, the rule has the paths, the process names and the source
+// of the system of the environment.
+func (l Loader) checkRule(cx *checkCtx, r *Rule, embedded bool) error {
+	host := l.Env.OS()
 	if !idPattern.MatchString(r.ID) {
 		return errors.New("the id must have lower case letters, digits and dashes")
 	}
@@ -355,7 +439,19 @@ func (l Loader) checkRule(r *Rule) error {
 	if r.MinAgeDays < 0 {
 		return errors.New("min_age_days is negative")
 	}
-	if len(r.Paths) == 0 {
+	if embedded && r.PathSpec.HasPlain {
+		return errors.New("paths of the embedded pack must name the systems (windows, darwin, linux or unix)")
+	}
+	for _, c := range []struct {
+		key string
+		err error
+	}{{"paths", r.PathSpec.Conflict()}, {"running", r.RunningSpec.Conflict()}, {"source", r.SourceSpec.Conflict()}} {
+		if c.err != nil {
+			return fmt.Errorf("%s: %w", c.key, c.err)
+		}
+	}
+	active := r.ruleSystems(host)
+	if len(active) == 0 {
 		return errors.New("a rule needs at least one path")
 	}
 	for _, n := range r.Proof {
@@ -363,25 +459,39 @@ func (l Loader) checkRule(r *Rule) error {
 			return fmt.Errorf("proof %q is not a plain name or a name with wildcards", n)
 		}
 	}
-	r.Patterns = r.Patterns[:0]
-	for _, raw := range r.Paths {
-		pat, err := l.expand(raw)
-		if err != nil {
-			return fmt.Errorf("path %q: %w", raw, err)
+	r.Paths, r.Running, r.Source, r.Patterns = nil, nil, "", nil
+	for _, os := range active {
+		sc := cx.system(os)
+		raw := r.pathsFor(os, host)
+		var pats []string
+		for _, one := range raw {
+			if os != env.Windows && strings.Contains(one, `\`) {
+				return fmt.Errorf("system %s: path %q: a path of this system must not have a backslash", os, one)
+			}
+			pat, err := expand(sc.env, one)
+			if err != nil {
+				return fmt.Errorf("system %s: path %q: %w", os, one, err)
+			}
+			if err := checkPattern(sc, pat, r.Group == "safe"); err != nil {
+				return fmt.Errorf("system %s: path %q: %w", os, one, err)
+			}
+			pats = append(pats, pat)
 		}
-		if err := l.checkPattern(pat, r.Group == "safe"); err != nil {
-			return fmt.Errorf("path %q: %w", raw, err)
+		if os == host {
+			r.Paths = append([]string{}, raw...)
+			r.Patterns = pats
+			r.Running = append([]string{}, r.runningFor(os)...)
+			r.Source = r.sourceFor(os)
 		}
-		r.Patterns = append(r.Patterns, pat)
 	}
 	return nil
 }
 
-// expand replaces %VARIABLES% in a path.
-func (l Loader) expand(raw string) (string, error) {
+// expand replaces %VARIABLES% in a path. The value of a variable comes from Env.Var.
+func expand(e env.Env, raw string) (string, error) {
 	var bad string
 	out := varPattern.ReplaceAllStringFunc(raw, func(m string) string {
-		v := l.Env.Getenv(m[1 : len(m)-1])
+		v := e.Var(m[1 : len(m)-1])
 		if v == "" {
 			bad = m
 		}
@@ -396,15 +506,16 @@ func (l Loader) expand(raw string) (string, error) {
 	return out, nil
 }
 
-// checkPattern checks an expanded path pattern.
-func (l Loader) checkPattern(pat string, safe bool) error {
-	if !env.IsAbs(pat) {
+// checkPattern checks an expanded path pattern with the style and the guard of one system.
+func checkPattern(sc *sysCheck, pat string, safe bool) error {
+	st := sc.st
+	if !st.IsAbs(pat) {
 		return errors.New("the path is not absolute")
 	}
 	if strings.Contains(pat, "**") {
 		return errors.New("** is not allowed")
 	}
-	segs := env.Segments(pat)
+	segs := st.Segments(pat)
 	if len(segs) == 0 {
 		return errors.New("the path is a drive root")
 	}
@@ -414,23 +525,23 @@ func (l Loader) checkPattern(pat string, safe bool) error {
 		}
 	}
 	// Check the pattern with a plain name in the place of each wildcard segment.
-	probe := filepath.VolumeName(env.Short(pat))
+	probe := st.Volume(pat)
 	for _, s := range segs {
 		if env.HasWild(s) {
 			s = "x"
 		}
-		probe += `\` + s
+		probe += st.Sep() + s
 	}
-	if r := l.Guard.Check(probe, protect.FromRule, protect.Content{}); r.Protected {
+	if r := sc.guard.Check(probe, protect.FromRule, protect.Content{}); r.Protected {
 		return fmt.Errorf("the path is Protected (%s)", r.Why)
 	}
-	if safe && l.Guard.ReviewOnly(probe) {
+	if safe && sc.guard.ReviewOnly(probe) {
 		return errors.New("the path can be offered only as review, so the group cannot be safe")
 	}
 	return nil
 }
 
-func (l Loader) checkProject(d *Project) error {
+func (l Loader) checkProject(cx *checkCtx, d *Project) error {
 	if !idPattern.MatchString(d.ID) {
 		return errors.New("the id must have lower case letters, digits and dashes")
 	}
@@ -461,10 +572,15 @@ func (l Loader) checkProject(d *Project) error {
 			return fmt.Errorf("%q is not a plain name or a name with wildcards", n)
 		}
 	}
-	for _, n := range append(append([]string{}, d.Dirs...), d.Deep...) {
-		probe := l.Env.Folder(env.Home) + `\x\` + strings.ReplaceAll(strings.ReplaceAll(n, "*", "x"), "?", "x")
-		if r := l.Guard.Check(probe, protect.FromProject, protect.Content{}); r.Protected {
-			return fmt.Errorf("the folder name %q is Protected (%s)", n, r.Why)
+	// The detectors are the same on the three systems, so each system checks the folder names.
+	for _, os := range systems {
+		sc := cx.system(os)
+		for _, n := range append(append([]string{}, d.Dirs...), d.Deep...) {
+			name := strings.ReplaceAll(strings.ReplaceAll(n, "*", "x"), "?", "x")
+			probe := sc.st.Join(sc.st.Join(sc.env.Folder(env.Home), "x"), name)
+			if r := sc.guard.Check(probe, protect.FromProject, protect.Content{}); r.Protected {
+				return fmt.Errorf("system %s: the folder name %q is Protected (%s)", os, n, r.Why)
+			}
 		}
 	}
 	return nil

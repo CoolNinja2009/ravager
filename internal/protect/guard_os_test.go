@@ -197,3 +197,98 @@ func TestTrashNames(t *testing.T) {
 		}
 	}
 }
+
+// darwinWithTmpdir makes a fake macOS environment with a TMPDIR that the test chooses.
+func darwinWithTmpdir(tmpdir string) *env.Fake {
+	f := env.NewFakeOS(env.Darwin, "")
+	f.Vars["TMPDIR"] = tmpdir
+	l := env.LayoutFor(env.Darwin, env.Inputs{Getenv: f.Getenv, UserDirs: f.UserDirs})
+	f.KnownFolders, f.Sets, f.RuleVars = l.Folders, l.Sets, l.Vars
+	return f
+}
+
+func TestDarwinTmpdirOutsideSystemTempFoldersKeepsProtection(t *testing.T) {
+	// A wrong TMPDIR must not take the system protection from a system folder.
+	g := New(darwinWithTmpdir("/usr"))
+	runCases(t, g, []osCase{
+		{"usr entry", "/usr/x", FromRule, WhySystem},
+		{"usr local", "/usr/local/x", FromRule, WhySystem},
+	})
+	// TMPDIR is allowed below /var/folders and below /private/var/folders.
+	for _, tmp := range []string{"/var/folders/zz/T", "/private/var/folders/zz/T"} {
+		g = New(darwinWithTmpdir(tmp))
+		runCases(t, g, []osCase{
+			{"temp entry " + tmp, tmp + "/x", FromRule, ""},
+			{"private tmp entry", "/private/tmp/x", FromRule, ""},
+			{"private db", "/private/var/db/x", FromRule, WhySystem},
+		})
+	}
+	// TMPDIR that is /var/folders itself is not an exception.
+	g = New(darwinWithTmpdir("/private/var/folders"))
+	runCases(t, g, []osCase{{"folders entry", "/private/var/folders/x", FromRule, WhySystem}})
+}
+
+// Each entry that step P5 added to the folder sets is Protected, with all that it holds. The entries come from
+// docs/research-macos.md and docs/research-linux.md (section 8 and the entries for internal/protect).
+func TestGuardNewProtectedEntriesDarwin(t *testing.T) {
+	f := env.NewFakeOS(env.Darwin, "")
+	g := New(f)
+	h := f.Folder(env.Home)
+	app := h + "/Library/Application Support"
+	var cases []osCase
+	for _, p := range []string{"/var/log/x", "/var/folders/zz/C/x", "/etc/hosts", h + "/.cargo/bin/cargo", h + "/go/bin/tool",
+		h + "/.local/share/uv/python/x", h + "/.local/share/uv/tools/x"} {
+		cases = append(cases, osCase{"system " + p, p, FromRule, WhySystem})
+	}
+	for _, p := range []string{h + "/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw",
+		h + "/Library/Group Containers/g/x", h + "/Library/Caches/com.apple.Safari/x", h + "/Library/Preferences/pnpm/auth.ini",
+		app + "/Google/Chrome/Default/Cookies", app + "/Google/Chrome Beta/x", app + "/Google/Chrome Dev/x",
+		app + "/Google/Chrome Canary/x", app + "/Chromium/x", app + "/Microsoft Edge/x", app + "/BraveSoftware/x",
+		app + "/Vivaldi/x", app + "/Firefox/Profiles/x", app + "/Code/User/settings.json", app + "/JetBrains/IntelliJIdea2025.1/x",
+		app + "/Claude/x", app + "/Cursor/x", h + "/.vscode/extensions/x", h + "/.vscode-shared/x", h + "/.docker/config.json"} {
+		cases = append(cases, osCase{"private " + p, p, FromRule, WhySecret})
+	}
+	cases = append(cases,
+		osCase{"tmp itself", "/tmp", FromRule, WhyRoot},
+		osCase{"tmp entry", "/tmp/x", FromRule, ""},
+		osCase{"cargo parent", h + "/.cargo", FromRule, WhyContains},
+		osCase{"cargo registry", h + "/.cargo/registry/src", FromRule, ""},
+		osCase{"go module cache", h + "/go/pkg/mod", FromRule, ""},
+		osCase{"application support of code", app + "/Code", FromRule, WhyContains},
+		osCase{"code cache", app + "/Code/Cache", FromRule, ""},
+		osCase{"temp folder is still allowed", f.Folder(env.Temp) + "/x", FromRule, ""},
+	)
+	runCases(t, g, cases)
+}
+
+func TestGuardNewProtectedEntriesLinux(t *testing.T) {
+	f := env.NewFakeOS(env.Linux, "")
+	g := New(f)
+	h := f.Folder(env.Home)
+	var cases []osCase
+	for _, p := range []string{h + "/.cargo/bin/cargo", h + "/go/bin/tool", h + "/.local/share/uv/python/x",
+		h + "/.local/share/uv/tools/x", h + "/.local/share/pypoetry/x"} {
+		cases = append(cases, osCase{"system " + p, p, FromRule, WhySystem})
+	}
+	for _, p := range []string{h + "/.config/google-chrome/Default/Cookies", h + "/.config/google-chrome-beta/x",
+		h + "/.config/google-chrome-unstable/x", h + "/.config/google-chrome-canary/x", h + "/.config/google-chrome-for-testing/x",
+		h + "/.config/chromium/x", h + "/.config/microsoft-edge/x", h + "/.config/BraveSoftware/x", h + "/.config/vivaldi/x",
+		h + "/.config/Code/User/settings.json", h + "/.config/JetBrains/IntelliJIdea2025.1/x", h + "/.config/Cursor/x",
+		h + "/.config/pypoetry/auth.toml", h + "/.config/containers/storage.conf", h + "/.config/docker/x",
+		h + "/.config/gcloud/x", h + "/.local/share/JetBrains/x", h + "/.local/share/akonadi/x",
+		h + "/.local/share/docker/x", h + "/.local/share/gnome-boxes/images/x", h + "/.local/share/libvirt/images/x",
+		h + "/.local/share/Steam/steamapps/common/x", h + "/.vscode/extensions/x", h + "/.vscode-shared/x",
+		h + "/.docker/config.json", h + "/.wine/drive_c/x", h + "/.steam/x"} {
+		cases = append(cases, osCase{"private " + p, p, FromRule, WhySecret})
+	}
+	cases = append(cases,
+		osCase{"cargo parent", h + "/.cargo", FromRule, WhyContains},
+		osCase{"cargo registry", h + "/.cargo/registry/src", FromRule, ""},
+		osCase{"go module cache", h + "/go/pkg/mod", FromRule, ""},
+		osCase{"chrome cache tree", h + "/.cache/google-chrome/Default/Cache", FromRule, ""},
+		osCase{"code cache", h + "/.config/Code/Cache", FromRule, ""},
+		osCase{"uv cache", h + "/.cache/uv", FromRule, ""},
+		osCase{"nuget cache", h + "/.local/share/NuGet/v3-cache", FromRule, ""},
+	)
+	runCases(t, g, cases)
+}
