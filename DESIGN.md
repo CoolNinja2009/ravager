@@ -1,20 +1,27 @@
 # Ravager design
 
-Status: version 1 of the design (2026-12-18). The owner made the decisions that have the mark "(owner)".
+Status: version 2 of the design (2026-12-19). Version 1 (2026-12-18) was for Windows only. Version 2 adds
+macOS and Linux (section 13). The owner made the decisions that have the mark "(owner)".
 
 Ravager is a command-line tool that finds disk space that the user can get back. It gives a reason for each
 item. It is one program file. It has no UI: Conqueror (the file manager in `..\Conqueror`) builds a UI over
 it. The requirements came from `..\Conqueror\docs\plans\m16-cleaner.md`.
 
+Sections 2 to 10 describe the tool with the names and the paths of Windows. Section 13 gives the design for the
+three systems, and tells what is different on macOS and Linux. Where section 13 and an older section disagree,
+section 13 is correct.
+
 ## 1. Decisions
 
 - Ravager is a command-line tool only, shipped as one program file (owner).
+- Ravager works on Windows, macOS and Linux, from the start (owner, 2026-12-19). See section 13.
 - The language is Go (owner). The training tools are in Python and are not shipped.
 - The ranker is a hybrid: a small neural network and a tree model (owner).
 - The program has no large runtime. It has its own inference code. The rule pack and the models are inside the
   program file (`go:embed`).
 - The models only sort and explain. Only a rule or a detector can put an item in the Safe group.
-- Ravager never deletes permanently. The `clean` command moves items to the Recycle Bin.
+- Ravager never deletes permanently. The `clean` command moves items to the Recycle Bin (Windows) or to the
+  Trash (macOS and Linux).
 - Ravager reads file names, sizes, dates and attributes only. It never reads file contents, with one
   exception: the marker files of projects (for example `package.json`) can be checked for existence only.
 - Ravager sends nothing off the device. It has no network code.
@@ -119,8 +126,11 @@ Rules for the code:
   through the interface `recycle.Bin`.
 - All access to the environment goes through `internal/env`. No package calls `os.Getenv` or `os.UserHomeDir`
   directly. Thus a test can give a fake profile, and no test scans the real profile of the developer.
-- Windows-only code is in files with the suffix `_windows.go`. Each has a `_other.go` file that compiles on
-  other systems, so a macOS port needs no change in the callers.
+- Code for one system is in files with the suffix `_windows.go`, `_darwin.go` or `_linux.go`. Code that macOS
+  and Linux share is in `_unix.go` files (`//go:build darwin || linux`). The files of one function have the
+  same signatures, so the callers have no system-specific code. There are no `_other.go` files: the build fails
+  on a fourth system. Data for a system (folders, lists of names) is in files without a build tag, so the tests
+  on one system check the data of all three (section 13).
 - Dependencies: the Go standard library, `golang.org/x/sys` and one YAML library (`gopkg.in/yaml.v3`). Ask the
   owner before you add another dependency.
 
@@ -647,6 +657,15 @@ candidate.
 | 3 | The research note becomes rules: shader, app, browser, package manager and AI tool locations | normal. Done (2026-12-18) |
 | 4 | 4a: phase 2 sizes (hard links, allocated size, last access), `blocked_by`, the scan scope (`--all-drives`). 4b: installed apps, orphans, staleness | hard. Done (4a and 4b, 2026-12-18) |
 | 5 | `clean` with the Recycle Bin, the re-checks and the junction test | hard. Done (2026-12-18) |
+| P1 | The three systems (section 13), part 1: the path styles, the layout of each system (known folders, folder sets, rule variables), the real and the fake environment of each system, `Canonical` | hard |
+| P2 | Part 2: the callers use the styles and the sets (`protect`, `rules`, `engine`, `apps`, `scan` helpers). No literal `\` outside Windows files. The tests use neutral paths. The results on Windows do not change | normal |
+| P3 | Part 3: the pack format for the three systems (`paths`, `running` and `source` for each system), the check of each system's section on each host, the pack of Windows in the new form | normal |
+| P4 | Part 4: the research notes `docs/research-macos.md` and `docs/research-linux.md` | normal (documents) |
+| P5 | Part 5: the rules, the skip lists and the installer names of macOS and Linux, from the research notes | normal |
+| P6 | Part 6: the readers of macOS and Linux (exact reader, mount points, access time for each volume, online-only files, final path, hard links from the listing) | hard |
+| P7 | Part 7: the Trash of Linux and macOS (`internal/recycle/trash`), the barriers, the mover without a hold link, `bin_path`, the bans of `archtest` | hard |
+| P8 | Part 8: the installed apps and the processes of macOS and Linux, the orphan places of each system | normal |
+| P9 | Part 9: the fixture maker and the tests of each system, the cross-build check, the workflow file, the documents | normal |
 | 6 | `train/`: the label generator, the network, the trees, the export. Go inference and the parity test | hard |
 | 7 | `feedback`, the exclusion list, the feedback inputs | normal |
 | 8 | Conqueror: `clean.c` and `ui_clean.c` (in the Conqueror repository) | normal |
@@ -673,3 +692,446 @@ step that must do it.
 | 9 | **Small items from the review of step 3.** (a) `hasProof` in `internal/engine` calls `scan.ReadDir` directly. It must use the `ReadDir` of the engine, so a test with a fake reader also controls the proof. (b) The process names in `running` are not confirmed. Check each name against a real process before `blocked_by` uses it. (c) The marker `*.vcxproj` of `dotnet-project` is not in the table of kondo. Confirm that a C++ project puts its output in `bin` and `obj`, or remove the marker. Done in 4a: (a) `hasProof` and `findHit` use the reader of the engine. (b) The names were compared with a process list of a real PC (`docs/checks.md`, section "Process names"). (c) The marker `*.vcxproj` was removed | 4 (done 2026-12-18) |
 | 10 | **Open after step 4.** (a) Orphans in `%PROGRAMDATA%`: a clean there needs administrator rights, so the orphan detector does not look there. (b) Cloud folders: the walk does not enter OneDrive placeholder folders (item 8). (c) Old logs and the folders of Windows Error Reporting (`%LOCALAPPDATA%\Microsoft\Windows\WER`, `%PROGRAMDATA%\Microsoft\Windows\WER`) have no rule yet. (d) The orphan detector sees the registry that the process sees. A process in a sandbox with a private copy of HKCU can miss the apps that are installed for the user only, and report false orphans | open |
 | 11 | **Open after step 5.** (a) No test could make a volume without a Recycle Bin (no removable or network drive, no administrator rights). The barrier `not_fixed_drive` and `no_recycle_bin` are tested with the fake bin only. (b) The `$I` format is not documented. If Windows changes it, the after-check fails and the run stops (safe, but clean does not work). (c) The capacity of the bin when the BitBucket key is missing is not known, so clean keeps all items of that volume (`bin_unknown`). The same applies when `SHQueryRecycleBinW` fails. (g) A file system without hard links (for example FAT32 on a fixed drive) keeps all file items (`no_hold_link`). Folders do not get a hold link: the sink protects them. (h) A clean frees no disk space until the owner empties the bin. A host must tell the user this. (d) For a folder that the bin cannot take, the experiments saw the refused delete at the first child. If Windows deletes a child before it announces a refused one, the partial-move check stops the run, but that child is lost. (e) A move of a folder with 100,000 files takes about 25 s and the run has no progress line. (f) 8.3 short names in a path give `reparse` (the final path is the long name) | open |
+
+## 13. The three systems (design, 2026-12-19)
+
+Ravager works on Windows, macOS and Linux (owner). The Go names of the systems are `windows`, `darwin` and
+`linux`. The processors are `amd64` and `arm64`. This section is the design. Section 11 has the steps P1 to P9.
+Section 13.13 tells what is built and what is tested.
+
+### 13.1 Decisions
+
+- One source tree and one behaviour. The engine, the rules, the output and the safety rules are the same on the
+  three systems. Only the platform layer differs.
+- No cgo, and no new dependency. The system calls of macOS and Linux come from `golang.org/x/sys/unix`, which is a
+  part of `golang.org/x/sys`. A build for another system from Windows thus needs no C compiler.
+- Windows does not change: the same paths, the same `id` values, the same lines. New fields and new codes are
+  additions.
+- A link is never followed, on any system. On macOS and Linux a link is a symbolic link. A mount point below a
+  scanned folder is never entered (section 13.6).
+- The move to the Trash is one `rename` system call inside one file system. Ravager never copies an item to
+  another file system and never deletes the original. If the rename is not possible, the item stays.
+- Each fact about macOS or Linux in the rule pack has a primary source (`docs/research-macos.md`,
+  `docs/research-linux.md`). No text comes from BleachBit, winapp2.ini or another cleaner.
+- No macOS or Linux PC is available for this work (2026-12-19). Thus the design puts as much logic as possible
+  in code without a build tag, where the tests on Windows can run it. Section 13.13 lists what no test ran.
+
+### 13.2 The platform layer
+
+| Package | Files for each system | What they give |
+|---|---|---|
+| `internal/env` | `real_windows.go`, `real_darwin.go`, `real_linux.go` | The inputs of the layout (known folders of Windows, `user-dirs.dirs`, the fixed drives), `Canonical` |
+| `internal/env` | `style.go`, `layout.go` (no build tag) | The path style and the folder layout of each system, as pure functions |
+| `internal/scan` | `attr_windows.go`, `attr_unix.go`, `exact_windows.go`, `exact_unix.go`, `exact_linux.go`, `exact_darwin.go`, `final_windows.go`, `final_linux.go`, `final_darwin.go`, `volume_*.go` | The fast reader data, the exact reader, the mount points, the access time for each volume, the final path |
+| `internal/apps` | `procs_windows.go`, `procs_linux.go`, `procs_darwin.go`, `sources_windows.go`, `sources_linux.go`, `sources_darwin.go` | The processes that run, and the raw data of the installed apps |
+| `internal/apps` | `plist.go`, `desktop.go`, `dpkg.go` (no build tag) | The readers of `Info.plist`, `.desktop` files and package lists, as pure functions |
+| `internal/recycle/shell` | `*_windows.go` | The Recycle Bin of Windows (no change) |
+| `internal/recycle/trash` | `trash_unix.go`, `trash_linux.go`, `trash_darwin.go`, `info.go` (no build tag) | The Trash of Linux and macOS. `info.go` has the `.trashinfo` format, the names and the choice of the trash folder |
+| `cmd/ravager` | `bin_windows.go`, `bin_unix.go` | The choice of the real bin |
+| `tools/mkfixture/fixture` | `alloc_windows.go`, `alloc_unix.go`, `times_windows.go`, `times_unix.go`, `link_windows.go`, `link_unix.go` | The allocated size, the creation time and the link of the fixture |
+
+The engine, `rules`, `detect`, `protect`, `rank` and `out` have no build tag and no system-specific code. They
+get the differences as data from `internal/env` (the style, the folders, the sets) and through the functions of
+the table above.
+
+### 13.3 Paths
+
+**The style.** `env.Style` is the path style of one system. `env.StyleOf(os)` gives it, and `env.Host` is the
+system of the program. A style has pure functions: `Sep`, `Clean`, `IsAbs`, `Volume`, `Segments`, `Join`, `Base`,
+`Dir`, `Key`, `Within`, `Strictly`, `IsRoot` and `MatchName`. The styles of macOS and Linux use the package
+`path`, so they give the same answers on each host. The style of Windows uses `path/filepath` on a Windows host
+(no change of behaviour). On another host it uses a small portable version (a drive letter or a UNC prefix, the
+separators `\` and `/`), which the pack check and the tests use. The package functions `env.Key`, `env.Within`
+and the others are the functions of the host style. `protect` and `rules` take the style from the environment
+(`Env.OS()`), so a test on Windows can check a pack and a Protected list with paths of Linux.
+
+| Rule | Windows | macOS | Linux |
+|---|---|---|---|
+| Separator | `\` (and `/` is accepted) | `/` | `/` |
+| Root | a drive root or a share (`C:\`) | `/` | `/` |
+| `\\?\` prefix (`Long`, `Short`) | yes | no: both functions return the path | no |
+| `Key` (the form that code compares) | cleaned, lower case | cleaned, lower case | cleaned, the case stays |
+| Names of rules and detectors (`env.MatchName`) | case not important | case not important | exact case |
+| Protective lists (`env.MatchFold`: secret names, Protected names, skip names) | case not important | case not important | case not important |
+| A `\` in a name | not possible | a normal character | a normal character |
+
+- **Case.** Linux is case-sensitive: `Cache` and `cache` are two folders, so a rule must match the exact name.
+  macOS is usually not case-sensitive, and Ravager treats each macOS volume as not case-sensitive. A protective
+  list ignores the case on each system, because that can only protect more.
+- **The id.** `id` is "c" and the first 12 hex digits of the SHA-256 of `Key(path)`, as on Windows. Thus the id of
+  a Linux path depends on the case, and the id of a macOS path does not.
+- **Unicode.** Ravager does not change the Unicode form of a name. A path with another Unicode form of the same
+  text is another key. The clean compares the final path of the open item with the path (step 4 of section 8),
+  so such a path is kept with `reparse`.
+- **Canonical folders.** On macOS and Linux the real environment resolves the symbolic links of each known
+  folder one time at the start (for example `/tmp` is `/private/tmp` on macOS, and `/home` can be a link). The
+  scanner follows no link after that. `env.Canonical` makes a path that the user types absolute and resolves
+  the links of its parents. The last name stays as typed: if it is a link, the scan reports it with `reparse`
+  and does not enter it. On Windows `Canonical` only makes the path absolute and clean (no change).
+- **Length.** macOS has a path limit of 1,024 bytes and Linux of 4,096 bytes for one system call. A folder below
+  that limit that the reader cannot open gives a `skipped` line with `error`, and its candidate gets
+  `unread_part` (group `review`). The move to the Trash renames only the top folder, so a deep tree is not a
+  problem for the clean (on Windows it is: section 12, item 7).
+
+### 13.4 The folders of each system
+
+`env.LayoutFor(os, inputs)` is a pure function. The inputs are the variables of the process, the text of
+`user-dirs.dirs` (Linux), the known folders that Windows gives, and a root prefix for tests. The result has three
+parts: the known folders, the folder sets, and the variables that a rule path can use. The real environment
+calls it one time. The fake environment calls it with fake variables, so a fixture has the same layout as a real
+profile of the host system. `env.NewFakeOS(os, root)` makes the fake environment of another system for tests of
+pure logic.
+
+**Known folders** (`Env.Folder`). A folder that a system does not have is an empty text.
+
+| Known | Windows | macOS | Linux |
+|---|---|---|---|
+| `home` | the profile folder | `$HOME` | `$HOME` |
+| `desktop`, `documents`, `pictures`, `music`, `videos` | the known folders of Windows | `~/Desktop`, `~/Documents`, `~/Pictures`, `~/Music`, `~/Movies` | `XDG_DESKTOP_DIR`, `XDG_DOCUMENTS_DIR`, `XDG_PICTURES_DIR`, `XDG_MUSIC_DIR`, `XDG_VIDEOS_DIR` of `user-dirs.dirs` |
+| `downloads` | the known folder | `~/Downloads` | `XDG_DOWNLOAD_DIR`, default `~/Downloads` |
+| `cache` | - | `~/Library/Caches` | `$XDG_CACHE_HOME`, default `~/.cache` |
+| `config` | - | `~/Library/Preferences` | `$XDG_CONFIG_HOME`, default `~/.config` |
+| `data` | - | `~/Library/Application Support` | `$XDG_DATA_HOME`, default `~/.local/share` |
+| `state` | - | - | `$XDG_STATE_HOME`, default `~/.local/state` |
+| `temp` | `%TEMP%` | `$TMPDIR`, default `/tmp` | `$TMPDIR`, default `/tmp` |
+| `datadir` (the data of Ravager) | `%LOCALAPPDATA%\Ravager` | `~/Library/Application Support/Ravager` | `$XDG_DATA_HOME/ravager` |
+| `localappdata`, `appdata`, `locallow`, `programdata`, `programfiles`, `programfilesx86`, `systemroot` | as in version 1 | - | - |
+
+Rules for Linux: an XDG variable with a relative path is not valid, and the default applies (the XDG Base
+Directory Specification). `user-dirs.dirs` is in the folder `config`. A line has the form
+`XDG_NAME_DIR="$HOME/path"` or `XDG_NAME_DIR="/path"`. A value that is the home folder itself means "not set":
+the folder is then an empty text, and it is not a folder of user work. A file that is missing gives the default
+of `downloads` only.
+
+**Folder sets** (`Env.Folders(set)`). The engine reads the sets. It has no folder name of a system.
+
+| Set | Use | Windows | macOS | Linux |
+|---|---|---|---|---|
+| `roots` | Protected themselves (`root`). Their entries can be candidates | home, `appdata`, `localappdata`, `programdata`, `downloads`, `locallow` | home, `~/Library`, `cache`, `data`, `config`, `~/Library/Logs`, `~/Library/Developer`, `~/Library/Containers`, `~/Library/Group Containers`, `~/Library/Saved Application State`, `downloads`, `temp`, `/private/tmp`, `/Volumes` | home, `cache`, `config`, `data`, `state`, `~/.local`, `~/.var`, `~/.var/app`, `~/snap`, `downloads`, `temp`, `/tmp`, `/var/tmp`, `/mnt`, `/media` |
+| `system` | Protected with all that they hold (`system`) | `systemroot`, `programfiles`, `programfilesx86` | `/System`, `/Library`, `/Applications`, `/usr`, `/bin`, `/sbin`, `/opt`, `/cores`, `/private`, `~/Applications`, `~/.Trash` | `/bin`, `/boot`, `/dev`, `/etc`, `/lib`, `/lib32`, `/lib64`, `/libx32`, `/opt`, `/proc`, `/root`, `/run`, `/sbin`, `/snap`, `/srv`, `/sys`, `/usr`, `/var`, `/nix`, `/gnu`, `/lost+found`, `~/.local/bin`, `~/.local/lib`, `data/flatpak`, `data/Trash` |
+| `allowed` | Exceptions inside a `system` folder: not Protected by that rule | - | `temp`, `/private/tmp` | `/var/tmp` |
+| `private` | The private data of the user. Protected with all that they hold (`secret`) | - | `~/Library/Keychains`, `~/Library/Mail`, `~/Library/Messages`, `~/Library/Safari`, `~/Library/Calendars`, `~/Library/Accounts`, `~/Library/Cookies`, `~/Library/Mobile Documents`, `~/Library/CloudStorage`, `data/MobileSync`, `data/AddressBook` | `data/keyrings`, `data/kwalletd`, `data/containers`, `~/.pki`, `~/.mozilla`, `~/.thunderbird` |
+| `user_work` | The work of the user (`user_work`) | Desktop, Documents, Pictures, Music, Videos | Desktop, Documents, Pictures, Music, Movies | the folders of `user-dirs.dirs` that are set: desktop, documents, pictures, music, videos, templates, public share |
+| `review_only` | Only `review` (section 3) | `%LOCALAPPDATA%\pypoetry\Cache\virtualenvs` | `cache/pypoetry/virtualenvs` | `cache/pypoetry/virtualenvs` |
+| `orphan` | The orphan detector reads their direct sub folders | `appdata`, `localappdata`, `locallow` | `data`, `cache`, `~/Library/Logs`, `~/Library/Saved Application State` | `config`, `data`, `cache`, `state`, `~/.var/app`, `~/snap` |
+| `apps` | Each sub folder, and each folder one level below, names an installed app | `programfiles`, `programfilesx86`, `%LOCALAPPDATA%\Programs` | `/Applications`, `/System/Applications`, `~/Applications`, and `Cellar` and `Caskroom` in `/opt/homebrew` and `/usr/local` | `/opt`, `/snap`, `/var/lib/flatpak/app`, `data/flatpak/app`, `~/Applications` |
+| `no_walk` | The project search without paths does not enter them | `appdata`, `localappdata`, `programfiles`, `programfilesx86`, `programdata`, `systemroot` | `~/Library`, `~/Applications`, and the set `system` | `cache`, `config`, `data`, `state`, `~/.local`, `~/.var`, `~/snap`, and the set `system` |
+
+Without paths, the project search also does not enter the folders of the home folder whose name starts with a
+dot (as on Windows). `--all-drives` adds the fixed drives: on Windows the drives of the type `DRIVE_FIXED`, on
+Linux the mount points of `/proc/self/mountinfo` whose source is a block device (`/dev/...`, not `squashfs`), on
+macOS the local volumes below `/Volumes` that are not read-only. Limit: on macOS the search does not find a
+project that is outside the home folder on the start volume (for example in `/Users/Shared`).
+
+**Rule variables** (`Env.Var`). A rule path names a variable as `%NAME%` on each system.
+
+| System | Variables |
+|---|---|
+| Windows | each variable of the process (as in version 1) |
+| macOS | `HOME`, `TMPDIR` |
+| Linux | `HOME`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `TMPDIR` |
+
+On macOS and Linux a variable has the value of the layout: the default applies when the process has no value,
+and the links are resolved. Another name has no value, and the loader refuses the path.
+
+### 13.5 The rule pack for the three systems
+
+A rule gives its paths for each system. The keys are `windows`, `darwin`, `linux` and `unix` (`unix` means
+`darwin` and `linux`).
+
+```yaml
+version: 2026.12.4
+rules:
+  - id: pip-cache
+    app: pip
+    category: pkgcache
+    group: safe
+    regenerable: true
+    packages: true
+    paths:
+      windows: ['%LOCALAPPDATA%\pip\Cache']
+      darwin: ['%HOME%/Library/Caches/pip']
+      linux: ['%XDG_CACHE_HOME%/pip']
+    source: https://pip.pypa.io/en/stable/topics/caching/
+    note: pip downloads the packages again when a project needs them.
+  - id: cargo-registry-src
+    app: Cargo
+    category: pkgcache
+    group: safe
+    regenerable: true
+    packages: true
+    paths:
+      windows: ['%USERPROFILE%\.cargo\registry\src']
+      unix: ['%HOME%/.cargo/registry/src']
+    running:
+      windows: [cargo.exe, rustc.exe]
+      unix: [cargo, rustc]
+    source: https://doc.rust-lang.org/cargo/guide/cargo-home.html
+```
+
+- `paths` is a map of systems to lists. The old form (a plain list) stays valid in a user file of `rules.d`: it
+  means the system that loads the file. The embedded pack must use the map.
+- `running` is a list (all systems) or a map of systems to lists. A process name of Windows keeps its `.exe`.
+- `source` is one text (all systems) or a map of systems to texts. In the embedded pack, each system that has a
+  path needs a source. A `test:<id>` source is a check on a real PC of that system. `docs/checks.md` gets the
+  column "system". No macOS or Linux PC was available, so the rules of these systems use `https` sources only.
+- A rule with no path for the system of the program is not active on that system. `rules` lists the active
+  rules, with the paths, the process names and the source of that system.
+- A path of `darwin`, `linux` or `unix` uses `/` and must not have a `\`. A path of `windows` is as in version 1.
+- **The check of each system on each host.** The loader checks the section of each system, not only the section
+  of the host. For the host it uses the real layout. For another system it uses a sample layout of that system
+  (`env.NewFakeOS`) and the style of that system. Each path must be absolute after the variables are expanded,
+  must have no `.`, `..` or `**`, must not be Protected by the guard of that system, and a `safe` rule must not
+  be on a review-only folder. A failure in the section of one system refuses the pack on each system. Thus
+  `go test` on Windows finds a wrong path of Linux or macOS.
+- Project detectors have no paths. They are the same on the three systems. New detectors for macOS (for example
+  Xcode) are in the same list.
+- The rule `temp-old` stays a rule of Windows. Linux and macOS clean their temporary folders themselves, and
+  `/tmp` holds the items of other users.
+- Common rules (one id, paths for each system): the caches of package managers and compilers, the browser and
+  Electron caches, and the data of AI tools. Rules of one system: the shader caches of Windows drivers and the
+  leftovers of Windows; on macOS the folders of Xcode, Homebrew and CocoaPods; on Linux the Mesa shader cache and
+  the thumbnail cache. The research notes decide each rule.
+
+### 13.6 The scanner on macOS and Linux
+
+The rules of section 5 stay: read the folder listing, open no file, enter no link, keep one record for each
+folder. An entry gets two new fields: `Mount` (the entry is the root of another file system) and `Links` (the
+number of hard links, from the listing).
+
+**The fast reader (phase 1).** `os.ReadDir` and `lstat` for each entry. A symbolic link is a link (`Reparse`).
+A socket, a pipe or a device is an entry of 0 bytes that the reader never opens. An entry whose device number
+is not the device number of its folder is a mount point.
+
+**The exact reader (phase 2).** It opens the folder only (`O_RDONLY | O_DIRECTORY | O_NOFOLLOW`), reads the
+names, and calls `fstatat` with `AT_SYMLINK_NOFOLLOW` for each name (on Linux `statx`). No file is opened.
+
+| Value | macOS | Linux |
+|---|---|---|
+| Allocated size | `st_blocks` x 512 | `stx_blocks` x 512 |
+| File ID (hard links) | `st_ino`. The tree is on one device, so the number is the key | `stx_ino` |
+| Number of links | `st_nlink`. The link check of `links: true` opens no file | `stx_nlink` |
+| Write time | `st_mtimespec` | `stx_mtime` |
+| Creation time | `st_birthtimespec` | `stx_btime` when the file system gives it. Else the change time (`stx_ctime`), which is never older than the creation |
+| Access time | See below | See below |
+| Link | `S_IFLNK` | `S_IFLNK` |
+| Mount point | the device number differs from the folder | `STATX_ATTR_MOUNT_ROOT` or another `stx_mnt_id` (kernel 5.8 and later), else the device number differs |
+| Online-only | the flag `SF_DATALESS` | no such flag: never set |
+
+- **No link in the path.** Where the system has it, the open of a folder refuses a symbolic link in each part
+  of the path: `openat2` with `RESOLVE_NO_SYMLINKS` on Linux (kernel 5.6 and later), `O_NOFOLLOW_ANY` on macOS.
+  When the system does not have the call (`ENOSYS`, `EINVAL`), the reader uses `O_NOFOLLOW`, which refuses a link
+  as the last part. A folder that is a link gives `ErrFolderReparse`, as on Windows.
+- **Mount points.** The walker does not enter a mount point below its start folder. It writes a `skipped` line
+  with `"why":"mount"`. This is expected and does not change the exit code. The reasons: the size is the size on
+  one volume, the hard link key is valid on one volume, and a tree with a mount point inside must not go to the
+  Trash (a later "empty the Trash" would delete the files of the other file system). A candidate with a mount
+  point inside has the reason `mount_inside` and the group `review`, and `clean` keeps it (`mount`). A candidate
+  that is a mount point itself is not a candidate (`explain` says `mount`). A mount point above the start folder
+  is not a problem. A Btrfs subvolume has another device number and counts as a mount point: this protects more.
+  On Windows a volume mount point is a reparse point (`reparse`), so `mount` never appears there.
+- **Online-only files (macOS).** A file with `SF_DATALESS` counts 0 bytes and is never opened. A folder with
+  `SF_DATALESS` is not entered (`reparse`), because a listing downloads its content.
+- **The access time.** `Env.LastAccessRecorded` is true on macOS and Linux, and the reader decides for each
+  volume. When the access time of a volume is not a sign of use, the reader gives the zero time, and the zero
+  time never counts. Linux: the mount options come from `/proc/self/mountinfo`. `noatime` gives the zero time.
+  `relatime` (the default) and `strictatime` are usable: with `relatime` the access time is at most one day
+  old when a file is read. macOS: the default of APFS updates the access time only when it is older than the
+  write time, so it is not a sign of use. The reader uses it only when the volume has `MNT_STRICTATIME` and not
+  `MNT_NOATIME` (`fstatfs`). The reader also reads the extended attribute `com.apple.lastuseddate#PS` of a
+  file (the time that the Finder opened it), and takes the newer of the two. Reading an extended attribute does
+  not open the file. The bulk-day rule of section 5 stays.
+- **The size.** `st_blocks` counts the blocks of a clone (APFS) or a reflink (Btrfs, XFS) for each file. Thus
+  the `size` of a folder with clones is larger than the space that a clean gives back. This is a limit of
+  version 1 (section 13.14).
+- **The final path** (step 4 of the clean). Linux: open with `O_PATH | O_NOFOLLOW`, then read the link
+  `/proc/self/fd/<n>`. Without `/proc`, compare with `filepath.EvalSymlinks`. macOS: open with
+  `O_EVTONLY | O_NOFOLLOW`, then `fcntl(F_GETPATH)`. The key of the result must be the key of the path.
+- The walker never enters `.Trash`, `.Trashes`, a folder `.Trash-<number>`, `lost+found`, `$Recycle.Bin` and
+  `System Volume Information`.
+
+### 13.7 The Trash on Linux and macOS
+
+The package `internal/recycle/trash` is the real bin of Linux and macOS. It implements `recycle.Bin`. The mover
+(`recycle.Mover`) and its checks stay. Changes in `internal/recycle`:
+
+- `Volume.NoLimit`: the bin has no capacity limit. `Check` then skips the size barriers. The Trash of Linux and
+  macOS has no limit that the move enforces. The rename needs no free space.
+- `Bin.Hold()`: tells if the mover must make a hold link for a file. The Recycle Bin of Windows needs it
+  (section 8). The Trash of Linux and macOS does not: one `rename` cannot delete a file.
+- `Receipt.BinPath` goes to the output: the `clean` line has the new field `bin_path` (the path of the item in
+  the bin or the Trash). A host or the user can restore an item with it.
+
+**The move, on both systems.**
+
+1. Read the item without following a link (`lstat`): its device number, its inode number and its type. A link is
+   refused.
+2. Find the trash folder of the volume of the item (below). When there is none: keep the item
+   (`no_recycle_bin`).
+3. Pick a free name in the trash folder.
+4. Rename the item into the trash folder with a call that never replaces an existing entry: `renameat2` with
+   `RENAME_NOREPLACE` on Linux, `renameatx_np` with `RENAME_EXCL` on macOS. When the file system does not have
+   the flag, check that the name is free, then use `renameat`. An error keeps the item (`move_failed`). The
+   error `EXDEV` (another file system) also keeps the item: there is no copy.
+5. The checks after the move (the mover): the original path does not exist, and `Record` finds the item in the
+   trash folder with the same device number and inode number. On Linux the `.trashinfo` file must also name the
+   original path. If a check fails, the run stops (`after_check`).
+
+**Barriers before the move** (`Volume` and `Check`): a trash folder exists or can be made on the volume of the
+item; it is a real folder (not a link) that the user owns; the item has no mount point inside and is not a mount
+point (`mount`, from the measure at clean time). There is no size barrier.
+
+**Linux: the FreeDesktop.org Trash specification.**
+
+- The home trash is `$XDG_DATA_HOME/Trash`, with the folders `files` and `info`. Ravager uses it for an item
+  on the same file system as that folder.
+- For an item on another file system, `$topdir` is its mount point. Ravager uses `$topdir/.Trash/$uid` when
+  `$topdir/.Trash` is a folder, is not a symbolic link and has the sticky bit. Else it uses
+  `$topdir/.Trash-$uid` and makes it when necessary (mode 0700). When neither is possible, the item is kept
+  (`no_recycle_bin`). Ravager never moves such an item to the home trash, because that is a copy and a delete.
+- Before the rename, Ravager makes `info/<name>.trashinfo` with exclusive creation (`O_EXCL`). This reserves the
+  name. When the name exists, it tries `<name>.2`, `<name>.3` and so on. The file has the lines `[Trash Info]`,
+  `Path=` and `DeletionDate=`. `Path` is the original path with percent-encoding: absolute in the home trash,
+  relative to `$topdir` in a trash of `$topdir`. `DeletionDate` is the local time as `YYYY-MM-DDThh:mm:ss`.
+- When the rename fails, Ravager removes the info file that it made (it is its own file) and keeps the item.
+- Ravager does not write the optional file `directorysizes`.
+- A desktop can remove old items of the Trash by itself (a setting of the user). That is not a part of the move.
+
+**macOS.**
+
+- The Trash of the home volume is `~/.Trash`. For an item on another volume it is `<volume>/.Trashes/<uid>`,
+  only when `<volume>/.Trashes` exists (the Finder makes it). Else the item is kept (`no_recycle_bin`).
+- When the name exists in the Trash, Ravager adds a number before the extension (`name 2.ext`).
+- **"Put Back" does not work for these items.** The Finder keeps the original place in its own data, and only
+  the Finder writes it. `NSFileManager` does not write it either, so cgo would not help. The user restores an
+  item by hand, with the path in `bin_path` or in the scan file. An option that asks the Finder to do the move
+  (through `osascript`) can give "Put Back", but then the Finder controls the move, macOS asks for a permission,
+  and the checks are weaker. It is not built (section 13.14).
+- **Privacy (TCC).** macOS can refuse a listing of `~/.Trash` to a program without Full Disk Access. Thus the
+  check after the move does not list the Trash. It keeps a descriptor of the item that was opened before the
+  move (`O_EVTONLY`), and after the move it reads the entry in the Trash by name. When macOS refuses that read,
+  it asks the system for the path of the descriptor (`F_GETPATH`), which must be the path in the Trash. When no
+  method confirms the place, the run stops.
+- macOS asks the user for consent when a program reads Desktop, Documents or Downloads. A folder that macOS
+  refuses gives a `skipped` line with `denied` (exit code 2). The README tells the user to give the terminal
+  Full Disk Access for a full scan.
+
+**Files in use.** On macOS and Linux a file that a process has open can be renamed. There is no `in_use`. Thus
+the process check (`blocked_by`) is the only protection against a clean of data that an app uses now.
+
+**Tests.** The Trash of both systems is a set of folders below the home folder. With a fake environment the
+trash folder is in the fixture, so the normal tests run the real code and never touch the Trash of the user.
+The case "another volume" needs a second file system, so the tests check only the pure choice of the folder
+with a fake mount table.
+
+### 13.8 Installed apps and processes
+
+The evidence list of section 5a stays. Each system fills it from its own sources. Ravager reads the metadata of
+installed apps (package lists, `.desktop` files, `Info.plist` of app bundles). This is data about programs, not
+content of the user. When in doubt, the app counts as installed.
+
+| Source | macOS | Linux |
+|---|---|---|
+| App folders (the set `apps`) | The bundles `*.app` in `/Applications`, `/System/Applications`, `~/Applications`, and one level below. The name without `.app` | The folder names in `/opt`, `/snap`, the Flatpak app folders, `~/Applications` |
+| Identifiers | `CFBundleIdentifier`, `CFBundleName` and `CFBundleExecutable` of `Contents/Info.plist` (XML or binary format, read by code of Ravager). The identifier and its parts between the dots | The Flatpak app ids and the snap names, and their parts |
+| Package lists | The file names in `/var/db/receipts` (package ids). The folder names in `Cellar` and `Caskroom` of Homebrew | dpkg: the file names `/var/lib/dpkg/info/*.list`. pacman: the folder names in `/var/lib/pacman/local`. rpm: the output of `rpm -qa --qf '%{NAME}\n'` when `rpm` is on PATH (read-only) |
+| Desktop entries | - | The files `*.desktop` in the `applications` folders of `$XDG_DATA_HOME` and `$XDG_DATA_DIRS`: the file name, and the keys `Name` and `Exec` |
+| Programs | The file names in the folders of `PATH` | The file names in the folders of `PATH` |
+| Processes | `sysctl kern.proc.all` (`unix.SysctlKinfoProcSlice`): the short name `p_comm`, and for the processes of the user the program path of `kern.procargs2`. A program in `X.app` also gives the name `X` | `/proc/<pid>/comm`, the first text of `/proc/<pid>/cmdline`, and the link `/proc/<pid>/exe` when the user can read it |
+
+- **`running` and `running_app`.** The rules of section 6 stay. A name of `running` matches a process with that
+  name. The case is not important on Windows and macOS, and it is important on Linux. On Linux `comm` has at most
+  15 characters: a name of the rule that is longer also matches a `comm` that is its first 15 characters.
+- **Orphan places** are the set `orphan`. The skip list of system folders has a list for each system
+  (`detect/builtin.go`, no build tag). On macOS a name that starts with `com.apple.` is a system folder.
+- **Installers.** The file extensions of `old-installer` for each system: Windows `.exe`, `.msi`, `.msix`,
+  `.msixbundle`, `.appx`; macOS `.dmg`, `.pkg`; Linux `.deb`, `.rpm`. An `.AppImage` file is the app itself, so
+  it is not an installer.
+
+### 13.9 Protected lists
+
+The Protected check of section 3 stays the last gate. The lists come from the folder sets (section 13.4) and
+from names.
+
+- From the sets: `roots`, `system` (without `allowed`), `private`, `user_work`, `review_only`, the data folder
+  of Ravager, and each folder that holds one of them.
+- Names at any depth, on each system (the case is not important): the names of section 3, and the new names
+  `Keychains`, `keyrings`, `kwalletd`, `.password-store`, `.pki` and `.netrc` (`secret`); a folder whose name
+  ends with `.vmwarevm`, `.pvm`, `.utm`, `.sparsebundle` or `.sparseimage` (`vm_disk`); a folder whose name ends
+  with `.photoslibrary`, `.musiclibrary`, `.tvlibrary`, `.imovielibrary` or `.fcpbundle` (`user_work`); the
+  trash folders `.Trash`, `.Trashes`, `.Trash-<number>` and `$Recycle.Bin` (`system`).
+- A mount point is never a candidate (section 13.6).
+- macOS privacy: the folders that need Full Disk Access (Mail, Messages, Safari and others) are in the set
+  `private`. Ravager never needs to read them.
+
+### 13.10 The output
+
+All changes are compatible additions to format version 1.
+
+- The `hello` line has the new field `os` (`windows`, `darwin` or `linux`).
+- `skipped`: the new why code `mount` (macOS and Linux).
+- `candidate`: the new reason `mount_inside`.
+- `clean`: the new field `bin_path`, and the new why code `mount`.
+- The text for people says "Recycle Bin" on Windows and "Trash" on macOS and Linux.
+- Paths have the separator of the system. An `id` is valid only on the system that made it.
+
+### 13.11 The fixture maker and the tests
+
+- `fixture.Build` makes the profile of the host system through the fake environment: `Users\u` with `AppData` on
+  Windows, `Users/u` with `Library` on macOS, `home/u` with the XDG folders on Linux. The fake system folders are
+  below the fixture root.
+- A seeded rule item gets its path from the rule pack (the path of the rule for the host system), so the fixture
+  follows the pack. Each system has its own seeds for the rules of one system. `expected.json` is made for the
+  host system.
+- The link of the junction test is a junction on Windows (`mklink /J`) and a symbolic link on macOS and Linux.
+  The test is the same: after `clean`, the file behind the link exists and is unchanged.
+- The seeds that stay on each system: hard links, names in other scripts, a deep path (more than 260 characters),
+  the Protected set, the git working tree, the items of the built-in detectors.
+- The creation time: Windows sets it. On macOS `utimes` with an old write time moves the birth time back. Linux
+  cannot set a birth time, so the tests of the Downloads detectors use a hook of the reader that the fixture
+  sets.
+- Tests of pure logic for another system (`env.NewFakeOS`): the layout of each system, the Protected lists of
+  each system, the check of the embedded pack for each system, the `.trashinfo` format, the choice of the trash
+  folder, the parsers of `Info.plist`, `.desktop` and `user-dirs.dirs`. These run on each host.
+- **The cross-build check.** `go run ./tools/crosscheck` runs `go build ./...` and `go vet ./...` for `windows`,
+  `darwin` and `linux`, each with `amd64` and `arm64`. `go vet` also compiles the tests of that system. This must
+  pass before each commit of a step of section 13.
+- **A workflow file** (`.github/workflows/test.yml`) runs build, vet and the tests on Windows, macOS and Linux
+  runners. It works only when the owner puts the repository on GitHub. The repository has no remote now.
+
+### 13.12 The sequence
+
+The steps P1 to P9 are in section 11. P1, P2 and P3 change the code of Windows and must keep each test green.
+P4 can run at the same time. P5 needs P3 and P4. P6, P7 and P8 need P2. P9 is last.
+
+### 13.13 What is tested, and what is not (2026-12-19)
+
+The development PC has Windows 11. It has no WSL, no Docker and no virtual machine, and no Mac is available.
+Thus, for macOS and Linux:
+
+- **Checked on this PC:** the code compiles and passes `go vet` for both systems and both processors. The pure
+  logic runs in the tests on Windows.
+- **Not run on a real system:** each file with the suffix `_darwin.go`, `_linux.go` or `_unix.go`, and each test
+  with these suffixes. This is the exact reader, the mount point check, the access time rules, the final path,
+  the move to the Trash and its checks, the process list, the readers of the installed apps, the fixture, and
+  the commands `scan`, `explain`, `rules` and `clean` as a whole.
+- **Not confirmed on a real system:** each path of macOS and Linux in the rule pack. Each has a primary source,
+  but no person looked at the folder on a real PC (there are no `test:` checks for these systems).
+
+Until a real run exists, treat macOS and Linux as not tested. The first run on each system must be the tests
+(`go test ./...`), then `scan` (read-only), then `clean` on a fixture folder only.
+
+### 13.14 Open items of the three systems
+
+| # | Item |
+|---|---|
+| 1 | No run on a real macOS or Linux system (section 13.13). The owner decides how: a PC, a virtual machine, WSL, or GitHub Actions |
+| 2 | macOS "Put Back" does not work for the items that Ravager moves. An option that uses the Finder is not built |
+| 3 | Clones (APFS) and reflinks (Btrfs, XFS) make `size` larger than the space that comes back |
+| 4 | macOS volumes that are case-sensitive are treated as not case-sensitive. A path that differs only in the Unicode form is another key |
+| 5 | On Linux a process of an Electron app can have the name `electron`, so `running_app` does not see it. An open file does not block a move on macOS and Linux |
+| 6 | The Trash of a second volume is not tested (it needs a second file system). On macOS it is used only when `.Trashes` exists |
+| 7 | `--all-drives` on macOS does not search the start volume outside the home folder |
+| 8 | rpm systems without the program `rpm`, and apps that are installed by hand outside the known places, give less evidence. The orphan detector can then report a folder of an installed app (group `review`) |
+| 9 | A path longer than the limit of the system (1,024 bytes on macOS) cannot be read: `unread_part` |
+| 10 | The orphan detector does not read `~/Library/Containers`, and it does not read the folders of the home folder that start with a dot |
