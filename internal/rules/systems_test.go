@@ -354,7 +354,7 @@ func TestEmbeddedPackLoadsOnEachSystem(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", os, err)
 		}
-		if p.Version != "2026.12.4" || len(p.Projects) < 20 {
+		if p.Version != "2026.12.5" || len(p.Projects) < 20 {
 			t.Errorf("%s: version %s projects %d", os, p.Version, len(p.Projects))
 		}
 		counts[os] = len(p.Rules)
@@ -364,12 +364,9 @@ func TestEmbeddedPackLoadsOnEachSystem(t *testing.T) {
 			}
 		}
 	}
-	// The pack of this step has rules for Windows only (the rules of the other systems come in step P5).
-	if counts[env.Windows] < 40 {
-		t.Errorf("windows has %d rules", counts[env.Windows])
-	}
-	if counts[env.Darwin] != 0 || counts[env.Linux] != 0 {
-		t.Errorf("rules on darwin %d, on linux %d", counts[env.Darwin], counts[env.Linux])
+	// The three systems have rules. The table in p5_test.go names the rules of each system.
+	if counts[env.Windows] < 40 || counts[env.Darwin] < 30 || counts[env.Linux] < 30 {
+		t.Errorf("rules on windows %d, on darwin %d, on linux %d", counts[env.Windows], counts[env.Darwin], counts[env.Linux])
 	}
 }
 

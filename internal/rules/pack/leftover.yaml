@@ -1,6 +1,6 @@
 # Files that the system or an app left, and that nothing uses.
 # Rules match folders only (see Expand in internal/rules/expand.go), so temp-old never names a loose file.
-version: 2026.12.4
+version: 2026.12.5
 rules:
   - id: crash-dumps
     app: Windows

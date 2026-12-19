@@ -3,7 +3,7 @@
 # A folder is a candidate only when it has the proof: a name that the Chromium cache formats have. A folder
 # with the same name from another kind of app is not a candidate.
 # Rules match folders only. A web storage folder (Local Storage, IndexedDB, Network, Service Worker) is never named here.
-version: 2026.12.4
+version: 2026.12.5
 rules:
   - id: electron-cache
     app: Electron app
@@ -175,3 +175,53 @@ rules:
     source:
       windows: test:chromium-profile-cache
     note: The browser makes the cache again. Pages load slower for a short time. Close the browser first.
+  - id: thumbnails
+    app: Thumbnails
+    category: appcache
+    group: safe
+    regenerable: true
+    paths:
+      linux:
+        - '%XDG_CACHE_HOME%/thumbnails/normal'
+        - '%XDG_CACHE_HOME%/thumbnails/large'
+        - '%XDG_CACHE_HOME%/thumbnails/x-large'
+        - '%XDG_CACHE_HOME%/thumbnails/xx-large'
+        - '%XDG_CACHE_HOME%/thumbnails/fail'
+    source:
+      linux: https://specifications.freedesktop.org/thumbnail/latest/delete.html
+    note: The file manager makes the thumbnails again when it needs them. The folder fail holds notes about files that failed.
+  - id: jetbrains-system
+    app: JetBrains
+    category: appcache
+    group: review
+    regenerable: true
+    paths:
+      darwin:
+        - '%HOME%/Library/Caches/JetBrains/*'
+      linux:
+        - '%HOME%/.cache/JetBrains/*'
+    source:
+      unix: https://www.jetbrains.com/help/idea/directories-used-by-the-ide-to-store-settings-caches-plugins-and-logs.html
+    note: Caches of one IDE version. The IDE makes the caches again. Check the folder first, because the IDE can keep other data here.
+  - id: flatpak-app-cache
+    app: Flatpak app
+    category: appcache
+    group: review
+    regenerable: false
+    paths:
+      linux:
+        - '%HOME%/.var/app/*/cache'
+    source:
+      linux: https://docs.flatpak.org/en/latest/sandbox-permissions.html
+    note: The cache folder of a Flatpak app. The app treats it as data that it does not need. Nothing checks the app. Close the app first.
+  - id: android-avd
+    app: Android emulator
+    category: appcache
+    group: review
+    regenerable: false
+    paths:
+      darwin:
+        - '%HOME%/.android/avd'
+    source:
+      darwin: https://developer.android.com/studio/command-line/variables
+    note: The virtual devices of the Android emulator, with their disk images. Nothing makes the state of a device again. Check each device first.

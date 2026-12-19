@@ -54,8 +54,17 @@ func (r *run) scanProjects(matched map[string]bool) {
 		addSpecial(k)
 	}
 	// The walk never enters a folder of the set system, with or without paths of the user. A path that the user
-	// types can name such a folder too. addSpecial ignores an empty path.
+	// types can name such a folder too. addSpecial ignores an empty path. A system folder that has a folder of
+	// the set allowed below it is a gate: the walk can enter it, but only the way to the allowed folders (see
+	// gateSkip).
+	st := env.StyleOf(e.Env.OS())
+	allowed := e.Env.Folders(env.SetAllowed)
+	var gates []string
 	for _, p := range e.Env.Folders(env.SetSystem) {
+		if hasAllowedBelow(st, p, allowed) {
+			gates = append(gates, p)
+			continue
+		}
 		addSpecial(p)
 	}
 	if defaultMode {
@@ -82,6 +91,14 @@ func (r *run) scanProjects(matched map[string]bool) {
 			dec.Skip = map[string]bool{}
 			for _, h := range hs {
 				dec.Skip[env.NameKey(h.Name)] = true
+			}
+		}
+		if skip := gateSkip(st, gates, allowed, d.Path, d.Entries); len(skip) > 0 {
+			if dec.Skip == nil {
+				dec.Skip = map[string]bool{}
+			}
+			for n := range skip {
+				dec.Skip[n] = true
 			}
 		}
 		k := env.Key(d.Path)
@@ -133,6 +150,65 @@ func (r *run) scanProjects(matched map[string]bool) {
 	}
 	close(work)
 	wg.Wait()
+}
+
+// hasAllowedBelow tells if a folder of the list allowed is strictly below the folder dir.
+func hasAllowedBelow(st env.Style, dir string, allowed []string) bool {
+	if dir == "" {
+		return false
+	}
+	for _, a := range allowed {
+		if a != "" && st.Strictly(a, dir) {
+			return true
+		}
+	}
+	return false
+}
+
+// gateSkip gives the names of the sub folders that the walk must not enter in the folder dir. It works for a
+// folder at or below a gate (a system folder that has an allowed folder below it). In such a folder, the walk
+// enters only the sub folders that are, or hold, an allowed folder. A folder at or below an allowed folder, and a
+// folder outside the gates, give an empty answer.
+func gateSkip(st env.Style, gates, allowed []string, dir string, entries []scan.Entry) map[string]bool {
+	if len(gates) == 0 || dir == "" {
+		return nil
+	}
+	inGate := false
+	for _, g := range gates {
+		if st.Within(dir, g) {
+			inGate = true
+			break
+		}
+	}
+	if !inGate {
+		return nil
+	}
+	for _, a := range allowed {
+		if a != "" && st.Within(dir, a) {
+			return nil
+		}
+	}
+	if !hasAllowedBelow(st, dir, allowed) {
+		return nil
+	}
+	skip := map[string]bool{}
+	for _, en := range entries {
+		if !en.Dir {
+			continue
+		}
+		child := st.Join(dir, en.Name)
+		keep := false
+		for _, a := range allowed {
+			if a != "" && st.Within(a, child) {
+				keep = true
+				break
+			}
+		}
+		if !keep {
+			skip[env.NameKey(en.Name)] = true
+		}
+	}
+	return skip
 }
 
 // projectRoots gives the roots of the project search when the user gave no path: the user profile folder,

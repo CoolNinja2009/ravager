@@ -113,19 +113,30 @@ func TestLayoutDarwin(t *testing.T) {
 		DataDir:   "/Users/u/Library/Application Support/Ravager",
 	})
 	system := []string{"/System", "/Library", "/Applications", "/usr", "/bin", "/sbin", "/opt", "/cores",
-		"/private", "/Users/u/Applications", "/Users/u/.Trash"}
+		"/private", "/Users/u/Applications", "/Users/u/.Trash", "/var", "/etc", "/Users/u/.cargo/bin", "/Users/u/go/bin",
+		"/Users/u/.local/share/uv"}
 	checkSets(t, l, map[Set][]string{
 		SetRoots: {"/Users/u", "/Users/u/Library", "/Users/u/Library/Caches", "/Users/u/Library/Application Support",
 			"/Users/u/Library/Preferences", "/Users/u/Library/Logs", "/Users/u/Library/Developer",
 			"/Users/u/Library/Containers", "/Users/u/Library/Group Containers",
 			"/Users/u/Library/Saved Application State", "/Users/u/Downloads", "/private/var/folders/zz/T",
-			"/private/tmp", "/Volumes"},
+			"/private/tmp", "/Volumes", "/tmp"},
 		SetSystem:  system,
 		SetAllowed: {"/private/var/folders/zz/T", "/private/tmp"},
 		SetPrivate: {"/Users/u/Library/Keychains", "/Users/u/Library/Mail", "/Users/u/Library/Messages",
 			"/Users/u/Library/Safari", "/Users/u/Library/Calendars", "/Users/u/Library/Accounts",
 			"/Users/u/Library/Cookies", "/Users/u/Library/Mobile Documents", "/Users/u/Library/CloudStorage",
-			"/Users/u/Library/Application Support/MobileSync", "/Users/u/Library/Application Support/AddressBook"},
+			"/Users/u/Library/Application Support/MobileSync", "/Users/u/Library/Application Support/AddressBook",
+			"/Users/u/Library/Containers", "/Users/u/Library/Group Containers",
+			"/Users/u/Library/Caches/com.apple.Safari", "/Users/u/Library/Preferences/pnpm",
+			"/Users/u/Library/Application Support/Google/Chrome", "/Users/u/Library/Application Support/Google/Chrome Beta",
+			"/Users/u/Library/Application Support/Google/Chrome Dev", "/Users/u/Library/Application Support/Google/Chrome Canary",
+			"/Users/u/Library/Application Support/Chromium", "/Users/u/Library/Application Support/Microsoft Edge",
+			"/Users/u/Library/Application Support/BraveSoftware", "/Users/u/Library/Application Support/Vivaldi",
+			"/Users/u/Library/Application Support/Firefox", "/Users/u/Library/Application Support/Code/User",
+			"/Users/u/Library/Application Support/JetBrains", "/Users/u/Library/Application Support/Claude",
+			"/Users/u/Library/Application Support/Cursor", "/Users/u/.vscode", "/Users/u/.vscode-shared",
+			"/Users/u/.docker"},
 		SetUserWork: {"/Users/u/Desktop", "/Users/u/Documents", "/Users/u/Pictures", "/Users/u/Music",
 			"/Users/u/Movies"},
 		SetReviewOnly: {"/Users/u/Library/Caches/pypoetry/virtualenvs"},
@@ -162,7 +173,8 @@ func without(list []string, drop string) []string {
 
 var linuxSystem = []string{"/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/libx32", "/opt", "/proc",
 	"/root", "/run", "/sbin", "/snap", "/srv", "/sys", "/usr", "/var", "/nix", "/gnu", "/lost+found",
-	"/home/u/.local/bin", "/home/u/.local/lib", "/home/u/.local/share/flatpak", "/home/u/.local/share/Trash"}
+	"/home/u/.local/bin", "/home/u/.local/lib", "/home/u/.local/share/flatpak", "/home/u/.local/share/Trash",
+	"/home/u/.cargo/bin", "/home/u/go/bin", "/home/u/.local/share/uv", "/home/u/.local/share/pypoetry"}
 
 func TestLayoutLinux(t *testing.T) {
 	l := LayoutFor(Linux, SampleInputs(Linux))
@@ -188,7 +200,16 @@ func TestLayoutLinux(t *testing.T) {
 		SetSystem:  linuxSystem,
 		SetAllowed: {"/var/tmp"},
 		SetPrivate: {"/home/u/.local/share/keyrings", "/home/u/.local/share/kwalletd",
-			"/home/u/.local/share/containers", "/home/u/.pki", "/home/u/.mozilla", "/home/u/.thunderbird"},
+			"/home/u/.local/share/containers", "/home/u/.pki", "/home/u/.mozilla", "/home/u/.thunderbird",
+			"/home/u/.config/google-chrome", "/home/u/.config/google-chrome-beta", "/home/u/.config/google-chrome-unstable",
+			"/home/u/.config/google-chrome-canary", "/home/u/.config/google-chrome-for-testing",
+			"/home/u/.config/chromium", "/home/u/.config/microsoft-edge", "/home/u/.config/BraveSoftware",
+			"/home/u/.config/vivaldi", "/home/u/.config/Code/User", "/home/u/.config/JetBrains",
+			"/home/u/.config/Cursor", "/home/u/.config/pypoetry", "/home/u/.config/containers",
+			"/home/u/.config/docker", "/home/u/.config/gcloud", "/home/u/.local/share/JetBrains",
+			"/home/u/.local/share/akonadi", "/home/u/.local/share/docker", "/home/u/.local/share/gnome-boxes",
+			"/home/u/.local/share/libvirt", "/home/u/.local/share/Steam", "/home/u/.vscode", "/home/u/.vscode-shared",
+			"/home/u/.docker", "/home/u/.wine", "/home/u/.steam"},
 		SetUserWork: {"/home/u/Desktop", "/home/u/Documents", "/home/u/Pictures", "/home/u/Music",
 			"/home/u/Videos", "/home/u/Templates", "/home/u/Public"},
 		SetReviewOnly: {"/home/u/.cache/pypoetry/virtualenvs"},

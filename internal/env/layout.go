@@ -268,10 +268,14 @@ func darwinLayout(in Inputs) Layout {
 
 	b.add(SetRoots, home, lib, f[Cache], f[Data], f[Config], b.under(lib, "Logs"), b.under(lib, "Developer"),
 		b.under(lib, "Containers"), b.under(lib, "Group Containers"), b.under(lib, "Saved Application State"),
-		f[Downloads], f[Temp], b.sys("/private/tmp"), b.sys("/Volumes"))
+		f[Downloads], f[Temp], b.sys("/private/tmp"), b.sys("/Volumes"), b.sys("/tmp"))
 	b.add(SetSystem, b.sys("/System"), b.sys("/Library"), b.sys("/Applications"), b.sys("/usr"), b.sys("/bin"),
 		b.sys("/sbin"), b.sys("/opt"), b.sys("/cores"), b.sys("/private"), b.under(home, "Applications"),
 		b.under(home, ".Trash"))
+	// /var and /etc are links to folders in /private. A path that uses the link name is Protected too. The
+	// folders for installed programs of language tools hold programs that the user installed.
+	b.add(SetSystem, b.sys("/var"), b.sys("/etc"), b.under(home, ".cargo/bin"), b.under(home, "go/bin"),
+		b.under(home, ".local/share/uv"))
 	// The temporary folder is an exception inside /private only when it is below the folders of the system for
 	// temporary files. A wrong TMPDIR (for example /usr) must not take the protection from a system folder.
 	if st := b.st; st.Strictly(f[Temp], b.sys("/var/folders")) || st.Strictly(f[Temp], b.sys("/private/var/folders")) {
@@ -283,6 +287,16 @@ func darwinLayout(in Inputs) Layout {
 		b.add(SetPrivate, b.under(lib, n))
 	}
 	b.add(SetPrivate, b.under(f[Data], "MobileSync"), b.under(f[Data], "AddressBook"))
+	// More private data (docs/research-macos.md section 8 and the entries for internal/protect). The folders of
+	// sandboxed apps hold the data of the user. A browser profile, the user data of an editor and the settings of
+	// a tool can hold logins. Some of these paths are not confirmed. A wrong path here only protects more.
+	b.add(SetPrivate, b.under(lib, "Containers"), b.under(lib, "Group Containers"), b.under(f[Cache], "com.apple.Safari"),
+		b.under(f[Config], "pnpm"))
+	for _, rel := range []string{"Google/Chrome", "Google/Chrome Beta", "Google/Chrome Dev", "Google/Chrome Canary",
+		"Chromium", "Microsoft Edge", "BraveSoftware", "Vivaldi", "Firefox", "Code/User", "JetBrains", "Claude", "Cursor"} {
+		b.add(SetPrivate, b.under(f[Data], rel))
+	}
+	b.add(SetPrivate, b.under(home, ".vscode"), b.under(home, ".vscode-shared"), b.under(home, ".docker"))
 	b.add(SetUserWork, f[Desktop], f[Documents], f[Pictures], f[Music], f[Videos])
 	b.add(SetReviewOnly, b.under(f[Cache], "pypoetry/virtualenvs"))
 	b.add(SetOrphan, f[Data], f[Cache], b.under(lib, "Logs"), b.under(lib, "Saved Application State"))
@@ -342,6 +356,22 @@ func linuxLayout(in Inputs) Layout {
 	}
 	b.add(SetPrivate, b.under(f[Data], "keyrings"), b.under(f[Data], "kwalletd"), b.under(f[Data], "containers"),
 		b.under(home, ".pki"), b.under(home, ".mozilla"), b.under(home, ".thunderbird"))
+	// More private data (docs/research-linux.md section 8). The profile folders of the Chromium browsers are
+	// confirmed. The other paths are not confirmed. A wrong path here only protects more.
+	for _, rel := range []string{"google-chrome", "google-chrome-beta", "google-chrome-unstable",
+		"google-chrome-canary", "google-chrome-for-testing", "chromium", "microsoft-edge", "BraveSoftware", "vivaldi",
+		"Code/User", "JetBrains", "Cursor", "pypoetry", "containers", "docker", "gcloud"} {
+		b.add(SetPrivate, b.under(f[Config], rel))
+	}
+	for _, rel := range []string{"JetBrains", "akonadi", "docker", "gnome-boxes", "libvirt", "Steam"} {
+		b.add(SetPrivate, b.under(f[Data], rel))
+	}
+	b.add(SetPrivate, b.under(home, ".vscode"), b.under(home, ".vscode-shared"), b.under(home, ".docker"),
+		b.under(home, ".wine"), b.under(home, ".steam"))
+	// Programs that the user installed with a language tool. A path of the default place is Protected too when
+	// the XDG variable moves the data folder.
+	b.add(SetSystem, b.under(home, ".cargo/bin"), b.under(home, "go/bin"), b.under(f[Data], "uv"),
+		b.under(home, ".local/share/uv"), b.under(f[Data], "pypoetry"), b.under(home, ".local/share/pypoetry"))
 	for _, n := range linuxUserWork {
 		if d := dirs[n]; d != "" && d != home {
 			b.add(SetUserWork, d)

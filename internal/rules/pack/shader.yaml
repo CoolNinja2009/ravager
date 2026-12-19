@@ -1,6 +1,6 @@
 # Shader caches of graphics drivers and game engines. The driver or the program makes these files again.
 # A source of the form test:<id> is a check on a real PC. The row is in docs/checks.md.
-version: 2026.12.4
+version: 2026.12.5
 rules:
   - id: d3d-shader-cache
     app: DirectX
@@ -52,3 +52,48 @@ rules:
     source:
       windows: https://dev.epicgames.com/documentation/en-us/unreal-engine/using-derived-data-cache-in-unreal-engine
     note: The Derived Data Cache of Unreal Engine is disposable. The editor makes it again, but this takes a long time.
+  - id: mesa-shader-cache
+    app: Mesa driver
+    category: shader
+    group: safe
+    regenerable: true
+    paths:
+      linux:
+        - '%XDG_CACHE_HOME%/mesa_shader_cache'
+    source:
+      linux: https://docs.mesa3d.org/envvars.html
+    note: Mesa makes the shader cache again when a program needs it. A program can be slow on its first start. The variable MESA_SHADER_CACHE_DIR can move this folder.
+  - id: mesa-shader-cache-db
+    app: Mesa driver
+    category: shader
+    group: safe
+    regenerable: true
+    paths:
+      linux:
+        - '%XDG_CACHE_HOME%/mesa_shader_cache_db'
+    source:
+      linux: https://docs.mesa3d.org/envvars.html
+    note: Mesa makes the shader cache again when a program needs it. A program can be slow on its first start. Mesa uses this folder only when MESA_DISK_CACHE_DATABASE is 1.
+  - id: mesa-shader-cache-sf
+    app: Mesa driver
+    category: shader
+    group: safe
+    regenerable: true
+    paths:
+      linux:
+        - '%XDG_CACHE_HOME%/mesa_shader_cache_sf'
+    source:
+      linux: https://docs.mesa3d.org/envvars.html
+    note: Mesa makes the shader cache again when a program needs it. A program can be slow on its first start. Mesa uses this folder only when MESA_DISK_CACHE_SINGLE_FILE is 1.
+  - id: nvidia-gl-cache
+    app: NVIDIA driver
+    category: shader
+    group: safe
+    regenerable: true
+    paths:
+      linux:
+        - '%XDG_CACHE_HOME%/nvidia/GLCache'
+        - '%HOME%/.nv/GLCache'
+    source:
+      linux: https://download.nvidia.com/XFree86/Linux-x86_64/570.133.07/README/openglenvvariables.html
+    note: The driver makes these files again when a program needs them. A program can be slow on its first start. The variable __GL_SHADER_DISK_CACHE_PATH can move this folder.
