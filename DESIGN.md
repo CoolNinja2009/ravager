@@ -1050,7 +1050,13 @@ names, and calls `fstatat` with `AT_SYMLINK_NOFOLLOW` for each name (on Linux `s
   is not a problem. A Btrfs subvolume has another device number and counts as a mount point: this protects more.
   On Windows a volume mount point is a reparse point (`reparse`), so `mount` never appears there.
 - **Online-only files (macOS).** A file with `SF_DATALESS` counts 0 bytes and is never opened. A folder with
-  `SF_DATALESS` is not entered (`reparse`), because a listing downloads its content.
+  `SF_DATALESS` is not entered (`reparse`), because a listing downloads its content. Apple says that a `stat`
+  of a path downloads each online-only folder in that path (`docs/research-macos.md`, section 6). The reader
+  reads the flag of an entry through the descriptor of its folder (`fstatat`), and it never uses a path that
+  goes through an online-only folder. The folders of iCloud Drive and of the other cloud providers
+  (`~/Library/Mobile Documents`, `~/Library/CloudStorage`) are in the set `private`, so the walker does not
+  enter them. The call that switches the download off for the process (`setiopolicy_np`) is not in
+  `golang.org/x/sys`, so Ravager does not use it (section 13.14).
 - **The access time.** `Env.LastAccessRecorded` is true on macOS and Linux, and the reader decides for each
   volume. When the access time of a volume is not a sign of use, the reader gives the zero time, and the zero
   time never counts. Linux: the mount options come from `/proc/self/mountinfo`. `noatime` gives the zero time.
@@ -1162,7 +1168,9 @@ content of the user. When in doubt, the app counts as installed.
 
 - **`running` and `running_app`.** The rules of section 6 stay. A name of `running` matches a process with that
   name. The case is not important on Windows and macOS, and it is important on Linux. On Linux `comm` has at most
-  15 characters: a name of the rule that is longer also matches a `comm` that is its first 15 characters.
+  15 characters: a name of the rule that is longer also matches a `comm` that is its first 15 characters. On
+  macOS the short name `p_comm` has at most 16 bytes, and the same rule applies with 16. A wrong match of this
+  rule can only block a clean, so it is on the safe side.
 - **Orphan places** are the set `orphan`. The skip list of system folders has a list for each system
   (`detect/builtin.go`, no build tag). On macOS a name that starts with `com.apple.` is a system folder.
 - **Installers.** The file extensions of `old-installer` for each system: Windows `.exe`, `.msi`, `.msix`,
@@ -1208,9 +1216,9 @@ All changes are compatible additions to format version 1.
   The test is the same: after `clean`, the file behind the link exists and is unchanged.
 - The seeds that stay on each system: hard links, names in other scripts, a deep path (more than 260 characters),
   the Protected set, the git working tree, the items of the built-in detectors.
-- The creation time: Windows sets it. On macOS `utimes` with an old write time moves the birth time back. Linux
-  cannot set a birth time, so the tests of the Downloads detectors use a hook of the reader that the fixture
-  sets.
+- The creation time: Windows sets it. macOS and Linux have no sure way to set a birth time (on macOS the effect
+  of `utimes` on the birth time is not confirmed), so on these systems the tests of the Downloads detectors
+  use a hook of the reader that the fixture sets.
 - Tests of pure logic for another system (`env.NewFakeOS`): the layout of each system, the Protected lists of
   each system, the check of the embedded pack for each system, the `.trashinfo` format, the choice of the trash
   folder, the parsers of `Info.plist`, `.desktop` and `user-dirs.dirs`. These run on each host.
@@ -1256,3 +1264,8 @@ Until a real run exists, treat macOS and Linux as not tested. The first run on e
 | 8 | rpm systems without the program `rpm`, and apps that are installed by hand outside the known places, give less evidence. The orphan detector can then report a folder of an installed app (group `review`) |
 | 9 | A path longer than the limit of the system (1,024 bytes on macOS) cannot be read: `unread_part` |
 | 10 | The orphan detector does not read `~/Library/Containers`, and it does not read the folders of the home folder that start with a dot |
+| 11 | macOS privacy (TCC): no source tells if a command-line program can rename an item into `~/.Trash` without Full Disk Access. When macOS refuses, the item is kept. This needs a test on a real Mac before a person uses `clean` there |
+| 12 | A folder that is read-only cannot be moved to another parent folder on Linux (`EACCES`), and probably not on macOS. The module cache of Go is such a folder. Ravager does not change permissions, so the item is kept (`move_failed`). The official command is `go clean -modcache` |
+| 13 | macOS: Ravager cannot switch off the download of online-only files for its process (`setiopolicy_np` is not in `golang.org/x/sys`). The protection is that it never enters an online-only folder and never enters the cloud folders |
+| 14 | A fact of the research notes with the status NC is used only in a protective list (Protected, `private`, `no_walk`, skip names), where a wrong path can only protect more. It is never the path of a rule |
+| 15 | The owner must decide: are old backups of an iPhone (`~/Library/Application Support/MobileSync`) `protected` or `review`? Now they are Protected (set `private`) |

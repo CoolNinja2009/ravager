@@ -79,7 +79,7 @@ func explainWhy(t *testing.T, f *env.Fake, path string, tweak func(*Engine)) out
 }
 
 func TestOrphanDetector(t *testing.T) {
-	f := env.NewFake(t.TempDir())
+	f := windowsFake(t, t.TempDir())
 	ap, la, low := f.Folder(env.AppData), f.Folder(env.LocalAppData), f.Folder(env.LocalLow)
 	orphan := filepath.Join(ap, "OldTool")
 	putOld(t, filepath.Join(orphan, "data.bin"), 5000, 300)
@@ -164,7 +164,7 @@ func TestOrphanDetector(t *testing.T) {
 }
 
 func TestDownloadsDetectors(t *testing.T) {
-	f := env.NewFake(t.TempDir())
+	f := windowsFake(t, t.TempDir())
 	dl := f.Folder(env.Downloads)
 	lim := Options{Limits: detect.Thresholds{StaleMinSize: 8000}}
 	staleFile := filepath.Join(dl, "old.iso")
@@ -267,7 +267,7 @@ func TestDownloadsDetectors(t *testing.T) {
 }
 
 func TestBulkAccessIsNotAUse(t *testing.T) {
-	f := env.NewFake(t.TempDir())
+	f := windowsFake(t, t.TempDir())
 	f.LastAccess = true
 	dl := f.Folder(env.Downloads)
 	lim := Options{Limits: detect.Thresholds{StaleMinSize: 4000}}

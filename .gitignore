@@ -6,3 +6,4 @@
 /train/data/
 __pycache__/
 /tmp/
+/.claude/worktrees/

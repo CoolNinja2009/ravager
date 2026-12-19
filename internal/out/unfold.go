@@ -35,26 +35,27 @@ type UnfoldDone struct {
 // UnfoldPart writes the line of a part.
 func (j *JSON) UnfoldPart(p UnfoldPart) {
 	p.Head = NewHead("part")
-	p.Path = env.Short(p.Path)
+	p.Path = j.short(p.Path)
 	j.Line(p)
 }
 
 // UnfoldDone writes the last line of unfold.
 func (j *JSON) UnfoldDone(d UnfoldDone) {
 	d.Head = NewHead("done")
-	d.Path = env.Short(d.Path)
+	d.Path = j.short(d.Path)
 	j.Line(d)
 }
 
-// PrintUnfold writes the result of unfold for people.
-func PrintUnfold(w io.Writer, parts []UnfoldPart, d UnfoldDone) {
+// PrintUnfold writes the result of unfold for people. os is the system of the paths.
+func PrintUnfold(w io.Writer, os env.OS, parts []UnfoldPart, d UnfoldDone) {
+	st := env.StyleOf(os)
 	for _, p := range parts {
 		if p.Result == "kept" {
-			fmt.Fprintf(w, "KEPT      part %d: %s (%s) %s\n", p.N, env.Short(p.Path), p.Why, p.Error)
+			fmt.Fprintf(w, "KEPT      part %d: %s (%s) %s\n", p.N, st.Short(p.Path), p.Why, p.Error)
 		}
 	}
 	fmt.Fprintf(w, "%s: %d parts. Put back: %d. Already in place: %d. Kept in %s: %d.\n",
-		env.Short(d.Path), d.Parts, d.Restored, d.InPlace, ".ravager-long", d.Kept)
+		st.Short(d.Path), d.Parts, d.Restored, d.InPlace, ".ravager-long", d.Kept)
 	if d.Ignored != "" {
 		fmt.Fprintf(w, "The manifest has a line that is not complete (%s). The fold stopped there, and its part was not moved.\n", d.Ignored)
 	}

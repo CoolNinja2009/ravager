@@ -2,7 +2,6 @@ package scan
 
 import (
 	"context"
-	"strings"
 	"sync"
 	"time"
 
@@ -35,7 +34,7 @@ func NewestWrite(ctx context.Context, root string, skip func(path string) bool, 
 					if dec.Skip == nil {
 						dec.Skip = map[string]bool{}
 					}
-					dec.Skip[strings.ToLower(e.Name)] = true
+					dec.Skip[env.NameKey(e.Name)] = true
 				}
 			}
 		}

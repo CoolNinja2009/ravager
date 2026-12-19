@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"path/filepath"
-	"strings"
 
 	"ravager/internal/detect"
 	"ravager/internal/env"
@@ -151,20 +150,24 @@ func (r *run) markProjectHits(dir string, anc *detect.Anc, depth int) {
 	skip := map[string]bool{}
 	for _, h := range hs {
 		r.allHits[env.Key(h.Path)] = true
-		skip[strings.ToLower(h.Name)] = true
+		skip[env.NameKey(h.Name)] = true
 	}
 	for _, en := range entries {
-		n := strings.ToLower(en.Name)
-		if !en.Dir || en.Reparse || en.Err != nil || skip[n] || contains(walkSkipNames, n) {
+		if !en.Dir || en.Reparse || en.Err != nil || skip[env.NameKey(en.Name)] || protectiveSkip(en.Name) {
 			continue
 		}
 		r.markProjectHits(env.Join(dir, en.Name), child, depth+1)
 	}
 }
 
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
+// protectiveSkip tells if the project walk never enters a folder with this name: the names of walkSkipNames and
+// the names that the walker never enters (scan.NeverEnter). The case is not important on any system.
+func protectiveSkip(name string) bool {
+	if scan.NeverEnter(name) {
+		return true
+	}
+	for _, p := range walkSkipNames {
+		if env.MatchFold(p, name) {
 			return true
 		}
 	}

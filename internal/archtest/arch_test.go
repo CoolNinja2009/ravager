@@ -39,8 +39,7 @@ func calls(t *testing.T, filter func(rel string) bool) []call {
 			return err
 		}
 		if d.IsDir() {
-			switch d.Name() {
-			case ".git", "tmp", "bin", "train":
+			if skipFolder(base, p, d.Name()) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -134,8 +133,7 @@ func imports(t *testing.T) []call {
 			return err
 		}
 		if d.IsDir() {
-			switch d.Name() {
-			case ".git", "tmp", "bin", "train":
+			if skipFolder(base, p, d.Name()) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -181,4 +179,21 @@ func TestOnlyTheCommandUsesTheRealBin(t *testing.T) {
 	if n == 0 {
 		t.Fatal("no file imports the real bin: the filter is wrong")
 	}
+}
+
+// skipFolder tells if the walk must not enter a folder. The go tool ignores each folder whose name starts with
+// a dot, so the walk ignores them too (for example .git and .claude/worktrees, which holds copies of the
+// source). The folders tmp, bin and train hold no source of the program.
+func skipFolder(base, path, name string) bool {
+	if path == base {
+		return false
+	}
+	if strings.HasPrefix(name, ".") {
+		return true
+	}
+	switch name {
+	case "tmp", "bin", "train":
+		return true
+	}
+	return false
 }

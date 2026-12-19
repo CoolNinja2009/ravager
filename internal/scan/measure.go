@@ -49,6 +49,7 @@ func MeasureExact(ctx context.Context, path string, cfg Config, links bool) (Usa
 		cfg.ReadDir = ReadDirExact
 	}
 	var mu sync.Mutex
+	cfg.Complete = true
 	u := Usage{Days: AccessDays{}}
 	ids := map[uint64]idUse{}
 	var linkErrOnce sync.Once

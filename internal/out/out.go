@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -31,6 +30,8 @@ type Hello struct {
 	Version string `json:"version"`
 	Rules   string `json:"rules"`
 	Models  string `json:"models"`
+	// OS is the system of the program: windows, darwin or linux.
+	OS string `json:"os"`
 }
 
 // Progress tells how far the scan is.
@@ -170,12 +171,22 @@ type Sink interface {
 	Done(Done)
 }
 
+// BinName gives the name of the bin of a system for the text for people: "Recycle Bin" on Windows, "Trash" on
+// macOS and Linux.
+func BinName(os env.OS) string {
+	if os == env.Windows {
+		return "Recycle Bin"
+	}
+	return "Trash"
+}
+
 // NewHead makes the head of a line.
 func NewHead(t string) Head { return Head{V: Version, Type: t} }
 
 // JSON writes one JSON object on each line.
 type JSON struct {
 	mu     sync.Mutex
+	os     env.OS // the system of the paths: the hello line sets it, the default is the host
 	enc    *json.Encoder
 	err    error
 	onFail func()
@@ -186,7 +197,7 @@ type JSON struct {
 func NewJSON(w io.Writer, onFail func()) *JSON {
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
-	return &JSON{enc: enc, onFail: onFail}
+	return &JSON{enc: enc, onFail: onFail, os: env.Host}
 }
 
 // Line writes any object as one line.
@@ -212,19 +223,35 @@ func (j *JSON) Err() error {
 }
 
 // Hello writes the hello line.
-func (j *JSON) Hello(h Hello) { h.Head = NewHead("hello"); j.Line(h) }
+func (j *JSON) Hello(h Hello) {
+	h.Head = NewHead("hello")
+	if h.OS != "" {
+		j.mu.Lock()
+		j.os = env.OS(h.OS)
+		j.mu.Unlock()
+	}
+	j.Line(h)
+}
+
+// short removes the prefix of long paths in the style of the system of the writer.
+func (j *JSON) short(p string) string {
+	j.mu.Lock()
+	st := env.StyleOf(j.os)
+	j.mu.Unlock()
+	return st.Short(p)
+}
 
 // Progress writes a progress line.
 func (j *JSON) Progress(p Progress) {
 	p.Head = NewHead("progress")
-	p.Path = env.Short(p.Path)
+	p.Path = j.short(p.Path)
 	j.Line(p)
 }
 
 // Candidate writes a candidate line.
 func (j *JSON) Candidate(c Candidate) {
 	c.Head = NewHead("candidate")
-	c.Path = env.Short(c.Path)
+	c.Path = j.short(c.Path)
 	if c.Reasons == nil {
 		c.Reasons = []string{}
 	}
@@ -235,7 +262,7 @@ func (j *JSON) Candidate(c Candidate) {
 }
 
 // Skipped writes a skipped line.
-func (j *JSON) Skipped(s Skipped) { s.Head = NewHead("skipped"); s.Path = env.Short(s.Path); j.Line(s) }
+func (j *JSON) Skipped(s Skipped) { s.Head = NewHead("skipped"); s.Path = j.short(s.Path); j.Line(s) }
 
 // Done writes the last line.
 func (j *JSON) Done(d Done) { d.Head = NewHead("done"); j.Line(d) }
@@ -243,6 +270,7 @@ func (j *JSON) Done(d Done) { d.Head = NewHead("done"); j.Line(d) }
 // Table collects the candidates and writes a table for people when the scan is done.
 type Table struct {
 	mu      sync.Mutex
+	os      env.OS // the system of the paths: the hello line sets it, the default is the host
 	w       io.Writer
 	errw    io.Writer
 	items   []Candidate
@@ -250,10 +278,19 @@ type Table struct {
 }
 
 // NewTable makes a table writer. Notes for people go to errw.
-func NewTable(w, errw io.Writer) *Table { return &Table{w: w, errw: errw} }
+func NewTable(w, errw io.Writer) *Table { return NewTableFor(w, errw, env.Host) }
 
-// Hello writes nothing.
-func (t *Table) Hello(Hello) {}
+// NewTableFor makes a table writer for the paths of a system.
+func NewTableFor(w, errw io.Writer, os env.OS) *Table { return &Table{w: w, errw: errw, os: os} }
+
+// Hello writes nothing. It keeps the system of the line for the paths.
+func (t *Table) Hello(h Hello) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if h.OS != "" {
+		t.os = env.OS(h.OS)
+	}
+}
 
 // Progress writes nothing.
 func (t *Table) Progress(Progress) {}
@@ -335,6 +372,7 @@ func (t *Table) rows() []row {
 		path  string // the project folder or the parent folder
 		proj  bool
 	}
+	st := env.StyleOf(t.os)
 	var order []string
 	buckets := map[string]*bucket{}
 	for _, c := range t.items {
@@ -342,13 +380,13 @@ func (t *Table) rows() []row {
 		proj := c.Project != ""
 		switch {
 		case proj:
-			key, path = "p|"+env.Key(c.Project), env.Short(c.Project)
+			key, path = "p|"+st.Key(c.Project), st.Short(c.Project)
 		case c.Kind == "file" || c.App == "":
 			// A file, or an item with no app (a stale entry): one row each.
-			key, path = "c|"+env.Key(c.Path), env.Short(c.Path)
+			key, path = "c|"+st.Key(c.Path), st.Short(c.Path)
 		default:
-			parent := filepath.Dir(env.Short(c.Path))
-			key = "d|" + env.Key(parent) + "|" + strings.ToLower(c.App) + "|" + c.Group
+			parent := st.Dir(st.Short(c.Path))
+			key = "d|" + st.Key(parent) + "|" + strings.ToLower(c.App) + "|" + c.Group
 			path = parent
 		}
 		if buckets[key] == nil {
@@ -362,7 +400,7 @@ func (t *Table) rows() []row {
 		bk := buckets[k]
 		if len(bk.items) == 1 {
 			c := bk.items[0]
-			rows = append(rows, row{c.Size, c.Group, c.Category, c.Rule, env.Short(c.Path), union(nil, c.BlockedBy)})
+			rows = append(rows, row{c.Size, c.Group, c.Category, c.Rule, st.Short(c.Path), union(nil, c.BlockedBy)})
 			continue
 		}
 		r := row{group: bk.items[0].Group, category: bk.items[0].Category, path: bk.path}

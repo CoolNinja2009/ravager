@@ -163,7 +163,8 @@ func (r *run) onSkip(path, why string, err error) {
 func (e *Engine) Scan(ctx context.Context, o Options) Summary {
 	t0 := time.Now()
 	r := newRun(e, ctx, o)
-	e.Sink.Hello(out.Hello{Tool: "ravager", Version: Version, Rules: e.Pack.Version, Models: rank.Models})
+	e.Sink.Hello(out.Hello{Tool: "ravager", Version: Version, Rules: e.Pack.Version, Models: rank.Models,
+		OS: string(e.Env.OS())})
 	stop := r.startProgress()
 
 	// The order sets the priority of overlapping items (see publish): the rules, then the built-in detectors,

@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode"
+
+	"ravager/internal/env"
 )
 
 // The ids of the built-in detectors (they are not in the rule pack).
@@ -150,14 +152,19 @@ type Builtin struct {
 // Builtins lists the built-in detectors with their thresholds.
 func Builtins(t Thresholds) []Builtin {
 	t = t.WithDefaults()
+	// The places are written with the separator of the host. The folders of macOS and Linux are step P5.
+	sep := env.HostStyle().Sep()
+	place := func(parts ...string) string { return strings.Join(parts, sep) }
 	return []Builtin{
-		{ID: OrphanID, Category: "orphan", Places: []string{`%APPDATA%\*`, `%LOCALAPPDATA%\*`, `%USERPROFILE%\AppData\LocalLow\*`},
+		{ID: OrphanID, Category: "orphan", Places: []string{place("%APPDATA%", "*"), place("%LOCALAPPDATA%", "*"),
+			place("%USERPROFILE%", "AppData", "LocalLow", "*")},
 			Limits: map[string]int64{"orphan-days": int64(t.OrphanDays)},
 			Note:   "A folder that no rule names, that is not a system folder and that no installed app matches."},
-		{ID: StaleID, Category: "stale", Places: []string{`Downloads\*`},
+		{ID: StaleID, Category: "stale", Places: []string{place("Downloads", "*")},
 			Limits: map[string]int64{"stale-days": int64(t.StaleDays), "stale-min-size": t.StaleMinSize},
 			Note:   "A large file or folder in Downloads that nobody used for a long time."},
-		{ID: InstallerID, Category: "leftover", Places: []string{`Downloads\*.exe`, `Downloads\*.msi`, `Downloads\*.msix`, `Downloads\*.msixbundle`, `Downloads\*.appx`},
+		{ID: InstallerID, Category: "leftover", Places: []string{place("Downloads", "*.exe"), place("Downloads", "*.msi"), place("Downloads", "*.msix"),
+			place("Downloads", "*.msixbundle"), place("Downloads", "*.appx")},
 			Limits: map[string]int64{"days": InstallerDays, "min-size": InstallerMinSize},
 			Note:   "An installer in Downloads of an app that is installed."},
 	}

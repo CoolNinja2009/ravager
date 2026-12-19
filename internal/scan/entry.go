@@ -74,10 +74,10 @@ func Stat(path string) (Entry, error) {
 // ReparseInChain tells which part of the path (from the volume root down to the path) is a reparse point.
 // It returns an empty string when no part is. A part that does not exist ends the check.
 func ReparseInChain(path string) string {
+	st := env.HostStyle()
 	p := env.Short(path)
-	vol := len(volume(p))
-	parts := env.Segments(p)
-	cur := p[:vol] + `\`
+	parts := st.Segments(p)
+	cur := st.Volume(p) + st.Sep()
 	for _, s := range parts {
 		cur = env.Join(cur, s)
 		e, err := Stat(cur)

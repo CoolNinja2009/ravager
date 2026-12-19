@@ -87,6 +87,7 @@ func runScan(t *testing.T, f *fixture.Fixture, e env.Env, opts Options, tweak fu
 
 func build(t *testing.T) *fixture.Fixture {
 	t.Helper()
+	skipUnlessWindows(t)
 	f, err := fixture.Build(filepath.Join(t.TempDir(), "fx"))
 	if err != nil {
 		t.Fatal(err)
@@ -142,7 +143,7 @@ func TestScanMatchesExpectedJSON(t *testing.T) {
 	}
 	// The format of section 7.
 	first, last := res.lines[0], res.lines[len(res.lines)-1]
-	if first["type"] != "hello" || first["models"] != "none" || first["tool"] != "ravager" {
+	if first["type"] != "hello" || first["models"] != "none" || first["tool"] != "ravager" || first["os"] != string(env.Host) {
 		t.Fatalf("hello = %v", first)
 	}
 	if last["type"] != "done" || int(last["candidates"].(float64)) != len(exp.Candidates) {
@@ -199,6 +200,7 @@ func TestJunctionTargetIsNotCountedOrEntered(t *testing.T) {
 }
 
 func TestProtectedOnlyFixtureGivesNoCandidates(t *testing.T) {
+	skipUnlessWindows(t)
 	f, err := fixture.BuildProtected(filepath.Join(t.TempDir(), "p"))
 	if err != nil {
 		t.Fatal(err)

@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -122,7 +121,7 @@ kept, 3 failure (the run stopped).
 const unfoldHelp = `Usage: ravager unfold <folder> [--json]
 
 Put the parts of a folded folder back at their original places. Use it after you restore a folded folder
-from the Recycle Bin (the clean line of the folder had "folded").
+from the %s (the clean line of the folder had "folded").
 
 Unfold reads <folder>\.ravager-long\manifest.jsonl and renames each part back. It never replaces a file or
 a folder that exists: such a part stays in .ravager-long, and the output tells its path. Then make the
@@ -170,7 +169,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, e env.Env
 		case "clean":
 			fmt.Fprint(stdout, cleanHelp)
 		case "unfold":
-			fmt.Fprint(stdout, unfoldHelp)
+			fmt.Fprintf(stdout, unfoldHelp, out.BinName(e.OS()))
 		default:
 			fmt.Fprint(stdout, usage)
 		}
@@ -187,7 +186,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, e env.Env
 	}
 	switch cmd {
 	case "version":
-		return cmdVersion(a, pack, stdout)
+		return cmdVersion(a, pack, e, stdout)
 	case "rules":
 		return cmdRules(a, pack, stdout)
 	case "explain":
@@ -195,7 +194,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, e env.Env
 	case "clean":
 		return cmdClean(ctx, a, e, pack, stdout, stderr)
 	case "unfold":
-		return cmdUnfold(a, pack, stdout, stderr)
+		return cmdUnfold(a, e, pack, stdout, stderr)
 	}
 	return cmdScan(ctx, a, e, pack, stdout, stderr)
 }
@@ -392,10 +391,11 @@ func parseSize(s string) (int64, error) {
 	return n * mult, nil
 }
 
-func cmdVersion(a args, p *rules.Pack, w io.Writer) int {
+func cmdVersion(a args, p *rules.Pack, e env.Env, w io.Writer) int {
 	if a.json {
 		j := out.NewJSON(w, nil)
-		j.Hello(out.Hello{Tool: "ravager", Version: engine.Version, Rules: p.Version, Models: rank.Models})
+		j.Hello(out.Hello{Tool: "ravager", Version: engine.Version, Rules: p.Version, Models: rank.Models,
+			OS: string(e.OS())})
 		return exitOK
 	}
 	fmt.Fprintf(w, "ravager %s\nrules %s\nmodels %s\n", engine.Version, p.Version, rank.Models)
@@ -465,13 +465,9 @@ func nonNil(s []string) []string {
 	return s
 }
 
-func absPath(p string) (string, error) {
-	a, err := filepath.Abs(p)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Clean(a), nil
-}
+// absPath makes a path that the user typed absolute and clean. On macOS and Linux it also resolves the links of the
+// parent folders (env.Canonical).
+func absPath(p string) (string, error) { return env.Canonical(p) }
 
 func cmdExplain(ctx context.Context, a args, e env.Env, p *rules.Pack, stdout, stderr io.Writer) int {
 	if len(a.paths) != 1 {
@@ -593,7 +589,7 @@ func cmdClean(ctx context.Context, a args, e env.Env, p *rules.Pack, stdout, std
 }
 
 // cmdUnfold puts the parts of a fold back (recycle.Unfold).
-func cmdUnfold(a args, p *rules.Pack, stdout, stderr io.Writer) int {
+func cmdUnfold(a args, e env.Env, p *rules.Pack, stdout, stderr io.Writer) int {
 	t0 := time.Now()
 	folder, err := absPath(a.paths[0])
 	if err != nil {
@@ -603,7 +599,8 @@ func cmdUnfold(a args, p *rules.Pack, stdout, stderr io.Writer) int {
 	var j *out.JSON
 	if a.json {
 		j = out.NewJSON(stdout, nil)
-		j.Hello(out.Hello{Tool: "ravager", Version: engine.Version, Rules: p.Version, Models: rank.Models})
+		j.Hello(out.Hello{Tool: "ravager", Version: engine.Version, Rules: p.Version, Models: rank.Models,
+			OS: string(e.OS())})
 	}
 	res, err := recycle.Unfold(folder)
 	if err != nil {
@@ -642,7 +639,7 @@ func cmdUnfold(a args, p *rules.Pack, stdout, stderr io.Writer) int {
 			return exitFailure
 		}
 	} else {
-		out.PrintUnfold(stdout, lines, d)
+		out.PrintUnfold(stdout, e.OS(), lines, d)
 	}
 	if d.Kept > 0 || !d.Removed {
 		return exitSkipped
