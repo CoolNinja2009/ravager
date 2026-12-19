@@ -59,11 +59,16 @@ type statInfo struct {
 
 // isMountPoint tells if the entry s in the folder dir is the root of another file system. A link is never a
 // mount point. On Linux STATX_ATTR_MOUNT_ROOT and another mount ID also find a bind mount of the same file
-// system. An automount point counts as a mount point, because an entry into it mounts a file system. Else the
-// device number of the entry differs from the device number of the folder (also a Btrfs subvolume: this
-// protects more).
+// system. An automount point counts as a mount point, because an entry into it mounts a file system.
+//
+// The device number rule: a folder whose device number differs from the device number of its folder is a
+// mount point (also a Btrfs subvolume: this protects more). An entry that is not a folder uses this rule only
+// when the kernel does not give the mount root bit (an old kernel, macOS). When the kernel gives the bit, such
+// an entry is a mount point only from the kernel data, because on overlayfs with more than one lower file
+// system a regular file can have another device number than its folder and is not a mount point.
 func isMountPoint(s, dir statInfo) bool {
-	if s.Mode&modeType == modeLink {
+	kind := s.Mode & modeType
+	if kind == modeLink {
 		return false
 	}
 	switch {
@@ -73,6 +78,8 @@ func isMountPoint(s, dir statInfo) bool {
 		return true
 	case s.HasMntID && dir.HasMntID && s.MntID != dir.MntID:
 		return true
+	case s.MountRootKnown && kind != modeDir:
+		return false
 	}
 	return s.Dev != dir.Dev
 }

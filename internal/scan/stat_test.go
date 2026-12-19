@@ -75,7 +75,12 @@ func TestIsMountPoint(t *testing.T) {
 		{"other mount ID", statInfo{Mode: modeDir, Dev: 1, MntID: 21, HasMntID: true}, dir, true},
 		{"mount ID of the folder not known", statInfo{Mode: modeDir, Dev: 1, MntID: 21, HasMntID: true}, statInfo{Mode: modeDir, Dev: 1}, false},
 		{"automount point", statInfo{Mode: modeDir, Dev: 1, AutoMount: true}, dir, true},
-		{"a file on another device (a bind mount of a file)", statInfo{Mode: modeReg, Dev: 3}, dir, true},
+		{"a file on another device, no mount root bit (an old kernel, macOS)", statInfo{Mode: modeReg, Dev: 3}, dir, true},
+		{"a file on another device, bit known and clear (overlayfs)", statInfo{Mode: modeReg, Dev: 3, MountRootKnown: true}, dir, false},
+		{"a folder on another device, bit known and clear (a Btrfs subvolume)", statInfo{Mode: modeDir, Dev: 3, MountRootKnown: true}, dir, true},
+		{"a file with the mount root bit (a bind mount of a file)", statInfo{Mode: modeReg, Dev: 1, MountRootKnown: true, MountRoot: true}, dir, true},
+		{"a file with another mount ID, bit known and clear", statInfo{Mode: modeReg, Dev: 1, MountRootKnown: true, MntID: 21, HasMntID: true}, dir, true},
+		{"a file with the same mount ID on another device, bit known and clear", statInfo{Mode: modeReg, Dev: 3, MountRootKnown: true, MntID: 20, HasMntID: true}, dir, false},
 	} {
 		if got := isMountPoint(c.s, c.dir); got != c.want {
 			t.Errorf("%s: got %v", c.name, got)

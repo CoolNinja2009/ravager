@@ -95,8 +95,12 @@ func TestExactReaderRefusesALink(t *testing.T) {
 	if _, err := ReadDirExact(link); !errors.Is(err, ErrFolderReparse) {
 		t.Fatalf("a folder that is a link: %v", err)
 	}
+	if es, err := ReadDir(link); !errors.Is(err, ErrFolderReparse) || len(es) != 0 {
+		t.Fatalf("the fast reader of a folder that is a link: %v %v", es, err)
+	}
 	// A link above the folder: refused where the system has openat2 or O_NOFOLLOW_ANY.
-	if _, err := ReadDirExact(filepath.Join(link, ".")); err == nil {
+	write(t, filepath.Join(root, "real", "inner", "b.bin"), 10)
+	if _, err := ReadDirExact(filepath.Join(link, "inner")); !errors.Is(err, ErrFolderReparse) {
 		t.Logf("a link above the folder was not refused (the system has no openat2 or O_NOFOLLOW_ANY)")
 	}
 	if _, err := ReadDirExact(filepath.Join(root, "real", "a.bin")); err == nil {

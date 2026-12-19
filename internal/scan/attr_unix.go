@@ -18,22 +18,42 @@ var (
 	_ [0]struct{} = [modeLink - unix.S_IFLNK]struct{}{}
 )
 
-// ReadDir lists a folder with the fast reader (phase 1) of macOS and Linux. It opens the folder, reads the
-// names, and reads each entry with fstatat (AT_SYMLINK_NOFOLLOW) through the descriptor of the folder. No
-// file is opened. Alloc is the same as Size, ID is 0 and Access is the zero time (only the exact reader
-// decides the access time of a volume). An entry whose device number differs from the folder is a mount
-// point. It returns the entries that it could read, also when it returns an error.
+// ReadDir lists a folder with the fast reader (phase 1) of macOS and Linux. It opens the folder without
+// following a link as the last part (a link or an online-only folder gives ErrFolderReparse), reads the
+// names, and reads each entry without following a link through the descriptor of the folder (statx on
+// Linux, fstatat on macOS). No file is opened. Alloc is the same as Size, ID is 0 and Access is the zero time
+// (only the exact reader decides the access time of a volume). The mount points come from isMountPoint. It
+// returns the entries that it could read, also when it returns an error.
 func ReadDir(path string) ([]Entry, error) {
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+		return nil, openError(path, err)
 	}
 	defer unix.Close(fd)
 	dir, err := fstatInfo(fd)
-	if err != nil {
+	switch {
+	case err != nil:
 		return nil, &os.PathError{Op: "fstat", Path: path, Err: err}
+	case dir.Flags&sfDataless != 0:
+		// An online-only folder of macOS: a listing downloads its content.
+		return nil, ErrFolderReparse
 	}
 	return listAt(fd, path, dir, false, false)
+}
+
+// openError gives ErrFolderReparse when the open of a folder with O_NOFOLLOW failed because the path (or, with
+// openat2 and O_NOFOLLOW_ANY, a part of it) is a link. Linux and macOS give ELOOP for O_NOFOLLOW on a link.
+// A system can also give ENOTDIR for O_DIRECTORY on a link: then one lstat confirms that the path is a link.
+func openError(path string, err error) error {
+	switch {
+	case errors.Is(err, unix.ELOOP):
+		return ErrFolderReparse
+	case errors.Is(err, unix.ENOTDIR):
+		if s, serr := statPath(path, false); serr == nil && s.Mode&modeType == modeLink {
+			return ErrFolderReparse
+		}
+	}
+	return &os.PathError{Op: "open", Path: path, Err: err}
 }
 
 // listAt reads the names of the folder of fd and the stat data of each name through fd. A name that went away

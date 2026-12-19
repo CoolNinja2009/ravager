@@ -19,10 +19,7 @@ import (
 func ReadDirExact(path string) ([]Entry, error) {
 	fd, err := openFolder(path)
 	if err != nil {
-		if errors.Is(err, unix.ELOOP) {
-			return nil, ErrFolderReparse
-		}
-		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+		return nil, openError(path, err)
 	}
 	defer unix.Close(fd)
 	dir, err := fstatInfo(fd)

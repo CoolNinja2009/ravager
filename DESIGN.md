@@ -1082,13 +1082,19 @@ names, and calls `fstatat` with `AT_SYMLINK_NOFOLLOW` for each name (on Linux `s
 
 **As built in step P6 (2026-12-19).** The code differs from the text above in these points:
 
-- **The fast reader** does not call `lstat` with a path for each entry. It opens the folder and calls `fstatat`
-  (`AT_SYMLINK_NOFOLLOW`) through the descriptor of the folder. This opens no file, and on macOS it never uses a
-  path through an online-only folder. The fast reader gives the zero access time: only the exact reader decides
-  the access time of a volume. It gives the number of links.
+- **The fast reader** does not call `lstat` with a path for each entry. It opens the folder with `O_NOFOLLOW`
+  and reads each name through the descriptor of the folder (`statx` on Linux, `fstatat` on macOS, without
+  following a link). This opens no file, and on macOS it never uses a path through an online-only folder. A folder
+  that is a link (`ELOOP`, or `ENOTDIR` and an `lstat` that finds a link) or an online-only folder gives`
+  ErrFolderReparse`, as in the exact reader. The fast reader gives the zero access time: only the exact reader
+  decides the access time of a volume. It gives the number of links.
 - **Mount points.** An automount point (`STATX_ATTR_AUTOMOUNT`) also counts as a mount point, because an entry
-  into it mounts a file system. Each `statx` and `fstatat` call of Linux has `AT_NO_AUTOMOUNT`. A file on another
-  device (a bind mount of a file) is also a mount point: the walker skips it (`mount`) and does not count it.
+  into it mounts a file system. Each `statx` and `fstatat` call of Linux has `AT_NO_AUTOMOUNT`. The device number
+  rule applies to a folder always (a Btrfs subvolume protects more). It applies to an entry that is not a folder
+  only when the kernel does not give the mount root bit (a kernel before 5.8, macOS): then a file on another device
+  (a bind mount of a file) is a mount point, and the walker skips it (`mount`). When the kernel gives the bit, such
+  an entry is a mount point only from the kernel data (the bit, `STATX_ATTR_AUTOMOUNT`, or another mount ID),
+  because on overlayfs with more than one lower file system a regular file can have another device number.
   `scan.Stat` compares a path with the folder above it, read with the links followed (on macOS `/var` is a link
   to another volume). The engine checks if a candidate is a mount point itself with `scan.Stat` (the hook
   `Engine.Stat` replaces it in tests). Clean keeps an item with `mount_inside` with the why `mount` also with
@@ -1109,8 +1115,9 @@ names, and calls `fstatat` with `AT_SYMLINK_NOFOLLOW` for each name (on Linux `s
   the file. The path goes through the same folders as the open of the folder, which is not online-only. The
   reader reads the attribute only of a regular file that is not online-only. The research note (section 6, fact
   15) has no source for the format of this attribute; the format of this design is not confirmed.
-- **`F_GETPATH`.** x/sys has no `fcntl` call with a buffer. The reader gives the address of a heap buffer as
-  the integer argument of `unix.FcntlInt`. The C call gets the same value.
+- **The final path of macOS** is `filepath.EvalSymlinks`, as on Linux without `/proc`: x/sys has no `fcntl` call
+  with a buffer for `F_GETPATH`, and Ravager does not use `unsafe` for it. A link as the last part or in a folder
+  above gives another key, so the clean keeps the item (`reparse`).
 - **Hard links.** On Windows `Links` is 0 (neither listing has the number), and the measure opens the file as
   before. On macOS and Linux the measure with `links: true` uses `Links` of the entry and opens no file. A name
   that goes away during a listing is left out with no line.

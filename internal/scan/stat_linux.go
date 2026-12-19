@@ -63,10 +63,11 @@ func fstatInfo(fd int) (statInfo, error) {
 	return infoOfStat(&st), nil
 }
 
-// lstatAt reads one name in the folder of dirfd without following a link. The exact reader uses statx (it
-// gives the creation time, the mount root bit and the mount ID). The fast reader uses fstatat.
-func lstatAt(dirfd int, name string, exact bool) (statInfo, error) {
-	if exact && !noStatx.Load() {
+// lstatAt reads one name in the folder of dirfd without following a link. Both readers use statx: it gives the
+// creation time, the mount root bit and the mount ID (isMountPoint needs the bit, so a file of overlayfs with
+// another device number is not a mount point). On a kernel without statx it uses fstatat.
+func lstatAt(dirfd int, name string, _ bool) (statInfo, error) {
+	if !noStatx.Load() {
 		var x unix.Statx_t
 		err := unix.Statx(dirfd, name, statxFlags, statxMask, &x)
 		if err == nil {
