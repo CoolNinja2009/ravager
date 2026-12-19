@@ -2,6 +2,7 @@ package scan
 
 import (
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -59,7 +60,46 @@ type Rec struct {
 	Secrets int64
 	Newest  time.Time
 	Ext     [NumGroups]int64
-	Sample  []string // at most SampleMax file names
+	// Sample has at most SampleMax different file names of the tree: the names with the smallest SampleHash, in
+	// the order of the hash. Thus the sample does not depend on the order of the walk, and a scan and a clean
+	// give the same names to the name network (internal/rank).
+	Sample  []string
+	sampleH []uint64 // the SampleHash of each name of Sample
+}
+
+// SampleHash is the hash that selects the names of a sample: FNV-1a with 64 bits over the UTF-8 bytes of the
+// name. The training tools (train/) use the same function.
+func SampleHash(name string) uint64 {
+	h := uint64(14695981039346656037)
+	for i := 0; i < len(name); i++ {
+		h ^= uint64(name[i])
+		h *= 1099511628211
+	}
+	return h
+}
+
+// addSample puts a name in the sample when its hash is small enough. A name that is in the sample already is
+// not added again.
+func (r *Rec) addSample(name string, h uint64) {
+	n := len(r.sampleH)
+	if n >= SampleMax && h >= r.sampleH[n-1] {
+		return
+	}
+	i := sort.Search(n, func(i int) bool { return r.sampleH[i] >= h })
+	for k := i; k < n && r.sampleH[k] == h; k++ {
+		if r.Sample[k] == name {
+			return
+		}
+	}
+	if n < SampleMax {
+		r.Sample = append(r.Sample, "")
+		r.sampleH = append(r.sampleH, 0)
+	} else {
+		n--
+	}
+	copy(r.Sample[i+1:], r.Sample[i:n])
+	copy(r.sampleH[i+1:], r.sampleH[i:n])
+	r.Sample[i], r.sampleH[i] = name, h
 }
 
 // AddFile adds one file to the record.
@@ -70,9 +110,7 @@ func (r *Rec) AddFile(name string, size int64, mod time.Time) {
 		r.Newest = mod
 	}
 	r.Ext[extGroup[strings.ToLower(filepath.Ext(name))]]++
-	if len(r.Sample) < SampleMax {
-		r.Sample = append(r.Sample, name)
-	}
+	r.addSample(name, SampleHash(name))
 }
 
 // Merge adds the record o to r.
@@ -87,10 +125,7 @@ func (r *Rec) Merge(o *Rec) {
 	for i := range r.Ext {
 		r.Ext[i] += o.Ext[i]
 	}
-	for _, n := range o.Sample {
-		if len(r.Sample) >= SampleMax {
-			break
-		}
-		r.Sample = append(r.Sample, n)
+	for i, n := range o.Sample {
+		r.addSample(n, o.sampleH[i])
 	}
 }
