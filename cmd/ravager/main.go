@@ -17,6 +17,7 @@ import (
 	"ravager/internal/detect"
 	"ravager/internal/engine"
 	"ravager/internal/env"
+	"ravager/internal/feedback"
 	"ravager/internal/out"
 	"ravager/internal/protect"
 	"ravager/internal/rank"
@@ -50,7 +51,8 @@ Usage:
   ravager clean --from <file> [--dry-run] [--review] [--json]
                [--orphan-days n] [--stale-days n] [--stale-min-size n]
   ravager unfold <folder> [--json]
-  ravager feedback ...   (not implemented)
+  ravager feedback <keep|clean|keep-always|forget> <path> [--json]
+  ravager feedback list [--json]
 
 Run "ravager <command> --help" for the details of a command.
 `
@@ -70,10 +72,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, e env.Env
 	case "-h", "--help", "help":
 		fmt.Fprint(stdout, usage)
 		return exitOK
-	case "feedback":
-		fmt.Fprintf(stderr, "ravager %s: not implemented\n", cmd)
-		return exitUsage
-	case "scan", "explain", "rules", "version", "clean", "unfold":
+	case "scan", "explain", "rules", "version", "clean", "unfold", "feedback":
 	default:
 		fmt.Fprintf(stderr, "ravager: unknown command %q\n\n%s", cmd, usage)
 		return exitUsage
@@ -91,6 +90,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, e env.Env
 			fmt.Fprint(stdout, cleanHelp(e.OS()))
 		case "unfold":
 			fmt.Fprint(stdout, unfoldHelp(e.OS()))
+		case "feedback":
+			fmt.Fprint(stdout, feedbackHelp(e.OS()))
 		default:
 			fmt.Fprint(stdout, usage)
 		}
@@ -116,6 +117,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, e env.Env
 		return cmdClean(ctx, a, e, pack, stdout, stderr)
 	case "unfold":
 		return cmdUnfold(a, e, pack, stdout, stderr)
+	case "feedback":
+		return cmdFeedback(ctx, a, e, pack, stdout, stderr)
 	}
 	return cmdScan(ctx, a, e, pack, stdout, stderr)
 }
@@ -183,6 +186,9 @@ func (a args) checkFor(cmd string) error {
 	}
 	if cmd != "clean" && (a.from != "" || a.dryRun || a.review) {
 		return fmt.Errorf("--from, --dry-run and --review are options of clean")
+	}
+	if cmd == "feedback" && (a.scanOnly || a.limits != (detect.Thresholds{})) {
+		return fmt.Errorf("feedback takes only an action, a path and --json")
 	}
 	if cmd == "unfold" {
 		if a.scanOnly || a.limits != (detect.Thresholds{}) {
@@ -429,6 +435,7 @@ func cmdExplain(ctx context.Context, a args, e env.Env, p *rules.Pack, stdout, s
 		return exitUsage
 	}
 	eng := newEngine(e, p, out.Discard{})
+	eng.Feedback = loadBook(e, stderr)
 	ex := eng.ExplainWith(ctx, path, engine.Options{Limits: a.limits})
 	if a.json {
 		out.NewJSON(stdout, nil).Line(ex)
@@ -484,6 +491,7 @@ func cmdScan(ctx context.Context, a args, e env.Env, p *rules.Pack, stdout, stde
 		opts.Paths = append(opts.Paths, ap)
 	}
 	eng := newEngine(e, p, sink)
+	eng.Feedback = loadBook(e, stderr)
 	sum := eng.Scan(ctx, opts)
 	if j != nil && j.Err() != nil {
 		fmt.Fprintf(stderr, "ravager scan: cannot write the output: %v\n", j.Err())
@@ -523,6 +531,14 @@ func cmdClean(ctx context.Context, a args, e env.Env, p *rules.Pack, stdout, std
 		sink = out.NewCleanTable(stdout, stderr)
 	}
 	eng := newEngine(e, p, out.Discard{})
+	// The exclusion list is a protective list. Clean does not go on when it cannot read the file: it could move an
+	// item that the user excluded.
+	book, err := feedback.LoadFile(e)
+	if err != nil {
+		fmt.Fprintf(stderr, "ravager clean: %v. Nothing was moved.\n", err)
+		return exitFailure
+	}
+	eng.Feedback = book
 	sum := eng.Clean(ctx, items, recycle.New(newBin(e)), engine.CleanOptions{Limits: a.limits, DryRun: a.dryRun, Review: a.review}, sink)
 	switch {
 	case j != nil && j.Err() != nil:

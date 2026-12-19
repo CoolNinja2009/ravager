@@ -18,6 +18,7 @@ import (
 	"ravager/internal/apps"
 	"ravager/internal/detect"
 	"ravager/internal/env"
+	"ravager/internal/feedback"
 	"ravager/internal/out"
 	"ravager/internal/protect"
 	"ravager/internal/rank"
@@ -54,6 +55,10 @@ type Engine struct {
 	// Ranker gives the scores of the models. Nil: the fixed table of DESIGN.md section 9 ("models":"none") and
 	// no network detector. cmd/ravager sets the embedded models (rank.Embedded).
 	Ranker Ranker
+	// Feedback has the decisions of the user (internal/feedback). Nil: no feedback and no exclusion list. A path on
+	// the exclusion list, and a path inside it, is never a candidate (why excluded). A path that holds an
+	// excluded path is not a candidate too (why contains_excluded). Scan, explain and clean all use it.
+	Feedback *feedback.Book
 
 	matcher *detect.Matcher
 }
@@ -326,6 +331,15 @@ func (e *Engine) hasProof(dir string, names []string) bool {
 // evaluate measures an item and decides its group, reasons and scores.
 func (r *run) evaluate(it item) result {
 	e := r.e
+	// The exclusion list comes first. It covers the rules, the project detectors, the built-in detectors and the
+	// network detector, because each of them goes through this function.
+	if why := r.excludedWhy(it.path); why != "" {
+		d := out.Detail{Path: it.path, Kind: "dir", ID: idOf(it.path), BlockedBy: []string{}}
+		if it.entry != nil {
+			d.Kind = "file"
+		}
+		return result{origin: it.origin, detail: d, why: why}
+	}
 	if it.det != "" {
 		return r.evaluateBuiltin(it)
 	}

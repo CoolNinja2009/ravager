@@ -25,6 +25,26 @@ const NetworkMin = 0.9
 // 2 of section 9.3).
 const ReasonModelDoubt = "model_doubt"
 
+// ReasonFeedback is the reason of a candidate whose score_want used feedback counts of the user (section 9.5).
+const ReasonFeedback = "feedback"
+
+// feedbackCounts gives the counts of the feedback for a rule, an app, a category and the parent folder of a path,
+// and tells if one of them is more than 0. The counts change score_want only (the ranker gives zeros to the safe
+// model).
+func (r *run) feedbackCounts(rule, app, category, path string) (c [4]rank.Counts, used bool) {
+	if r.e.Feedback == nil {
+		return c, false
+	}
+	pairs := r.e.Feedback.Counts(rule, app, category, env.StyleOf(r.e.Env.OS()).Dir(path))
+	for i, p := range pairs {
+		c[i] = rank.Counts{Keep: p.Keep, Clean: p.Clean}
+		if p.Keep > 0 || p.Clean > 0 {
+			used = true
+		}
+	}
+	return c, used
+}
+
 // modelsName gives the value of the field "models" of the output.
 func (e *Engine) modelsName() string {
 	if e.Ranker == nil {
@@ -62,9 +82,15 @@ func (r *run) scoreModels(d *out.Detail, path string, rec *scan.Rec, src source)
 	if r.e.Ranker == nil {
 		return false
 	}
-	res := r.e.Ranker.Rank(r.rankInput(path, rec, src))
+	in := r.rankInput(path, rec, src)
+	fb, used := r.feedbackCounts(d.Rule, d.App, d.Category, path)
+	in.Feedback = fb
+	res := r.e.Ranker.Rank(in)
 	d.ScoreSafe, d.ScoreWant = res.Safe, res.Want
 	d.Reasons = append(d.Reasons, res.Reasons...)
+	if used {
+		d.Reasons = append(d.Reasons, ReasonFeedback)
+	}
 	if d.Group == "safe" && res.Safe < 0.5 && !src.packages {
 		d.Group = "review"
 		d.Reasons = append(d.Reasons, ReasonModelDoubt)
@@ -215,7 +241,9 @@ func (r *run) evaluateNetwork(d *out.Detail, path, app string, rec *scan.Rec, id
 	if r.e.Ranker == nil {
 		return "no_model"
 	}
-	res := r.e.Ranker.Rank(r.rankInput(path, rec, source{}))
+	in := r.rankInput(path, rec, source{})
+	in.Feedback, _ = r.feedbackCounts(detect.NetworkID, app, "unknown", path)
+	res := r.e.Ranker.Rank(in)
 	class, p := res.Removable()
 	if p < NetworkMin {
 		return "model_unsure"
@@ -223,6 +251,9 @@ func (r *run) evaluateNetwork(d *out.Detail, path, app string, rec *scan.Rec, id
 	d.Category, d.Rule, d.App = "unknown", detect.NetworkID, app
 	d.Reasons = []string{"detector", "network", "class:" + class, "idle_days:" + itoa(idle)}
 	d.Reasons = append(d.Reasons, res.Reasons...)
+	if _, used := r.feedbackCounts(detect.NetworkID, app, "unknown", path); used {
+		d.Reasons = append(d.Reasons, ReasonFeedback)
+	}
 	d.ScoreSafe, d.ScoreWant = res.Safe, res.Want
 	d.Text = rank.NetworkText(class, app)
 	return ""

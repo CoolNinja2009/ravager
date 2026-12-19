@@ -14,7 +14,7 @@ import (
 func TestHelpTextOfEachSystem(t *testing.T) {
 	for _, os := range []env.OS{env.Windows, env.Darwin, env.Linux} {
 		e := env.NewFakeOS(os, "/fake")
-		for _, cmd := range []string{"scan", "clean", "unfold"} {
+		for _, cmd := range []string{"scan", "clean", "unfold", "feedback"} {
 			var o, er bytes.Buffer
 			if code := run(context.Background(), []string{cmd, "--help"}, &o, &er, e); code != 0 {
 				t.Fatalf("%s %s: code %d %s", os, cmd, code, er.String())

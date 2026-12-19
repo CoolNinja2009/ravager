@@ -76,7 +76,9 @@ func calls(t *testing.T, filter func(rel string) bool) []call {
 // diskChanges gives the calls that delete, move or rename a file, make a link, change the content, the mode,
 // the owner or the time of an existing file. Only internal/recycle (and the fixture maker) can make them. The
 // program makes its own new files with os.OpenFile and O_EXCL (scan --out), which never replaces a file, so
-// os.OpenFile and os.Mkdir are not in the list.
+// os.OpenFile and os.Mkdir are not in the list. The one other use of os.OpenFile is the append to feedback.jsonl
+// in internal/feedback. It adds a line at the end of the file and never changes a byte that exists. Only that
+// package can use O_APPEND (TestOnlyFeedbackAppends).
 func diskChanges() map[string]bool {
 	banned := map[string]bool{"os.Remove": true, "os.RemoveAll": true, "os.Rename": true,
 		// A link, a mode, an owner or a time: the program never changes them on a file of the user.
@@ -139,6 +141,50 @@ func TestTheBanSeesTheRecycleCalls(t *testing.T) {
 		if !found[want] {
 			t.Errorf("the walk did not find %s in internal/recycle", want)
 		}
+	}
+}
+
+// TestOnlyFeedbackAppends: the flag O_APPEND (of os, syscall or unix) appears only in internal/feedback, in a
+// file that is not a test. A file of the user is never opened for append by another package.
+func TestOnlyFeedbackAppends(t *testing.T) {
+	base := root(t)
+	n := 0
+	err := filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if skipFolder(base, p, d.Name()) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, _ := filepath.Rel(base, p)
+		rel = filepath.ToSlash(rel)
+		if !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") {
+			return nil
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), p, nil, 0)
+		if err != nil {
+			t.Fatalf("%s: %v", rel, err)
+		}
+		ast.Inspect(f, func(node ast.Node) bool {
+			if sel, ok := node.(*ast.SelectorExpr); ok && sel.Sel.Name == "O_APPEND" {
+				if strings.HasPrefix(rel, "internal/feedback/") {
+					n++
+				} else {
+					t.Errorf("%s uses O_APPEND: only internal/feedback can", rel)
+				}
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n == 0 {
+		t.Fatal("the walk did not find O_APPEND in internal/feedback")
 	}
 }
 

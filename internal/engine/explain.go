@@ -63,6 +63,8 @@ func (e *Engine) explain(ctx context.Context, path string, o Options) (out.Expla
 	if !found {
 		if p := e.admit(path, protect.FromRule, nil); p.Protected {
 			ex.Protected, ex.Why = true, p.Why
+		} else if why := r.excludedWhy(path); why != "" {
+			ex.Why = why
 		} else {
 			ex.Why = "no_rule"
 		}

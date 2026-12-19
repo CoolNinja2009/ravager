@@ -219,3 +219,38 @@ Options:
 Exit codes: 0 all parts are back, 1 wrong usage, 2 some parts stay in .ravager-long, 3 unfold refused the
 folder (nothing changed).
 `
+
+// feedbackHelp gives the help text of feedback for a system. The text names the bin of the system.
+func feedbackHelp(os env.OS) string {
+	return strings.NewReplacer("{{bin}}", out.BinName(os)).Replace(feedbackHelpText)
+}
+
+const feedbackHelpText = `Usage: ravager feedback <keep|clean|keep-always|forget> <path> [--json]
+       ravager feedback list [--json]
+
+Tell Ravager what you decided for a path. Ravager keeps the decisions in the file feedback.jsonl in its data
+folder. Nothing else is changed on the disk. The path need not exist: you can record a decision after a clean.
+
+  keep           You keep this item. Ravager counts it for the rule, the app, the category and the parent
+                 folder of the item, and it lowers the want score of similar items.
+  clean          You cleaned this item (or you want to). Ravager counts it, and it raises the want score of
+                 similar items. The command clean does not write this line: only you do.
+  keep-always    Put the path on the exclusion list. Ravager never reports this path, a path inside it, or a
+                 folder that holds it, and clean keeps such an item (why excluded or contains_excluded). The
+                 case of the path is not important. This decision counts as keep too.
+  forget         Take a path off the exclusion list. The path must be on the list as you gave it.
+  list           Write the exclusion list, one path on each line.
+
+The last decision for a path counts. Feedback changes the want score only. It never changes the group, the safe
+score, the Protected check or the rules, and it never moves a file to the {{bin}}.
+
+For keep, clean and keep-always, Ravager also writes the rule, the app, the category and the group of the item
+when the path is a candidate or a rule names it.
+
+Options:
+  --json             Write one JSON object on the line: {"v":1,"type":"feedback",...}, or for list one
+                     {"v":1,"type":"exclude","path":...,"time":...} line for each path.
+
+Exit codes: 0 done, 1 wrong usage (also forget of a path that is not on the list), 3 the file cannot be read or
+written.
+`

@@ -82,14 +82,6 @@ func safeFolder(t *testing.T, f *env.Fake) string {
 	return dir
 }
 
-func TestNotImplementedCommands(t *testing.T) {
-	f := fakeProfile(t)
-	code, _, er := runCmd(t, f, "feedback", "keep", "x")
-	if code != 1 || !strings.Contains(er, "not implemented") {
-		t.Errorf("feedback: code %d, stderr %q", code, er)
-	}
-}
-
 func TestUsageErrors(t *testing.T) {
 	f := fakeProfile(t)
 	for _, a := range [][]string{{}, {"nope"}, {"scan", "--bogus"}, {"scan", "--category", "x"}, {"scan", "--min-size", "abc"}, {"explain"}, {"scan", "x", "--all-drives"}} {
