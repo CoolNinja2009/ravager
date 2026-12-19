@@ -777,10 +777,10 @@ candidate.
 | 4 | 4a: phase 2 sizes (hard links, allocated size, last access), `blocked_by`, the scan scope (`--all-drives`). 4b: installed apps, orphans, staleness | hard. Done (4a and 4b, 2026-12-18) |
 | 5 | `clean` with the Recycle Bin, the re-checks and the junction test | hard. Done (2026-12-18) |
 | 5b | Long paths in the Recycle Bin of Windows: the experiments for the limit, the fold and its undo, `unfold`, the fields `folded` and `bin_path` (section 8, "Long paths") | hard. Done (2026-12-19) |
-| P1 | The three systems (section 13), part 1: the path styles, the layout of each system (known folders, folder sets, rule variables), the real and the fake environment of each system, `Canonical` | hard |
-| P2 | Part 2: the callers use the styles and the sets (`protect`, `rules`, `engine`, `apps`, `scan` helpers). No literal `\` outside Windows files. The tests use neutral paths. The results on Windows do not change | normal |
-| P3 | Part 3: the pack format for the three systems (`paths`, `running` and `source` for each system), the check of each system's section on each host, the pack of Windows in the new form | normal |
-| P4 | Part 4: the research notes `docs/research-macos.md` and `docs/research-linux.md` | normal (documents) |
+| P1 | The three systems (section 13), part 1: the path styles, the layout of each system (known folders, folder sets, rule variables), the real and the fake environment of each system, `Canonical` | hard. Done (2026-12-19) |
+| P2 | Part 2: the callers use the styles and the sets (`protect`, `rules`, `engine`, `apps`, `scan` helpers). No literal `\` outside Windows files. The tests use neutral paths. The results on Windows do not change | normal. Done (2026-12-19) |
+| P3 | Part 3: the pack format for the three systems (`paths`, `running` and `source` for each system), the check of each system's section on each host, the pack of Windows in the new form | normal. Done (2026-12-19) |
+| P4 | Part 4: the research notes `docs/research-macos.md` and `docs/research-linux.md` | normal (documents). Done (2026-12-19) |
 | P5 | Part 5: the rules, the skip lists and the installer names of macOS and Linux, from the research notes | normal |
 | P6 | Part 6: the readers of macOS and Linux (exact reader, mount points, access time for each volume, online-only files, final path, hard links from the listing) | hard |
 | P7 | Part 7: the Trash of Linux and macOS (`internal/recycle/trash`), the barriers, the mover without a hold link, `bin_path` for the Trash (the field exists since step 5b), the bans of `archtest` | hard |
@@ -1004,8 +1004,10 @@ rules:
   (`env.NewFakeOS`) and the style of that system. Each path must be absolute after the variables are expanded,
   must have no `.`, `..` or `**`, must not be Protected by the guard of that system, and a `safe` rule must not
   be on a review-only folder. A failure in the section of one system refuses the pack on each system. Thus
-  `go test` on Windows finds a wrong path of Linux or macOS.
-- Project detectors have no paths. They are the same on the three systems. New detectors for macOS (for example
+  `go test` on Windows finds a wrong path of Linux or macOS. The code of the map of systems is in
+  `internal/rules/spec.go`.
+- Project detectors have no paths. They are the same on the three systems, and the loader checks their folder
+  names with the guard of each system. New detectors for macOS (for example
   Xcode) are in the same list.
 - The rule `temp-old` stays a rule of Windows. Linux and macOS clean their temporary folders themselves, and
   `/tmp` holds the items of other users.
