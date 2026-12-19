@@ -24,6 +24,7 @@ type parity struct {
 		Days       float64   `json:"days"`
 		Ext        [9]int64  `json:"ext"`
 		Flags      [4]bool   `json:"flags"`
+		Fb         [4][2]int `json:"fb"`
 		X          []float64 `json:"x"`
 		Safe       float64   `json:"safe"`
 		Want       float64   `json:"want"`
@@ -92,6 +93,9 @@ func TestParity(t *testing.T) {
 		}
 		in := Input{Segments: c.Segs, Size: c.Size, Files: c.NFiles, Days: c.Days, Ext: c.Ext, Rule: c.Flags[0],
 			Regenerable: c.Flags[1], Detector: c.Flags[2], SourceSafe: c.Flags[3]}
+		for j, pair := range c.Fb {
+			in.Feedback[j] = Counts{Keep: pair[0], Clean: pair[1]}
+		}
 		x := Features(c.Probs, in)
 		for i := range x {
 			if math.Abs(x[i]-c.X[i]) > 1e-9 {
@@ -99,13 +103,14 @@ func TestParity(t *testing.T) {
 			}
 		}
 		// The trees get the vector of Python, so a probability at a threshold cannot change the path.
-		if d := math.Abs(r.safe.Prob(c.X) - c.Safe); d >= 0.001 {
-			t.Errorf("case %d: score_safe %v, Python %v", k, r.safe.Prob(c.X), c.Safe)
+		xs := withoutFeedback(c.X)
+		if d := math.Abs(r.safe.Prob(xs) - c.Safe); d >= 0.001 {
+			t.Errorf("case %d: score_safe %v, Python %v", k, r.safe.Prob(xs), c.Safe)
 		}
 		if d := math.Abs(r.want.Prob(c.X) - c.Want); d >= 0.001 {
 			t.Errorf("case %d: score_want %v, Python %v", k, r.want.Prob(c.X), c.Want)
 		}
-		con := r.safe.Contributions(c.X)
+		con := r.safe.Contributions(xs)
 		sum := 0.0
 		for i := range con {
 			sum += con[i]
@@ -113,7 +118,7 @@ func TestParity(t *testing.T) {
 				t.Errorf("case %d: contribution of %s = %v, Python %v", k, FeatureNames[i], con[i], c.Contrib[i])
 			}
 		}
-		if math.Abs(sum+c.Bias-r.safe.Margin(c.X)) > 1e-6 {
+		if math.Abs(sum+c.Bias-r.safe.Margin(xs)) > 1e-6 {
 			t.Errorf("case %d: contributions do not add up to the margin", k)
 		}
 	}

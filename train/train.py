@@ -173,18 +173,21 @@ def main():
     rng = np.random.default_rng(3)
     real = lambda idx: [i for i in idx if ex[i]["real"]]
     trr, var, ter = real(tr), real(va), real(te)
-    Xt, yst, ywt, wt, _ = gb.build_rows([ex[i] for i in trr], probs[trr], rng)
-    Xv, ysv, ywv, _, _ = gb.build_rows([ex[i] for i in var], probs[var], rng)
-    Xe, yse, ywe, _, se = gb.build_rows([ex[i] for i in ter], probs[ter], np.random.default_rng(4))
+    Xt, yst, ywt, wt, _, _ = gb.build_rows([ex[i] for i in trr], probs[trr], rng)
+    Xv, ysv, ywv, _, _, _ = gb.build_rows([ex[i] for i in var], probs[var], rng)
+    Xe, yse, ywe, _, se, bwe = gb.build_rows([ex[i] for i in ter], probs[ter], np.random.default_rng(4))
     log("")
     log("tree rows: train %d, val %d, test %d" % (len(Xt), len(Xv), len(Xe)))
-    bs = gb.fit(Xt, yst, wt, Xv, ysv, "binary")
-    bw = gb.fit(Xt, ywt, wt, Xv, ywv, "cross_entropy")
+    # The safe model never sees the feedback: its 8 feedback columns are 0. The want model sees them, with
+    # monotone constraints (keep lowers, clean raises).
+    bs = gb.fit(gb.without_feedback(Xt), yst, wt, gb.without_feedback(Xv), ysv, "binary")
+    bw = gb.fit(Xt, ywt, wt, Xv, ywv, "cross_entropy", monotone=gb.want_constraints())
     ts, tw = gb.trees_of(bs), gb.trees_of(bw)
-    mv = np.array([gb.margin(ts, x) for x in Xv])
+    Xv0, Xe0 = gb.without_feedback(Xv), gb.without_feedback(Xe)
+    mv = np.array([gb.margin(ts, x) for x in Xv0])
     a, b = gb.platt(mv, ysv)
     log("score_safe: %d trees, score_want: %d trees, calibration a=%.4f b=%.4f" % (len(ts), len(tw), a, b))
-    me = np.array([gb.margin(ts, x) for x in Xe])
+    me = np.array([gb.margin(ts, x) for x in Xe0])
     ps = 1 / (1 + np.exp(-(a * me + b)))
     log("test part, score_safe: log loss %.4f, accuracy at 0.5 %.3f" % (
         float(-np.mean(yse * np.log(ps + 1e-12) + (1 - yse) * np.log(1 - ps + 1e-12))), float(np.mean((ps >= 0.5) == yse))))
@@ -214,7 +217,8 @@ def main():
     log("  rows that are not removable with score_safe >= 0.5: %d of %d" % (int(np.sum(ps[notsafe] >= 0.5)), int(notsafe.sum())))
     mw = np.array([gb.margin(tw, x) for x in Xe])
     pw = 1 / (1 + np.exp(-mw))
-    log("test part, score_want: mean absolute difference from the target %.4f" % float(np.mean(np.abs(pw - ywe))))
+    log("test part, score_want: mean absolute difference from the simulated preference %.4f" % float(np.mean(np.abs(pw - ywe))))
+    check_feedback(ts, tw, a, b, Xe, bwe, pw, ps)
     gb_id = "gb-" + datetime.date.today().strftime("%Y%m%d")
     export.write_gb(os.path.join(MODEL_DIR, "trees.rvgb"), gb_id, gb.FEATURES,
                     [("safe", a, b, ts), ("want", 1.0, 0.0, tw)])
@@ -225,6 +229,43 @@ def main():
     if bad:
         log("THE TARGET OF SECTION 9.4 FAILED")
         sys.exit(2)
+
+
+def check_feedback(ts, tw, a, b, Xe, base, pw, ps):
+    """The three checks of the feedback inputs (step 7): (a) with no feedback score_want stays near the table
+    target of step 6; (b) more clean counts never lower score_want and more keep counts never raise it; (c) the
+    safe model does not change with the feedback columns."""
+    fbcols = slice(len(gb.FEATURES) - gb.N_FB, None)
+    nofb = ~np.any(Xe[:, fbcols] > 0, axis=1)
+    log("check (a): %d test rows with no feedback: mean score_want %.4f, mean table target %.4f, mean absolute difference %.4f" % (
+        int(nofb.sum()), float(pw[nofb].mean()), float(base[nofb].mean()), float(np.mean(np.abs(pw[nofb] - base[nofb])))))
+    rng = np.random.default_rng(11)
+    idx = rng.choice(len(Xe), size=min(300, len(Xe)), replace=False)
+    n_fb = len(gb.FEATURES) - gb.N_FB
+    viol, tested = 0, 0
+    for i in idx:
+        for k in range(4):
+            for n in (1, 5, 30, 200):
+                x0 = Xe[i].copy()
+                for d, sign in ((1, 1), (0, -1)):  # d=1 clean (raises), d=0 keep (lowers)
+                    j = n_fb + 2 * k + d
+                    x1 = x0.copy()
+                    x1[j] += n
+                    m0, m1 = gb.margin(tw, x0), gb.margin(tw, x1)
+                    tested += 1
+                    if sign * (m1 - m0) < -1e-12:
+                        viol += 1
+    log("check (b): %d monotone tests (counts added to %d rows), %d violations" % (tested, len(idx), viol))
+    diff = 0.0
+    for i in idx:
+        x1 = Xe[i].copy()
+        x1[n_fb:] = rng.integers(0, 60, size=gb.N_FB)
+        diff = max(diff, abs(gb.margin(ts, x1) - gb.margin(ts, gb.without_feedback(Xe[i:i + 1])[0])))
+    uses = any(f >= n_fb for feat, *_ in ts for f in feat)
+    log("check (c): safe model: largest margin change with random feedback counts %.3g, trees that split on a feedback feature: %s" % (
+        diff, "yes (the program ignores them)" if uses else "none"))
+    if viol:
+        log("THE MONOTONE CHECK FAILED")
 
 
 def write_parity(ex, netq, ts, tw, a, b, rng):
@@ -262,12 +303,18 @@ def write_parity(ex, netq, ts, tw, a, b, rng):
         days = float(rng.choice([-1.0, float(rng.integers(0, 4000)) + 0.5]))
         ext = [int(rng.integers(0, nf + 1) // 9) for _ in gb.GROUPS]
         flags = [bool(rng.integers(0, 2)) for _ in range(4)]
-        x = gb.features(probs[k], size, nf, days, len(s), ext, *flags)
-        ms, mw = gb.margin(ts, x), gb.margin(tw, x)
-        c, bias = gb.contributions(ts, x)
+        # Half of the cases have feedback counts: pairs (keep, clean) for rule, app, category, parent.
+        fb = [[int(rng.integers(0, 40)), int(rng.integers(0, 40))] for _ in range(4)] if k % 2 else [[0, 0]] * 4
+        if k % 10 == 1:
+            fb[0] = [1500, 3]  # a count over the cap
+        flat = [v for pair in fb for v in pair]
+        x = gb.features(probs[k], size, nf, days, len(s), ext, *flags, fb=flat)
+        xs = gb.features(probs[k], size, nf, days, len(s), ext, *flags)  # the safe model: all feedback 0
+        ms, mw = gb.margin(ts, xs), gb.margin(tw, x)
+        c, bias = gb.contributions(ts, xs)
         out["cases"].append({
             "segs": s, "files": f, "shapes": tokens.shapes(s, f[:tokens.SAMPLE]), "probs": probs[k].tolist(),
-            "size": size, "n_files": nf, "days": days, "ext": ext, "flags": flags, "x": x,
+            "size": size, "n_files": nf, "days": days, "ext": ext, "flags": flags, "fb": fb, "x": x,
             "safe": 1 / (1 + math.exp(-(a * ms + b))), "want": 1 / (1 + math.exp(-mw)),
             "margin_safe": ms, "contrib": c.tolist(), "bias": bias})
     os.makedirs(os.path.dirname(PARITY), exist_ok=True)

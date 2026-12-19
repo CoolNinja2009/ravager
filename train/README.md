@@ -37,3 +37,15 @@ epochs of the network (30).
 
 The parity file has only made names: the synthetic folders and 10 edge cases. The Go test
 (`internal/rank/parity_test.go`) must pass after each training.
+
+## The feedback inputs of the trees (step 7)
+
+The tree models have 8 more inputs at the end of `FEATURES` (`gb.py`): `fb_<key>_keep` and `fb_<key>_clean` for the
+keys rule, app, category and parent folder (each count is capped at 1000). No real feedback exists yet, so
+`gb.simulate_feedback` makes it: a true preference for each row, and counts that follow it (half of the rows have
+no feedback; a row without a rule has no rule counts). The target of `score_want` is the true preference. The
+`score_want` trees use LightGBM monotone constraints: a keep count can only lower the score, and a clean count
+can only raise it. The `score_safe` trees train with the 8 columns at 0, and `rank.Rank` gives them 0 too, so
+feedback never changes `score_safe`, gate 2 or the reasons. `train.py` writes three checks in the report: (a) the
+mean `score_want` of the rows with no feedback against the table target, (b) the monotone test, (c) the safe
+model with changed feedback columns. The parity file has feedback counts for half of the cases.

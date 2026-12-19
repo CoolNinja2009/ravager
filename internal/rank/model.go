@@ -26,8 +26,21 @@ var FeatureNames = func() []string {
 	for _, g := range []string{"other", "image", "video", "audio", "doc", "archive", "code", "exe", "vmdisk"} {
 		n = append(n, "ext_"+g)
 	}
-	return append(n, "rule", "regenerable", "detector", "source_safe")
+	n = append(n, "rule", "regenerable", "detector", "source_safe")
+	for _, k := range []string{"rule", "app", "cat", "parent"} {
+		n = append(n, "fb_"+k+"_keep", "fb_"+k+"_clean")
+	}
+	return n
 }()
+
+// feedbackInputs is the number of feedback features. They are the last features of the vector.
+const feedbackInputs = 8
+
+// feedbackCap is the largest count that a feedback feature has (the same as FB_CAP in train/gb.py).
+const feedbackCap = 1000
+
+// Counts are the numbers of keep and clean lines of the feedback for one key.
+type Counts struct{ Keep, Clean int }
 
 // Input is what the ranker knows of a candidate.
 type Input struct {
@@ -40,6 +53,9 @@ type Input struct {
 	// The flags of the source. All are false for a folder that only the network found or for a built-in
 	// detector.
 	Rule, Regenerable, Detector, SourceSafe bool
+	// Feedback has the counts of the feedback for the rule, the app, the category and the parent folder, in this
+	// order. Only score_want uses them.
+	Feedback [4]Counts
 }
 
 // Features builds the input vector of the trees from the class probabilities and the numbers of a candidate.
@@ -68,7 +84,20 @@ func Features(probs []float64, in Input) []float64 {
 		}
 		x = append(x, v)
 	}
+	for _, c := range in.Feedback {
+		x = append(x, float64(min(max(c.Keep, 0), feedbackCap)), float64(min(max(c.Clean, 0), feedbackCap)))
+	}
 	return x
+}
+
+// withoutFeedback gives a copy of x with the feedback features set to 0. The safe model gets this copy, so
+// feedback never changes score_safe or its reasons.
+func withoutFeedback(x []float64) []float64 {
+	s := append([]float64(nil), x...)
+	for i := len(s) - feedbackInputs; i < len(s); i++ {
+		s[i] = 0
+	}
+	return s
 }
 
 // Ranker has the loaded models.
@@ -137,7 +166,8 @@ type Result struct {
 func (r *Ranker) Rank(in Input) Result {
 	probs := r.Net.Probs(in.Segments, in.Sample)
 	x := Features(probs, in)
-	res := Result{Probs: probs, Safe: round2(r.safe.Prob(x)), Want: round2(r.want.Prob(x))}
+	xs := withoutFeedback(x)
+	res := Result{Probs: probs, Safe: round2(r.safe.Prob(xs)), Want: round2(r.want.Prob(x))}
 	best := 0
 	for i, p := range probs {
 		if p > probs[best] {
@@ -145,7 +175,7 @@ func (r *Ranker) Rank(in Input) Result {
 		}
 	}
 	res.Class = Classes[best]
-	c := r.safe.Contributions(x)
+	c := r.safe.Contributions(xs)
 	for _, i := range Top(c, 3) {
 		sign := "+"
 		if c[i] < 0 {
