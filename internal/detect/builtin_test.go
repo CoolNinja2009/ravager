@@ -1,6 +1,10 @@
 package detect
 
-import "testing"
+import (
+	"testing"
+
+	"ravager/internal/env"
+)
 
 func TestIsSystemFolder(t *testing.T) {
 	for n, want := range map[string]bool{"Microsoft": true, "MicrosoftEdge": true, "Windows Mail": true,
@@ -27,5 +31,23 @@ func TestInstallerApp(t *testing.T) {
 	}
 	if !IsInstallerName("a.MSIXBUNDLE") || IsInstallerName("a.zip") {
 		t.Fatal("IsInstallerName")
+	}
+}
+
+func TestNetworkSkip(t *testing.T) {
+	for _, c := range []struct {
+		os   env.OS
+		name string
+		want bool
+	}{
+		{env.Windows, "Packages", true}, {env.Windows, "Package Cache", true}, {env.Windows, "Microsoft", true},
+		{env.Windows, "NVIDIA", false}, {env.Windows, "cache", false}, {env.Windows, "Code", false},
+		{env.Darwin, "com.apple.Safari", true}, {env.Darwin, "Code", false},
+		{env.Linux, "Trash", true}, {env.Linux, "keyrings", true}, {env.Linux, "org.gnome.Nautilus", true},
+		{env.Linux, "nvidia", false},
+	} {
+		if got := IsNetworkSkipFor(c.os, c.name); got != c.want {
+			t.Errorf("IsNetworkSkipFor(%s, %q) = %v", c.os, c.name, got)
+		}
 	}
 }

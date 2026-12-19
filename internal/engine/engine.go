@@ -51,6 +51,9 @@ type Engine struct {
 	// the folders of the environment. A test replaces it. A scan and an explain call it at most one time, and
 	// only when a built-in detector needs it.
 	Apps func(procs []string) *apps.Evidence
+	// Ranker gives the scores of the models. Nil: the fixed table of DESIGN.md section 9 ("models":"none") and
+	// no network detector. cmd/ravager sets the embedded models (rank.Embedded).
+	Ranker Ranker
 
 	matcher *detect.Matcher
 }
@@ -94,6 +97,8 @@ type item struct {
 	det string
 	// entry is the folder entry of a file (kind "file"). It is nil for a folder.
 	entry *scan.Entry
+	// app is the name of the app folder of an item of the network detector.
+	app string
 }
 
 // result is an item with its measures.
@@ -166,7 +171,7 @@ func (r *run) onSkip(path, why string, err error) {
 func (e *Engine) Scan(ctx context.Context, o Options) Summary {
 	t0 := time.Now()
 	r := newRun(e, ctx, o)
-	e.Sink.Hello(out.Hello{Tool: "ravager", Version: Version, Rules: e.Pack.Version, Models: rank.Models,
+	e.Sink.Hello(out.Hello{Tool: "ravager", Version: Version, Rules: e.Pack.Version, Models: e.modelsName(),
 		OS: string(e.Env.OS())})
 	stop := r.startProgress()
 
@@ -178,6 +183,7 @@ func (e *Engine) Scan(ctx context.Context, o Options) Summary {
 		matched[k] = true
 	}
 	r.scanProjects(matched)
+	r.scanNetwork()
 
 	stop()
 	r.mu.Lock()
@@ -408,7 +414,16 @@ func (r *run) evaluate(it item) result {
 			d.Reasons = append(d.Reasons, "blocked")
 		}
 	}
-	d.ScoreSafe, d.ScoreWant = rank.Scores(d.Group, d.Size, age)
+	src := source{rule: it.rule != nil, regenerable: d.Regenerable, detector: it.hit != nil}
+	switch {
+	case it.rule != nil:
+		src.safe, src.packages = it.rule.Group == "safe", it.rule.Packages
+	case it.hit != nil:
+		src.safe = it.hit.Project.Group == "safe"
+	}
+	if !r.scoreModels(d, it.path, &rec, src) {
+		d.ScoreSafe, d.ScoreWant = rank.Scores(d.Group, d.Size, age)
+	}
 	d.Text = rank.Text(d.Category, d.App, d.Group, d.Reasons, ageDays(now, lastUsed))
 	if len(d.BlockedBy) > 0 {
 		d.Text += " " + strings.Join(d.BlockedBy, ", ") + " runs now. Close it before you clean."

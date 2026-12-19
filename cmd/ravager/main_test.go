@@ -27,6 +27,9 @@ func runCmd(t *testing.T, e env.Env, args ...string) (int, string, string) {
 func fakeProfile(t *testing.T) *env.Fake {
 	t.Helper()
 	f := env.NewFake(fixture.Resolve(t.TempDir()))
+	// These tests use the fixed table of scores (DESIGN.md section 9). models_test.go has the tests with the
+	// models.
+	f.Vars["RAVAGER_MODELS"] = "none"
 	kinds := []env.Known{env.Home, env.Documents, env.Cache, env.Config, env.Data}
 	if f.OS() == env.Windows {
 		kinds = []env.Known{env.Home, env.AppData, env.LocalAppData, env.Documents}

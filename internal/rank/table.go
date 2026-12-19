@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// Models is the name of the loaded models. It is "none" until the models exist.
+// Models is the value of the field "models" when no model is loaded (the fixed table).
 const Models = "none"
 
 // Scores gives score_safe and score_want from the fixed table. A safe item has 0.95 and a review item has
@@ -58,6 +58,8 @@ func Text(category, app, group string, reasons []string, ageDays int) string {
 			b.WriteString(" A source file of the project changed in the last 14 days.")
 		case "mount_inside":
 			b.WriteString(" Another file system is mounted inside this folder, so clean keeps it.")
+		case "model_doubt":
+			b.WriteString(" The models doubt that this is safe to remove, so look at it first.")
 		}
 	}
 	if group == "review" && len(reasons) > 0 && reasons[0] == "rule" {
@@ -92,6 +94,12 @@ func Span(days int) string {
 		return fmt.Sprintf("%d months", days/30)
 	}
 	return fmt.Sprintf("%d years", days/365)
+}
+
+// NetworkText is the text of a folder that only the name network found (category unknown).
+func NetworkText(class, app string) string {
+	what := map[string]string{"cache": "a cache", "build": "build output", "log": "logs", "temp": "temporary files"}[class]
+	return fmt.Sprintf("The names in this folder of %s look like %s. No rule knows it, so look at it before you clean it.", app, what)
 }
 
 // OrphanText is the text of an orphan folder.

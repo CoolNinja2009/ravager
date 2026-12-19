@@ -58,6 +58,9 @@ func (e *Engine) explain(ctx context.Context, path string, o Options) (out.Expla
 		it, found = r.builtinItem(path)
 	}
 	if !found {
+		it, found = r.networkItem(path)
+	}
+	if !found {
 		if p := e.admit(path, protect.FromRule, nil); p.Protected {
 			ex.Protected, ex.Why = true, p.Why
 		} else {
@@ -66,6 +69,15 @@ func (e *Engine) explain(ctx context.Context, path string, o Options) (out.Expla
 		return ex, nil
 	}
 	res := r.evaluate(it)
+	// A folder in an orphan place that is not an orphan can be a find of the network (the scan tries the
+	// orphan detector first).
+	if it.det == detect.OrphanID && res.why != "" && !res.protected.Protected {
+		if nit, ok := r.networkItem(path); ok {
+			if nres := r.evaluate(nit); nres.why == "" || nres.protected.Protected {
+				res = nres
+			}
+		}
+	}
 	switch {
 	case res.protected.Protected:
 		ex.Protected, ex.Why = true, res.protected.Why

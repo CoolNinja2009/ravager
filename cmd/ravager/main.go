@@ -120,6 +120,34 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, e env.Env
 	return cmdScan(ctx, a, e, pack, stdout, stderr)
 }
 
+// ranker gives the embedded models (DESIGN.md section 9), or nil when the variable RAVAGER_MODELS is "none"
+// (the fixed table). A model file that cannot be read also gives nil: the program then works as before step 6.
+func ranker(e env.Env) engine.Ranker {
+	if e.Getenv("RAVAGER_MODELS") == "none" {
+		return nil
+	}
+	r, err := rank.Embedded()
+	if err != nil {
+		return nil
+	}
+	return r
+}
+
+// modelsName gives the value of the field "models" of the output.
+func modelsName(e env.Env) string {
+	if r := ranker(e); r != nil {
+		return r.Models()
+	}
+	return rank.Models
+}
+
+// newEngine makes an engine with the models.
+func newEngine(e env.Env, p *rules.Pack, s out.Sink) *engine.Engine {
+	eng := engine.New(e, p, protect.New(e), s)
+	eng.Ranker = ranker(e)
+	return eng
+}
+
 // loadPack loads the embedded pack and the user rules. A bad user file is a warning.
 func loadPack(e env.Env, stderr io.Writer) (*rules.Pack, error) {
 	l := rules.Loader{Env: e, Guard: protect.New(e)}
@@ -315,11 +343,11 @@ func parseSize(s string) (int64, error) {
 func cmdVersion(a args, p *rules.Pack, e env.Env, w io.Writer) int {
 	if a.json {
 		j := out.NewJSON(w, nil)
-		j.Hello(out.Hello{Tool: "ravager", Version: engine.Version, Rules: p.Version, Models: rank.Models,
+		j.Hello(out.Hello{Tool: "ravager", Version: engine.Version, Rules: p.Version, Models: modelsName(e),
 			OS: string(e.OS())})
 		return exitOK
 	}
-	fmt.Fprintf(w, "ravager %s\nrules %s\nmodels %s\n", engine.Version, p.Version, rank.Models)
+	fmt.Fprintf(w, "ravager %s\nrules %s\nmodels %s\n", engine.Version, p.Version, modelsName(e))
 	return exitOK
 }
 
@@ -400,7 +428,7 @@ func cmdExplain(ctx context.Context, a args, e env.Env, p *rules.Pack, stdout, s
 		fmt.Fprintf(stderr, "ravager explain: %v\n", err)
 		return exitUsage
 	}
-	eng := engine.New(e, p, protect.New(e), out.Discard{})
+	eng := newEngine(e, p, out.Discard{})
 	ex := eng.ExplainWith(ctx, path, engine.Options{Limits: a.limits})
 	if a.json {
 		out.NewJSON(stdout, nil).Line(ex)
@@ -455,7 +483,7 @@ func cmdScan(ctx context.Context, a args, e env.Env, p *rules.Pack, stdout, stde
 		}
 		opts.Paths = append(opts.Paths, ap)
 	}
-	eng := engine.New(e, p, protect.New(e), sink)
+	eng := newEngine(e, p, sink)
 	sum := eng.Scan(ctx, opts)
 	if j != nil && j.Err() != nil {
 		fmt.Fprintf(stderr, "ravager scan: cannot write the output: %v\n", j.Err())
@@ -494,7 +522,7 @@ func cmdClean(ctx context.Context, a args, e env.Env, p *rules.Pack, stdout, std
 	} else {
 		sink = out.NewCleanTable(stdout, stderr)
 	}
-	eng := engine.New(e, p, protect.New(e), out.Discard{})
+	eng := newEngine(e, p, out.Discard{})
 	sum := eng.Clean(ctx, items, recycle.New(newBin(e)), engine.CleanOptions{Limits: a.limits, DryRun: a.dryRun, Review: a.review}, sink)
 	switch {
 	case j != nil && j.Err() != nil:
@@ -520,7 +548,7 @@ func cmdUnfold(a args, e env.Env, p *rules.Pack, stdout, stderr io.Writer) int {
 	var j *out.JSON
 	if a.json {
 		j = out.NewJSON(stdout, nil)
-		j.Hello(out.Hello{Tool: "ravager", Version: engine.Version, Rules: p.Version, Models: rank.Models,
+		j.Hello(out.Hello{Tool: "ravager", Version: engine.Version, Rules: p.Version, Models: modelsName(e),
 			OS: string(e.OS())})
 	}
 	res, err := recycle.Unfold(folder)

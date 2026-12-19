@@ -13,6 +13,7 @@ const (
 	OrphanID    = "orphan"        // folders that an uninstalled app left (category orphan)
 	StaleID     = "stale"         // large entries of Downloads that nobody used (category stale)
 	InstallerID = "old-installer" // installers in Downloads of apps that are installed (category leftover)
+	NetworkID   = "network"       // folders that only the name network found (category unknown, DESIGN.md 9.3)
 )
 
 // The defaults of the thresholds.
@@ -111,6 +112,54 @@ var linuxExact = map[string]bool{
 // Names that start with these prefixes belong to the desktop or to the system of Linux.
 var linuxPrefix = []string{"org.gnome.", "org.kde.", "org.freedesktop.", "org.gtk.", "org.flatpak.",
 	"io.snapcraft.", "snap-"}
+
+// The skip lists of the network detector (DESIGN.md section 9.3, gate 3). The network never looks into these
+// folders of the orphan places. They hold app state, credentials, installer files or the Trash of the system, and
+// their names can look like a cache. The list is shorter than the list of the orphan detector: a cache in the
+// folder of a driver (nvidia) or a shared folder (cache) is a good find of the network. The names are in lower
+// case.
+var networkExact = map[env.OS]map[string]bool{
+	env.Windows: {
+		// App containers of Windows (the unsaved tabs of Notepad are there), installer files that repair and
+		// uninstall need, and other folders of Windows itself.
+		"packages": true, "package cache": true, "downloaded installations": true, "squirreltemp": true,
+		"programs": true, "virtualstore": true, "connecteddevicesplatform": true, "comms": true, "publishers": true,
+		"peerdistrepub": true, "identities": true, "assembly": true, "application data": true, "history": true,
+		"temporary internet files": true, "temp": true, "crashdumps": true, "ravager": true,
+	},
+	env.Darwin: {
+		"addressbook": true, "mobilesync": true, "icloud": true, "clouddocs": true, "cloudstorage": true,
+		"crashreporter": true, "diagnosticreports": true, "knowledge": true, "callhistorydb": true,
+		"differentialprivacy": true, "fileprovider": true, "apple": true, "com.apple": true, "ravager": true,
+	},
+	env.Linux: {
+		"dconf": true, "pulse": true, "pipewire": true, "wireplumber": true, "gvfs": true, "systemd": true,
+		"mime": true, "applications": true, "icons": true, "autostart": true, "dbus-1": true,
+		"xdg-desktop-portal": true, "menus": true, "flatpak": true, "trash": true, "keyrings": true,
+		"kwalletd": true, "akonadi": true, "evolution": true, "tracker3": true, "containers": true,
+		"libvirt": true, "gnome-boxes": true, "wine": true, "gnupg": true, "gcloud": true, "ravager": true,
+	},
+}
+
+var networkPrefix = map[env.OS][]string{
+	env.Windows: {"microsoft", "windows"},
+	env.Darwin:  darwinPrefix,
+	env.Linux:   linuxPrefix,
+}
+
+// IsNetworkSkipFor tells if the network detector of a system never looks into a folder of an orphan place.
+func IsNetworkSkipFor(os env.OS, name string) bool {
+	n := strings.ToLower(strings.TrimSpace(name))
+	if networkExact[os][n] {
+		return true
+	}
+	for _, p := range networkPrefix[os] {
+		if strings.HasPrefix(n, p) {
+			return true
+		}
+	}
+	return false
+}
 
 // IsSystemFolder tells if a folder name is on the skip list of the orphan detector for Windows. It is
 // IsSystemFolderFor with the system Windows.

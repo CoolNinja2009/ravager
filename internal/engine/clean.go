@@ -19,7 +19,6 @@ import (
 	"ravager/internal/env"
 	"ravager/internal/out"
 	"ravager/internal/protect"
-	"ravager/internal/rank"
 	"ravager/internal/recycle"
 	"ravager/internal/scan"
 )
@@ -146,7 +145,7 @@ type CleanSummary struct {
 // move, it runs the checks of DESIGN.md section 8 again. A fatal error of the mover stops the run at once.
 func (e *Engine) Clean(ctx context.Context, items []CleanItem, m *recycle.Mover, o CleanOptions, sink out.CleanSink) CleanSummary {
 	t0 := time.Now()
-	sink.Hello(out.Hello{Tool: "ravager", Version: Version, Rules: e.Pack.Version, Models: rank.Models,
+	sink.Hello(out.Hello{Tool: "ravager", Version: Version, Rules: e.Pack.Version, Models: e.modelsName(),
 		OS: string(e.Env.OS())})
 	var sum CleanSummary
 	// Each path one time, in the order of the file.

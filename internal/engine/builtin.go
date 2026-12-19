@@ -241,6 +241,16 @@ func (r *run) evaluateBuiltin(it item) result {
 		return res
 	}
 	name := filepath.Base(env.Short(it.path))
+	if it.det == detect.NetworkID {
+		switch {
+		case detect.IsNetworkSkipFor(e.Env.OS(), it.app):
+			res.why = "system_folder"
+			return res
+		case r.ruleNear(it.path):
+			res.why = "rule_inside"
+			return res
+		}
+	}
 	if it.det == detect.OrphanID {
 		switch {
 		case detect.IsSystemFolderFor(e.Env.OS(), name):
@@ -302,6 +312,11 @@ func (r *run) evaluateBuiltin(it item) result {
 	d.Group, d.Regenerable = "review", false
 	idleReason := "idle_days:" + itoa(idle)
 	switch it.det {
+	case detect.NetworkID:
+		if why := r.evaluateNetwork(d, it.path, it.app, &rec, idle); why != "" {
+			res.why = why
+			return res
+		}
 	case detect.OrphanID:
 		if idle < lim.OrphanDays {
 			res.why = "too_new"
@@ -344,7 +359,9 @@ func (r *run) evaluateBuiltin(it item) result {
 	if mounts.Load() > 0 {
 		d.Reasons = append(d.Reasons, ReasonMountInside)
 	}
-	d.ScoreSafe, d.ScoreWant = rank.Scores(d.Group, d.Size, idle)
+	if it.det != detect.NetworkID && !r.scoreModels(d, it.path, &rec, source{}) {
+		d.ScoreSafe, d.ScoreWant = rank.Scores(d.Group, d.Size, idle)
+	}
 	res.protected = e.admit(it.path, protect.FromRule, &rec)
 	return res
 }
