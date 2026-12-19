@@ -1,18 +1,23 @@
 # Claude guide to Ravager
 
-Ravager is a command-line disk cleaner in Go. Read `DESIGN.md` before you change code. It has the
-architecture, the output format, the safety rules and the sequence of the work.
+Ravager is a command-line disk cleaner in Go for Windows, macOS and Linux. Read `DESIGN.md` before you change
+code. It has the architecture, the output format, the safety rules and the sequence of the work. Section 13 has
+the design of the three systems.
 
 ## Safety rules (these have priority over all other rules)
 
 - **Never run `ravager clean` on real folders of the owner during development.** Use a fixture folder only.
-  The reason: a bug can move real files of the owner to the Recycle Bin.
+  The reason: a bug can move real files of the owner to the Recycle Bin or the Trash.
 - **Never let a test use the real user profile.** Each test sets a fake environment (`internal/env`).
 - Only `internal/recycle` can delete, move or rename a file of the user.
 - Ravager never deletes permanently, and it never follows a junction or a symbolic link.
 - A model can never put an item in the `safe` group. Only a rule or a detector can do this.
 - A real scan of the PC of the owner (`ravager scan`) only reads, and is permitted. Do not put its output in
   git, because it contains personal folder names.
+- Never empty the Recycle Bin or a Trash folder of the owner. Never add a plain rename (`os.Rename`) to
+  `internal/recycle`: the only rename is `recycle.RenameNoReplace`, which never replaces an entry.
+- The code of macOS and Linux did not run on a real system (`DESIGN.md` section 13.13). Do not say that it is
+  tested. Say what ran and what did not.
 
 ## Build and test
 
@@ -20,7 +25,14 @@ architecture, the output format, the safety rules and the sequence of the work.
 go build -o bin/ravager.exe ./cmd/ravager
 go vet ./...
 go test ./...
+go run ./tools/crosscheck
 ```
+
+`crosscheck` builds and vets the code and the tests for `windows`, `darwin` and `linux` (`amd64` and `arm64`). It
+must pass before each commit. It is the only check of the files with the suffix `_darwin.go`, `_linux.go` and
+`_unix.go` on a Windows PC. There are no `_other.go` files, no cgo and no `unsafe` in the code of macOS and Linux.
+Put each decision in a file with no build tag (pure code), so the tests on each host check it for the three
+systems with `env.NewFakeOS`. Keep the files of one system thin.
 
 ## Work rules
 
@@ -36,10 +48,16 @@ go test ./...
 
 ## Map
 
-The map of the packages is in section 4 of `DESIGN.md`. `internal/apps` lists the processes that run (for
-`blocked_by`) and builds the evidence names of the installed apps (`apps.go`, registry in `sources_windows.go`).
-The built-in detectors (orphan, stale, old-installer) are in `internal/detect/builtin.go` (ids, thresholds, skip
-list of system folders) and `internal/engine/builtin.go` (the pipeline). The exact reader and the measure of phase 2 are in `internal/scan/exact_windows.go` and
+The map of the packages is in section 4 of `DESIGN.md`. `internal/env` has the path style and the layout of each
+system (`layout.go`: the known folders, the folder sets such as `system`, `private` and `orphan`, and the rule
+variables). `internal/rules/spec.go` has the pack format for the three systems (`paths`, `running` and `source`
+for each system); the loader checks the section of each system on each host. `internal/apps` lists the processes
+that run (for `blocked_by`) and builds the evidence names of the installed apps (`apps.go`, registry in
+`sources_windows.go`; for macOS and Linux the parsers `plist.go`, `desktop.go`, `packages.go`, `procfs.go`, the
+sources `unix.go`, and the match of process names `procmatch.go`).
+The built-in detectors (orphan, stale, old-installer) are in `internal/detect/builtin.go` (ids, thresholds, and
+for each system the skip list of system folders and the installer names) and `internal/engine/builtin.go` (the
+pipeline). The exact reader and the measure of phase 2 are in `internal/scan/exact_windows.go` and
 `internal/scan/measure.go`. The readers of macOS and Linux are in `internal/scan/attr_unix.go` (fast),
 `exact_unix.go`, `stat_linux.go`, `stat_darwin.go`, `volume_*.go` (the access time for each volume) and `final_linux.go`,
 `final_darwin.go`. Their decisions (mount points, online-only, creation and access time) are pure code in
