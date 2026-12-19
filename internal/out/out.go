@@ -75,6 +75,15 @@ type Candidate struct {
 	Detail
 }
 
+// The why codes of a skipped line (DESIGN.md sections 5 and 13.6). reparse and mount are expected and do not
+// change the exit code. denied and error do.
+const (
+	WhyReparse = "reparse" // a link or a reparse point that the scan did not follow
+	WhyMount   = "mount"   // the root of another file system below a scanned folder (macOS and Linux)
+	WhyDenied  = "denied"
+	WhyError   = "error"
+)
+
 // Skipped tells that the scan did not read a folder.
 type Skipped struct {
 	Head
@@ -340,11 +349,14 @@ func (t *Table) Done(d Done) {
 	if d.BytesBlocked > 0 {
 		fmt.Fprintf(t.w, "Blocked by a process that runs now: %s.\n", HumanSize(d.BytesBlocked))
 	}
-	unread, links := 0, 0
+	unread, links, mounts := 0, 0, 0
 	for _, s := range t.skipped {
-		if s.Why == "reparse" {
+		switch s.Why {
+		case WhyReparse:
 			links++
-		} else {
+		case WhyMount:
+			mounts++
+		default:
 			unread++
 		}
 	}
@@ -353,6 +365,9 @@ func (t *Table) Done(d Done) {
 	}
 	if links > 0 {
 		fmt.Fprintf(t.errw, "%d links (junctions and symbolic links) were not followed.\n", links)
+	}
+	if mounts > 0 {
+		fmt.Fprintf(t.errw, "%d mount points (other file systems) were not entered.\n", mounts)
 	}
 }
 

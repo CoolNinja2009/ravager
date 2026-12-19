@@ -41,6 +41,9 @@ type Engine struct {
 	Workers int
 	// ReadDir replaces the folder reader of the scanner (the fast and the exact one). Only tests set it.
 	ReadDir func(path string) ([]scan.Entry, error)
+	// Stat replaces the reader of one entry (scan.Stat) for the check "the item is a mount point". Only tests set
+	// it.
+	Stat func(path string) (scan.Entry, error)
 	// Procs lists the names of the processes that run now. The default is apps.Running. A test replaces it.
 	// A scan and an explain call it one time.
 	Procs func() []string
@@ -149,7 +152,7 @@ func (r *run) scanCfg() scan.Config {
 
 func (r *run) onSkip(path, why string, err error) {
 	r.skipped.Add(1)
-	if why != scan.WhyReparse {
+	if !scan.Expected(why) {
 		r.readErrs.Add(1)
 	}
 	s := out.Skipped{Path: path, Why: why}
@@ -285,6 +288,17 @@ func (e *Engine) readDir(dir string) ([]scan.Entry, error) {
 	return scan.ReadDir(dir)
 }
 
+// isMount tells if the item is itself the root of another file system (macOS and Linux). Such an item is not a
+// candidate (why mount). A path that cannot be read is not a mount point here: the measure reports it.
+func (e *Engine) isMount(path string) bool {
+	stat := e.Stat
+	if stat == nil {
+		stat = scan.Stat
+	}
+	st, err := stat(path)
+	return err == nil && st.Mount
+}
+
 // hasProof tells if one of the names is directly in the folder (a file or a folder, no reparse point).
 func (e *Engine) hasProof(dir string, names []string) bool {
 	entries, _ := e.readDir(dir)
@@ -315,19 +329,17 @@ func (r *run) evaluate(it item) result {
 		res.protected = p
 		return res
 	}
+	if e.isMount(it.path) {
+		res.why = scan.WhyMount
+		return res
+	}
 	if it.rule != nil && len(it.rule.Proof) > 0 && !e.hasProof(it.path, it.rule.Proof) {
 		res.why = "no_proof"
 		return res
 	}
 	cfg := r.scanCfg()
-	var unread atomic.Int64
-	base := cfg.OnSkip
-	cfg.OnSkip = func(p, why string, err error) {
-		if why != scan.WhyReparse {
-			unread.Add(1)
-		}
-		base(p, why, err)
-	}
+	var unread, mounts atomic.Int64
+	cfg.OnSkip = countSkips(cfg.OnSkip, &unread, &mounts)
 	links := (it.rule != nil && it.rule.Links) || (it.hit != nil && it.hit.Project.Links)
 	use, _ := scan.MeasureExact(r.ctx, it.path, cfg, links)
 	if r.ctx.Err() != nil {
@@ -377,6 +389,10 @@ func (r *run) evaluate(it item) result {
 		d.Group = "review"
 		d.Reasons = append(d.Reasons, "unread_part")
 	}
+	if mounts.Load() > 0 {
+		d.Group = "review"
+		d.Reasons = append(d.Reasons, ReasonMountInside)
+	}
 	if e.Guard.ReviewOnly(it.path) {
 		d.Group = "review"
 		d.Reasons = append(d.Reasons, "review_only")
@@ -407,6 +423,24 @@ func (r *run) evaluate(it item) result {
 	}
 	res.protected = e.admit(it.path, it.origin, &checked)
 	return res
+}
+
+// ReasonMountInside is the reason of a candidate with a mount point inside (macOS and Linux). Its group is
+// review, and clean keeps it (why mount): a move to the Trash would take the files of the other file system.
+const ReasonMountInside = "mount_inside"
+
+// countSkips wraps the skip function of a measure. It counts the parts that could not be read (not a link and
+// not a mount point) in unread, and the mount points in mounts.
+func countSkips(base func(p, why string, err error), unread, mounts *atomic.Int64) func(p, why string, err error) {
+	return func(p, why string, err error) {
+		switch {
+		case why == scan.WhyMount:
+			mounts.Add(1)
+		case !scan.Expected(why):
+			unread.Add(1)
+		}
+		base(p, why, err)
+	}
 }
 
 // publish writes a candidate to the sink when it passes the filters. It tells if it wrote it.

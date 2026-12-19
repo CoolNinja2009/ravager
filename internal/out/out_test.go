@@ -138,6 +138,18 @@ func TestTableSplitsTheSkipNotes(t *testing.T) {
 	}
 }
 
+func TestTableNoteForMountPoints(t *testing.T) {
+	var o, e bytes.Buffer
+	tb := NewTableFor(&o, &e, env.Linux)
+	tb.Skipped(Skipped{Path: `/home/u/mnt`, Why: WhyMount})
+	tb.Skipped(Skipped{Path: `/home/u/l`, Why: WhyReparse})
+	tb.Done(Done{Skipped: 2})
+	s := e.String()
+	if !strings.Contains(s, "1 mount points") || !strings.Contains(s, "1 links") || strings.Contains(s, "could not be read") {
+		t.Fatalf("notes: %q", s)
+	}
+}
+
 func TestTableFileAndStaleRowsAreNotJoined(t *testing.T) {
 	var o, e bytes.Buffer
 	tb := NewTableFor(&o, &e, env.Windows)

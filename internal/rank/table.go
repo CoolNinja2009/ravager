@@ -56,6 +56,8 @@ func Text(category, app, group string, reasons []string, ageDays int) string {
 			b.WriteString(" Git is not available, so it is not known if git tracks files here.")
 		case "project_active":
 			b.WriteString(" A source file of the project changed in the last 14 days.")
+		case "mount_inside":
+			b.WriteString(" Another file system is mounted inside this folder, so clean keeps it.")
 		}
 	}
 	if group == "review" && len(reasons) > 0 && reasons[0] == "rule" {
