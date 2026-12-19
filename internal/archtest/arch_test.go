@@ -73,20 +73,34 @@ func calls(t *testing.T, filter func(rel string) bool) []call {
 	return out
 }
 
-// diskChanges gives the calls that delete, move or rename a file, or set its time without a follow of links.
-// Only internal/recycle can make them.
+// diskChanges gives the calls that delete, move or rename a file, make a link, change the content, the mode,
+// the owner or the time of an existing file. Only internal/recycle (and the fixture maker) can make them. The
+// program makes its own new files with os.OpenFile and O_EXCL (scan --out), which never replaces a file, so
+// os.OpenFile and os.Mkdir are not in the list.
 func diskChanges() map[string]bool {
-	banned := map[string]bool{"os.Remove": true, "os.RemoveAll": true, "os.Rename": true}
-	// The Windows functions that delete or move, in the forms of golang.org/x/sys/windows and syscall.
+	banned := map[string]bool{"os.Remove": true, "os.RemoveAll": true, "os.Rename": true,
+		// A link, a mode, an owner or a time: the program never changes them on a file of the user.
+		"os.Link": true, "os.Symlink": true, "os.Chmod": true, "os.Chown": true, "os.Lchown": true, "os.Chtimes": true,
+		// These replace the content of a file that exists.
+		"os.Truncate": true, "os.WriteFile": true, "os.Create": true}
+	// The Windows functions that delete, move, link or set attributes or times, in the forms of
+	// golang.org/x/sys/windows and syscall.
 	for _, pkg := range []string{"windows", "syscall"} {
-		for _, fn := range []string{"DeleteFile", "RemoveDirectory", "MoveFile", "MoveFileEx", "SHFileOperation"} {
+		for _, fn := range []string{"DeleteFile", "RemoveDirectory", "MoveFile", "MoveFileEx", "SHFileOperation",
+			"CreateHardLink", "CreateSymbolicLink", "SetFileAttributes", "SetFileTime", "SetFileInformationByHandle"} {
 			banned[pkg+"."+fn] = true
 			banned[pkg+"."+fn+"W"] = true
 		}
 	}
-	// The functions of golang.org/x/sys/unix that rename, delete or set times (macOS and Linux).
-	for _, fn := range []string{"Renameat2", "RenamexNp", "Renameat", "Rename", "Unlink", "Unlinkat", "Rmdir", "UtimesNanoAt"} {
-		banned["unix."+fn] = true
+	// The functions of golang.org/x/sys/unix and syscall that rename, delete, link, truncate or set modes,
+	// owners or times (macOS and Linux).
+	for _, pkg := range []string{"unix", "syscall"} {
+		for _, fn := range []string{"Renameat2", "RenamexNp", "RenameatxNp", "Renameat", "Rename", "Exchangedata",
+			"Unlink", "Unlinkat", "Rmdir", "Link", "Linkat", "Symlink", "Symlinkat", "Truncate", "Ftruncate",
+			"Chmod", "Fchmod", "Fchmodat", "Chown", "Fchown", "Lchown", "Fchownat",
+			"Utimes", "UtimesNano", "UtimesNanoAt", "Futimes", "Futimesat", "Lutimes"} {
+			banned[pkg+"."+fn] = true
+		}
 	}
 	return banned
 }
@@ -120,7 +134,8 @@ func TestTheBanSeesTheRecycleCalls(t *testing.T) {
 			found[c.name] = true
 		}
 	}
-	for _, want := range []string{"windows.MoveFileEx", "unix.Renameat2", "unix.RenamexNp", "unix.UtimesNanoAt", "os.Remove"} {
+	for _, want := range []string{"windows.MoveFileEx", "windows.SetFileTime", "unix.Renameat2", "unix.RenamexNp",
+		"unix.UtimesNanoAt", "unix.Unlink", "os.Remove", "os.Rename", "os.Link"} {
 		if !found[want] {
 			t.Errorf("the walk did not find %s in internal/recycle", want)
 		}
@@ -188,16 +203,17 @@ func imports(t *testing.T) []call {
 	return out
 }
 
-// TestOnlyTheCommandUsesTheRealBin: only cmd/ravager makes the real Recycle Bin (internal/recycle/shell). No
-// non-test code uses the fake bin. The engine gets the bin through the interface of internal/recycle.
+// TestOnlyTheCommandUsesTheRealBin: only cmd/ravager makes the real bins: the Recycle Bin of Windows
+// (internal/recycle/shell) and the Trash of macOS and Linux (internal/recycle/trash). No non-test code uses the
+// fake bin. The engine gets the bin through the interface of internal/recycle.
 func TestOnlyTheCommandUsesTheRealBin(t *testing.T) {
-	n := 0
+	n := map[string]int{}
 	for _, im := range imports(t) {
 		switch {
-		case im.name == "ravager/internal/recycle/shell":
-			n++
+		case im.name == "ravager/internal/recycle/shell" || im.name == "ravager/internal/recycle/trash":
+			n[im.name]++
 			if !strings.HasPrefix(im.file, "cmd/ravager/") {
-				t.Errorf("%s imports the real bin: only cmd/ravager can", im.file)
+				t.Errorf("%s imports the real bin %s: only cmd/ravager can", im.file, im.name)
 			}
 		case im.name == "ravager/internal/recycle/fakebin":
 			t.Errorf("%s imports the fake bin: only tests can", im.file)
@@ -206,8 +222,10 @@ func TestOnlyTheCommandUsesTheRealBin(t *testing.T) {
 			t.Errorf("%s imports internal/recycle: only the command and the engine can", im.file)
 		}
 	}
-	if n == 0 {
-		t.Fatal("no file imports the real bin: the filter is wrong")
+	for _, b := range []string{"ravager/internal/recycle/shell", "ravager/internal/recycle/trash"} {
+		if n[b] == 0 {
+			t.Fatalf("no file imports %s: the filter is wrong", b)
+		}
 	}
 }
 

@@ -21,7 +21,6 @@ import (
 	"ravager/internal/protect"
 	"ravager/internal/rank"
 	"ravager/internal/recycle"
-	"ravager/internal/recycle/shell"
 	"ravager/internal/rules"
 )
 
@@ -135,8 +134,9 @@ Exit codes: 0 all parts are back, 1 wrong usage, 2 some parts stay in .ravager-l
 folder (nothing changed).
 `
 
-// newBin makes the Recycle Bin of clean. Tests replace it with a fake bin. The real bin panics in a test.
-var newBin = func() recycle.Bin { return shell.New() }
+// newBin makes the bin of clean: the Recycle Bin on Windows (bin_windows.go), the Trash on macOS and Linux
+// (bin_unix.go). Tests replace it with a fake bin. The real bin panics in a test.
+var newBin = realBin
 
 // run runs one command and returns the exit code.
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, e env.Env) int {
@@ -574,7 +574,7 @@ func cmdClean(ctx context.Context, a args, e env.Env, p *rules.Pack, stdout, std
 		sink = out.NewCleanTable(stdout, stderr)
 	}
 	eng := engine.New(e, p, protect.New(e), out.Discard{})
-	sum := eng.Clean(ctx, items, recycle.New(newBin()), engine.CleanOptions{Limits: a.limits, DryRun: a.dryRun, Review: a.review}, sink)
+	sum := eng.Clean(ctx, items, recycle.New(newBin(e)), engine.CleanOptions{Limits: a.limits, DryRun: a.dryRun, Review: a.review}, sink)
 	switch {
 	case j != nil && j.Err() != nil:
 		fmt.Fprintf(stderr, "ravager clean: cannot write the output: %v\n", j.Err())
