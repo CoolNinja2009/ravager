@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"ravager/internal/env"
 	"ravager/internal/recycle"
 	"ravager/internal/recycle/fakebin"
 )
@@ -45,17 +44,15 @@ func TestCleanUsage(t *testing.T) {
 func TestCleanCommand(t *testing.T) {
 	f := fakeProfile(t)
 	bin := useFakeBin(t)
-	la := f.Folder(env.LocalAppData)
-	d3d := filepath.Join(la, "D3DSCache")
-	os.MkdirAll(d3d, 0o755)
-	os.WriteFile(filepath.Join(d3d, "a"), make([]byte, 100), 0o644)
-	dumps := filepath.Join(la, "CrashDumps")
+	d3d := safeFolder(t, f) // the safe rule of the host
+	_, _, reviewID := hostRules(f)
+	dumps := rulePath(t, f, reviewID) // the review rule of the host
 	os.MkdirAll(dumps, 0o755)
 	os.WriteFile(filepath.Join(dumps, "x.dmp"), make([]byte, 100), 0o644)
 	old := f.Clock.AddDate(-1, 0, 0)
 	os.Chtimes(filepath.Join(dumps, "x.dmp"), old, old)
 	code, scanOut, _ := runCmd(t, f, "scan", "--json")
-	if code != 0 || !strings.Contains(scanOut, "D3DSCache") || !strings.Contains(scanOut, "CrashDumps") {
+	if code != 0 || !strings.Contains(scanOut, filepath.Base(d3d)) || !strings.Contains(scanOut, filepath.Base(dumps)) {
 		t.Fatalf("scan: %d %s", code, scanOut)
 	}
 	list := filepath.Join(t.TempDir(), "scan.jsonl")
@@ -91,7 +88,7 @@ func TestCleanCommand(t *testing.T) {
 		t.Fatalf("clean: %d %s %v", code, o, bin.Moved())
 	}
 	if _, err := os.Stat(d3d); !os.IsNotExist(err) {
-		t.Fatal("D3DSCache is still there")
+		t.Fatal("the safe folder is still there")
 	}
 	// Again: the items are gone now. They are kept with the why missing.
 	code, o, _ = runCmd(t, f, "clean", "--from", list, "--review", "--json")
@@ -104,9 +101,7 @@ func TestCleanStopsWithExitCode3(t *testing.T) {
 	f := fakeProfile(t)
 	bin := useFakeBin(t)
 	bin.Lie = true
-	d3d := filepath.Join(f.Folder(env.LocalAppData), "D3DSCache")
-	os.MkdirAll(d3d, 0o755)
-	os.WriteFile(filepath.Join(d3d, "a"), make([]byte, 100), 0o644)
+	safeFolder(t, f)
 	_, scanOut, _ := runCmd(t, f, "scan", "--json")
 	list := filepath.Join(t.TempDir(), "scan.jsonl")
 	os.WriteFile(list, []byte(scanOut), 0o644)
@@ -129,14 +124,12 @@ func TestCleanRealBinPanicsInTests(t *testing.T) {
 func TestScanOutAndEncodings(t *testing.T) {
 	f := fakeProfile(t)
 	bin := useFakeBin(t)
-	d3d := filepath.Join(f.Folder(env.LocalAppData), "D3DSCache")
-	os.MkdirAll(d3d, 0o755)
-	os.WriteFile(filepath.Join(d3d, "a"), make([]byte, 100), 0o644)
+	d3d := safeFolder(t, f)
 	dir := t.TempDir()
 	file := filepath.Join(dir, "scan.jsonl")
 	// Without --json: the table on the screen, the JSON lines in the file.
 	code, o, _ := runCmd(t, f, "scan", "--out", file)
-	if code != 0 || !strings.Contains(o, "D3DSCache") || strings.Contains(o, `"type"`) {
+	if code != 0 || !strings.Contains(o, filepath.Base(d3d)) || strings.Contains(o, `"type"`) {
 		t.Fatalf("scan --out: %d %s", code, o)
 	}
 	data, err := os.ReadFile(file)

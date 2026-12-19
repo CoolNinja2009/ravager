@@ -13,7 +13,7 @@ import (
 	"ravager/internal/detect"
 	"ravager/internal/env"
 	"ravager/internal/out"
-	"ravager/tools/mkfixture/fixture"
+	"ravager/tools/mkfixture/fixtime"
 )
 
 // age sets the write, access and creation times of a file or of all that a folder holds.
@@ -24,10 +24,10 @@ func age(t *testing.T, root string, days int) {
 		if err != nil {
 			return err
 		}
-		if err := os.Chtimes(p, tm, tm); err != nil {
+		if err := fixtime.Default.SetTimes(p, tm, tm); err != nil {
 			return err
 		}
-		return fixture.SetCreated(p, tm)
+		return fixtime.Default.SetCreated(p, tm)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -44,10 +44,78 @@ func putOld(t *testing.T, p string, n, days int) {
 // evidenceOf makes an engine tweak with registry data and processes.
 func evidenceOf(s apps.Sources, procs ...string) func(*Engine) {
 	return func(e *Engine) {
-		env := e.Env
+		en := e.Env
 		e.Procs = func() []string { return procs }
-		e.Apps = func(p []string) *apps.Evidence { return apps.Build(s, env, p) }
+		e.Apps = func(p []string) *apps.Evidence {
+			src := s
+			if src.Roots == nil && en.OS() != env.Windows {
+				// macOS and Linux: the folders of the set apps of the fake profile, never the real system.
+				src.Roots = &apps.Roots{OS: en.OS(), AppFolders: en.Folders(env.SetApps)}
+			}
+			return apps.Build(src, en, p)
+		}
 	}
+}
+
+// installApp makes the folder of an installed app in the folder of the set apps of the fake profile of the
+// host (Program Files on Windows, /Applications on macOS, /opt on Linux). The evidence of macOS and Linux needs
+// at least one app to be reliable.
+func installApp(t *testing.T, f *env.Fake, name string) string {
+	t.Helper()
+	var dir string
+	switch f.OS() {
+	case env.Windows:
+		dir = filepath.Join(f.Folder(env.ProgramFiles), name)
+	case env.Darwin:
+		dir = filepath.Join(appsFolder(t, f, "Applications"), name+".app")
+	default:
+		dir = filepath.Join(appsFolder(t, f, "opt"), name)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// appsFolder gives the folder of the set apps with a base name.
+func appsFolder(t *testing.T, f *env.Fake, base string) string {
+	t.Helper()
+	for _, p := range f.Folders(env.SetApps) {
+		if filepath.Base(p) == base {
+			return p
+		}
+	}
+	t.Fatalf("the set apps of %s has no folder %s", f.OS(), base)
+	return ""
+}
+
+// hostSafeRule gives the path of a safe rule folder of the host. Its rule is old-safe in the fixture.
+func hostSafeRule(t *testing.T, f *env.Fake) string {
+	t.Helper()
+	if f.OS() == env.Windows {
+		return rulePath(t, f, "d3d-shader-cache", 0)
+	}
+	return rulePath(t, f, "go-build-cache", 0)
+}
+
+// installerNames gives the names of installers for the host: an installer of an app that is installed, an
+// older one, and one of an app that is not installed.
+func installerNames(os env.OS) (live, old, other string) {
+	switch os {
+	case env.Darwin:
+		return "LiveApp-2.3.1-macOS-universal.dmg", "LiveApp-1.0.0-arm64.pkg", "OtherApp-1.0.0-arm64.pkg"
+	case env.Linux:
+		return "liveapp_2.3.1_amd64.deb", "liveapp-1.0.0.x86_64.rpm", "otherapp_1.0.0_amd64.deb"
+	}
+	return "LiveApp-Setup-2.3.1.exe", "LiveApp Setup 1.0.msi", "OtherApp-Setup-1.0.exe"
+}
+
+// liveAppName is the name of the folder of the installed app on the host.
+func liveAppName(os env.OS) string {
+	if os == env.Linux {
+		return "liveapp"
+	}
+	return "LiveApp"
 }
 
 // sameAsScan checks that explain gives the same item as scan.
@@ -78,93 +146,9 @@ func explainWhy(t *testing.T, f *env.Fake, path string, tweak func(*Engine)) out
 	return eng.ExplainWith(context.Background(), path, Options{})
 }
 
-func TestOrphanDetector(t *testing.T) {
-	f := windowsFake(t, t.TempDir())
-	ap, la, low := f.Folder(env.AppData), f.Folder(env.LocalAppData), f.Folder(env.LocalLow)
-	orphan := filepath.Join(ap, "OldTool")
-	putOld(t, filepath.Join(orphan, "data.bin"), 5000, 300)
-	lowOrphan := filepath.Join(low, "Old Game Studio")
-	putOld(t, filepath.Join(lowOrphan, "x", "y.dat"), 3000, 400)
-	fresh := filepath.Join(la, "NewTool")
-	putOld(t, filepath.Join(fresh, "a"), 100, 10)
-	system := filepath.Join(ap, "Microsoft", "Teams")
-	putOld(t, filepath.Join(system, "a"), 100, 400)
-	secret := filepath.Join(ap, "OldChat")
-	putOld(t, filepath.Join(secret, "Local Storage", "leveldb", "x"), 100, 400)
-	ruled := filepath.Join(ap, "OldElectron")
-	putOld(t, filepath.Join(ruled, "Cache", "Cache_Data", "x"), 100, 400)
-
-	got, _ := scanSum(t, f, Options{}, nil)
-	d := get(t, got, orphan)
-	if d.Group != "review" || d.Regenerable || d.Category != "orphan" || d.Rule != detect.OrphanID || d.Kind != "dir" ||
-		strings.Join(d.Reasons, ",") != "detector,orphan,no_app,idle_days:300" ||
-		d.Text != "No installed app has the name OldTool. Nobody used this folder for 10 months." {
-		t.Errorf("orphan: %+v", d)
-	}
-	sameAsScan(t, f, Options{}, nil, d)
-	get(t, got, lowOrphan)
-	for _, p := range []string{fresh, filepath.Join(ap, "Microsoft"), secret, ruled} {
-		if c, ok := got[strings.ToLower(p)]; ok {
-			t.Errorf("%s must not be an orphan: %+v", p, c)
-		}
-	}
-	get(t, got, filepath.Join(ruled, "Cache")) // the rule wins
-	for p, why := range map[string]string{fresh: "too_new", filepath.Join(ap, "Microsoft"): "system_folder",
-		secret: "contains_secret", ruled: "rule_inside"} {
-		if ex := explainWhy(t, f, p, nil); ex.Candidate || ex.Why != why {
-			t.Errorf("explain %s: %+v, want %s", p, ex, why)
-		}
-	}
-
-	// Each source of evidence keeps the folder.
-	pf := filepath.Join(f.Folder(env.ProgramFiles), "Vendor", "OldTool")
-	pkg := filepath.Join(la, "Packages", "Contoso.OldTool_8wekyb3d8bbwe")
-	for name, c := range map[string]struct {
-		tweak func(*Engine)
-		dir   string
-	}{
-		"uninstall": {evidenceOf(apps.Sources{Uninstall: []apps.Uninstall{{DisplayName: "OldTool Pro 2"}}}), ""},
-		"publisher": {evidenceOf(apps.Sources{Uninstall: []apps.Uninstall{{DisplayName: "X", Publisher: "OldTool Inc."}}}), ""},
-		"program":   {nil, pf},
-		"package":   {nil, pkg},
-		"process":   {evidenceOf(apps.Sources{}, "OldTool.exe"), ""},
-	} {
-		if c.dir != "" {
-			if err := os.MkdirAll(c.dir, 0o755); err != nil {
-				t.Fatal(err)
-			}
-		}
-		got, _ := scanSum(t, f, Options{}, c.tweak)
-		if _, ok := got[strings.ToLower(orphan)]; ok {
-			t.Errorf("%s: the folder of an installed app is an orphan", name)
-		}
-		if ex := explainWhy(t, f, orphan, c.tweak); ex.Why != "app_installed" || ex.Evidence == "" {
-			t.Errorf("%s: explain %+v", name, ex)
-		}
-		if c.dir != "" {
-			if err := os.RemoveAll(c.dir); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	// --orphan-days and --category.
-	got, _ = scanSum(t, f, Options{Limits: detect.Thresholds{OrphanDays: 350}}, nil)
-	if _, ok := got[strings.ToLower(orphan)]; ok {
-		t.Error("--orphan-days 350 still gives the folder of 300 days")
-	}
-	got, _ = scanSum(t, f, Options{Categories: map[string]bool{"shader": true}}, func(e *Engine) {
-		e.Apps = func([]string) *apps.Evidence {
-			t.Error("the evidence was built for a scan without the detectors")
-			return nil
-		}
-	})
-	if len(got) != 0 {
-		t.Errorf("category shader: %v", keys(got))
-	}
-}
-
 func TestDownloadsDetectors(t *testing.T) {
-	f := windowsFake(t, t.TempDir())
+	liveName, oldName, otherName := installerNames(env.Host)
+	f := hostFake(t, t.TempDir())
 	dl := f.Folder(env.Downloads)
 	lim := Options{Limits: detect.Thresholds{StaleMinSize: 8000}}
 	staleFile := filepath.Join(dl, "old.iso")
@@ -180,19 +164,20 @@ func TestDownloadsDetectors(t *testing.T) {
 	if err := os.Chtimes(fresh, old, old); err != nil { // only the creation time is new
 		t.Fatal(err)
 	}
+	if err := fixtime.Default.SetCreated(fresh, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	pem := filepath.Join(dl, "server.pem")
 	putOld(t, pem, 20000, 300)
 	vhd := filepath.Join(dl, "disk.vhdx")
 	putOld(t, vhd, 20000, 300)
-	inst := filepath.Join(dl, "LiveApp-Setup-2.3.1.exe")
+	inst := filepath.Join(dl, liveName)
 	putOld(t, inst, 1<<20+10, 60)
-	instOld := filepath.Join(dl, "LiveApp Setup 1.0.msi")
+	instOld := filepath.Join(dl, oldName)
 	putOld(t, instOld, 1<<20+10, 400)
-	noApp := filepath.Join(dl, "OtherApp-Setup-1.0.exe")
+	noApp := filepath.Join(dl, otherName)
 	putOld(t, noApp, 1<<20+10, 60)
-	if err := os.MkdirAll(filepath.Join(f.Folder(env.ProgramFiles), "LiveApp"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	installApp(t, f, liveAppName(f.OS()))
 	proj := filepath.Join(dl, "webproj")
 	putOld(t, filepath.Join(proj, "package.json"), 100, 300)
 	putOld(t, filepath.Join(proj, "node_modules", "x", "i.js"), 20000, 300)
@@ -216,10 +201,11 @@ func TestDownloadsDetectors(t *testing.T) {
 	if d := get(t, got, staleDir); !has(d.Reasons, "idle_days:250") || d.Files != 2 {
 		t.Errorf("the newest in the tree: %+v", d)
 	}
+	wantApp := detect.InstallerAppFor(f.OS(), liveName)
 	for _, p := range []string{inst, instOld} {
 		d := get(t, got, p)
-		if d.Category != "leftover" || d.Rule != detect.InstallerID || d.App != "LiveApp" || d.Kind != "file" ||
-			!has(d.Reasons, "installer") || !has(d.Reasons, "app_installed") || d.Text != "The installer of LiveApp, which is installed." {
+		if d.Category != "leftover" || d.Rule != detect.InstallerID || d.App != wantApp || d.Kind != "file" ||
+			!has(d.Reasons, "installer") || !has(d.Reasons, "app_installed") || d.Text != "The installer of "+wantApp+", which is installed." {
 			t.Errorf("installer %s: %+v", p, d)
 		}
 		sameAsScan(t, f, lim, nil, d)
@@ -267,7 +253,7 @@ func TestDownloadsDetectors(t *testing.T) {
 }
 
 func TestBulkAccessIsNotAUse(t *testing.T) {
-	f := windowsFake(t, t.TempDir())
+	f := hostFake(t, t.TempDir())
 	f.LastAccess = true
 	dl := f.Folder(env.Downloads)
 	lim := Options{Limits: detect.Thresholds{StaleMinSize: 4000}}
@@ -275,7 +261,7 @@ func TestBulkAccessIsNotAUse(t *testing.T) {
 	old := time.Now().Add(-300 * 24 * time.Hour)
 	touch := func(p string, at time.Time) {
 		t.Helper()
-		if err := os.Chtimes(p, at, old); err != nil {
+		if err := fixtime.Default.SetTimes(p, at, old); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -310,7 +296,7 @@ func TestBulkAccessIsNotAUse(t *testing.T) {
 		t.Errorf("explain used.bin: %+v", ex)
 	}
 	// A rule candidate whose files were all read on one day keeps the write time, with bulk_access.
-	d3d := filepath.Join(f.Folder(env.LocalAppData), "D3DSCache")
+	d3d := hostSafeRule(t, f)
 	for i := 0; i < 12; i++ {
 		p := filepath.Join(d3d, "s"+itoa(i))
 		putOld(t, p, 100, 200)
@@ -325,5 +311,89 @@ func TestBulkAccessIsNotAUse(t *testing.T) {
 	got, _ = scanSum(t, f, Options{}, nil)
 	if d := get(t, got, d3d); has(d.Reasons, "bulk_access") || has(d.Reasons, "last_access") {
 		t.Errorf("access not recorded: %+v", d.Reasons)
+	}
+}
+
+// TestOrphanDetectorOnEachSystem is the orphan test of the host. Windows has more cases (TestOrphanDetectorWindows).
+// On macOS and Linux an installed app must be in the fake profile, because the evidence needs a main source.
+func TestOrphanDetectorOnEachSystem(t *testing.T) {
+	f := hostFake(t, t.TempDir())
+	data := f.Folder(env.Data)
+	if f.OS() == env.Windows {
+		data = f.Folder(env.AppData)
+	}
+	installApp(t, f, "OtherInstalledApp") // the evidence needs one app that is installed
+	orphan := filepath.Join(data, "OldTool")
+	putOld(t, filepath.Join(orphan, "data.bin"), 5000, 300)
+	fresh := filepath.Join(data, "NewTool")
+	putOld(t, filepath.Join(fresh, "a"), 100, 10)
+	secret := filepath.Join(data, "OldChat")
+	putOld(t, filepath.Join(secret, "Local Storage", "leveldb", "x"), 100, 400)
+
+	got, _ := scanSum(t, f, Options{}, nil)
+	d := get(t, got, orphan)
+	if d.Group != "review" || d.Regenerable || d.Category != "orphan" || d.Rule != detect.OrphanID || d.Kind != "dir" ||
+		strings.Join(d.Reasons, ",") != "detector,orphan,no_app,idle_days:300" ||
+		d.Text != "No installed app has the name OldTool. Nobody used this folder for 10 months." {
+		t.Errorf("orphan: %+v", d)
+	}
+	sameAsScan(t, f, Options{}, nil, d)
+	for _, p := range []string{fresh, secret} {
+		if c, ok := got[strings.ToLower(p)]; ok {
+			t.Errorf("%s must not be an orphan: %+v", p, c)
+		}
+	}
+	for p, why := range map[string]string{fresh: "too_new", secret: "contains_secret"} {
+		if ex := explainWhy(t, f, p, nil); ex.Candidate || ex.Why != why {
+			t.Errorf("explain %s: %+v, want %s", p, ex, why)
+		}
+	}
+	// Each source of evidence keeps the folder: an app folder, and a process.
+	app := installApp(t, f, "OldTool")
+	got, _ = scanSum(t, f, Options{}, nil)
+	if _, ok := got[strings.ToLower(orphan)]; ok {
+		t.Error("the folder of an installed app is an orphan")
+	}
+	if ex := explainWhy(t, f, orphan, nil); ex.Why != "app_installed" || ex.Evidence == "" {
+		t.Errorf("app folder: explain %+v", ex)
+	}
+	if err := os.RemoveAll(app); err != nil {
+		t.Fatal(err)
+	}
+	tweak := evidenceOf(apps.Sources{}, "OldTool")
+	got, _ = scanSum(t, f, Options{}, tweak)
+	if _, ok := got[strings.ToLower(orphan)]; ok {
+		t.Error("the folder of a running app is an orphan")
+	}
+	// --orphan-days and --category.
+	got, _ = scanSum(t, f, Options{Limits: detect.Thresholds{OrphanDays: 350}}, nil)
+	if _, ok := got[strings.ToLower(orphan)]; ok {
+		t.Error("--orphan-days 350 still gives the folder of 300 days")
+	}
+	got, _ = scanSum(t, f, Options{Categories: map[string]bool{"shader": true}}, func(e *Engine) {
+		e.Apps = func([]string) *apps.Evidence {
+			t.Error("the evidence was built for a scan without the detectors")
+			return nil
+		}
+	})
+	if len(got) != 0 {
+		t.Errorf("category shader: %v", keys(got))
+	}
+}
+
+// TestNoEvidenceGivesNoOrphan: on macOS and Linux a fake profile with no installed app gives no orphan, because
+// the evidence has no main source. Windows keeps its old behavior (an empty list is a valid list).
+func TestNoEvidenceGivesNoOrphan(t *testing.T) {
+	f := hostFake(t, t.TempDir())
+	data := f.Folder(env.Data)
+	if f.OS() == env.Windows {
+		data = f.Folder(env.AppData)
+	}
+	orphan := filepath.Join(data, "OldTool")
+	putOld(t, filepath.Join(orphan, "data.bin"), 5000, 300)
+	got, _ := scanSum(t, f, Options{}, nil)
+	_, found := got[strings.ToLower(orphan)]
+	if want := f.OS() == env.Windows; found != want {
+		t.Errorf("orphan found = %v, want %v", found, want)
 	}
 }

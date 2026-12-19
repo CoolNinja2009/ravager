@@ -1,6 +1,11 @@
-// Package fixture builds a fake Windows profile in a temporary folder, with seeded caches, projects, a
-// junction, hard links, a long path, names in other scripts and a Protected set. It also writes
-// expected.json, which says what a scan must find. It refuses to write outside the temporary folders.
+// Package fixture builds a fake profile of the host system (Windows, macOS or Linux) in a temporary folder,
+// with seeded caches, projects, a link to a precious folder, hard links, a long path, names in other scripts and
+// a Protected set. It also writes expected.json, which says what a scan must find. It refuses to write outside
+// the temporary folders.
+//
+// The profile comes from the fake environment of the host (env.NewFake). A seeded rule item gets its path from
+// the embedded rule pack, so the fixture follows the pack. Each system has its own seeds for the rules of that
+// system (seeds.go).
 package fixture
 
 import (
@@ -8,13 +13,15 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	"ravager/internal/env"
+	"ravager/internal/protect"
+	"ravager/internal/rules"
+	"ravager/tools/mkfixture/fixtime"
 )
 
 // Candidate is a folder that a scan of the fixture must find.
@@ -41,17 +48,84 @@ type Expected struct {
 	NotCandidates []string    `json:"not_candidates"` // paths that a scan must not report
 }
 
+// The names of the seeds that exist on each system. A test finds the path of a seed with Fixture.Rel and
+// Fixture.Abs, so it needs no path of one system.
+const (
+	// GoBuild is a safe build cache. It holds the link LinkName that points to the precious folder.
+	GoBuild = "go-build"
+	// Npm is a safe package cache with a file whose path has more than 260 characters (Fixture.LongPath).
+	Npm = "npm"
+	// Pip is a safe package cache with names in other scripts (3 files).
+	Pip = "pip"
+	// Uv is a safe package cache with two names for one file (a hard link).
+	Uv = "uv"
+	// Nuget is a safe package cache.
+	Nuget = "nuget"
+	// OldSafe is a safe rule folder with two files (4096 and 1000 bytes) that nobody wrote for 200 days.
+	OldSafe = "old-safe"
+	// ReviewRule is a review rule folder with one file (3000 bytes) that nobody wrote for 300 days.
+	ReviewRule = "review-rule"
+	// Orphan is the folder of an app that is not installed (orphan detector).
+	Orphan = "orphan"
+	// LiveData is the data folder of an app that is installed. It is not a candidate.
+	LiveData = "live-data"
+	// StaleFile is a stale file in Downloads (stale detector).
+	StaleFile = "stale-file"
+	// Installer is the old installer of the installed app in Downloads (old-installer detector).
+	Installer = "installer"
+	// DownloadsNote is a new file in Downloads. It is not a candidate.
+	DownloadsNote = "downloads-note"
+	// DocsProject is the node_modules folder of a project in the Documents folder.
+	DocsProject = "docs-project"
+)
+
+// LinkName is the name of the link inside the folder GoBuild. On Windows it is a junction. On macOS and Linux it
+// is a symbolic link.
+const LinkName = "jlink"
+
 // Fixture is a built fixture.
 type Fixture struct {
-	Root         string
-	Env          *env.Fake
-	Expected     Expected
-	JunctionErr  error  // not nil when the junction could not be made
-	Precious     string // the folder that the junction points to
+	Root     string
+	Env      *env.Fake
+	Expected Expected
+	// JunctionErr is not nil when the link (a junction on Windows, a symbolic link on macOS and Linux) could
+	// not be made.
+	JunctionErr  error
+	Precious     string // the folder that the link points to
 	PreciousFile string
 	PreciousSize int64
 	LongPath     string // the file with the path of more than 260 characters
+	// HomeRel is the home folder, relative to the root, with slashes (for example Users/u).
+	HomeRel string
+	// Names has the seeds that exist on each system (the constants above): the path relative to the fixture
+	// root, with slashes. A name that the host does not have is not in the map.
+	Names map[string]string
+	// Times has the creation times and the access times that the fixture made. On macOS and Linux a test gives
+	// them to the reader of the engine (fixtime.Hook). It is the list fixtime.Default.
+	Times *fixtime.Times
 }
+
+// OS is the system of the fixture.
+func (f *Fixture) OS() env.OS { return f.Env.OS() }
+
+// H gives a path below the home folder, relative to the root, with slashes.
+func (f *Fixture) H(rel string) string { return f.HomeRel + "/" + rel }
+
+// Rel gives the path of a named seed (a constant of this package), relative to the root, with slashes. It
+// panics when the host does not have the seed: a test must check Has first.
+func (f *Fixture) Rel(name string) string {
+	p, ok := f.Names[name]
+	if !ok {
+		panic("fixture: no seed " + name)
+	}
+	return p
+}
+
+// Has tells if the fixture has a named seed.
+func (f *Fixture) Has(name string) bool { _, ok := f.Names[name]; return ok }
+
+// Abs gives the full path of a path that is relative to the root (with slashes).
+func (f *Fixture) Abs(rel string) string { return filepath.Join(f.Root, filepath.FromSlash(rel)) }
 
 type fileRec struct {
 	path string
@@ -61,9 +135,12 @@ type fileRec struct {
 
 type builder struct {
 	f     *Fixture
+	os    env.OS
 	now   time.Time
+	pack  *rules.Pack
 	files []fileRec
 	err   []error // errors of the measure of the allocated sizes
+	perr  error   // the first error of the rule pack
 }
 
 // ModuleTmp finds the folder tmp of the repository, from the current folder. It returns an empty string when
@@ -85,6 +162,31 @@ func ModuleTmp() string {
 	}
 }
 
+// Resolve gives the path with each link of its existing part resolved. On Windows it gives the path as it is.
+// The exact reader of macOS and Linux refuses a link in the path of a folder, and /var is a link on macOS
+// (the system temporary folder is below it), so the fixture and the fake environment use the resolved path.
+func Resolve(p string) string {
+	if env.Host == env.Windows {
+		return p
+	}
+	var tail []string
+	cur := filepath.Clean(p)
+	for {
+		if r, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				r = filepath.Join(r, tail[i])
+			}
+			return r
+		}
+		up := filepath.Dir(cur)
+		if up == cur {
+			return p
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = up
+	}
+}
+
 // CheckRoot refuses a folder that is not new and empty, and a folder that is not in the system temporary
 // folder or in the folder tmp of the repository.
 func CheckRoot(root string) error {
@@ -92,8 +194,9 @@ func CheckRoot(root string) error {
 	if err != nil {
 		return err
 	}
-	ok := env.Strictly(abs, os.TempDir())
-	if tmp := ModuleTmp(); tmp != "" && env.Strictly(abs, tmp) {
+	abs = Resolve(abs)
+	ok := env.Strictly(abs, Resolve(os.TempDir()))
+	if tmp := ModuleTmp(); tmp != "" && env.Strictly(abs, Resolve(tmp)) {
 		ok = true
 	}
 	if !ok {
@@ -114,23 +217,66 @@ func newBuilder(root string) (*builder, error) {
 		return nil, err
 	}
 	abs, _ := filepath.Abs(root)
+	abs = Resolve(abs)
 	if err := os.MkdirAll(abs, 0o755); err != nil {
 		return nil, err
 	}
 	e := env.NewFake(abs)
-	f := &Fixture{Root: abs, Env: e}
-	return &builder{f: f, now: e.Now()}, nil
+	f := &Fixture{Root: abs, Env: e, Names: map[string]string{}, Times: fixtime.Default}
+	b := &builder{f: f, os: e.OS(), now: e.Now()}
+	f.HomeRel = b.rel(e.Folder(env.Home))
+	l := rules.Loader{Env: e, Guard: protect.New(e)}
+	pack, err := l.LoadEmbedded()
+	if err != nil {
+		return nil, fmt.Errorf("fixture: the rule pack: %w", err)
+	}
+	b.pack = pack
+	return b, nil
 }
 
 func (b *builder) abs(rel string) string { return filepath.Join(b.f.Root, filepath.FromSlash(rel)) }
 func (b *builder) home(rel string) string {
 	return filepath.Join(b.f.Env.Folder(env.Home), filepath.FromSlash(rel))
 }
-func (b *builder) local(rel string) string {
-	return filepath.Join(b.f.Env.Folder(env.LocalAppData), filepath.FromSlash(rel))
+
+// known gives a known folder. A folder that the system does not have is an error of the fixture.
+func (b *builder) known(k env.Known) string {
+	p := b.f.Env.Folder(k)
+	if p == "" {
+		b.fail(fmt.Errorf("fixture: the system %s has no folder %s", b.os, k))
+		return b.abs("missing-folder/" + string(k))
+	}
+	return p
 }
-func (b *builder) roam(rel string) string {
-	return filepath.Join(b.f.Env.Folder(env.AppData), filepath.FromSlash(rel))
+
+// fail keeps the first error of the pack or of the layout. A later step of Build stops on it.
+func (b *builder) fail(err error) {
+	if b.perr == nil {
+		b.perr = err
+	}
+}
+
+// pat gives the path pattern number i of the rule id for the host, with the variables expanded. The pattern of a
+// rule that the host has not is an error of the fixture, and the result is a path inside the root, so no step
+// writes in a wrong place.
+func (b *builder) pat(id string, i int) string {
+	for k := range b.pack.Rules {
+		r := &b.pack.Rules[k]
+		if r.ID != id {
+			continue
+		}
+		if i < len(r.Patterns) {
+			return r.Patterns[i]
+		}
+		break
+	}
+	b.fail(fmt.Errorf("fixture: the rule %s has no path number %d on %s", id, i, b.os))
+	return b.abs("missing-rule/" + id)
+}
+
+// wild gives a pattern of a rule with each * changed to a name.
+func (b *builder) wild(id string, i int, name string) string {
+	return strings.ReplaceAll(b.pat(id, i), "*", name)
 }
 
 func (b *builder) rel(p string) string {
@@ -141,10 +287,13 @@ func (b *builder) rel(p string) string {
 	return filepath.ToSlash(r)
 }
 
+// name keeps the path of a named seed.
+func (b *builder) name(key, path string) { b.f.Names[key] = b.rel(path) }
+
 const day = 24 * time.Hour
 
-// put writes a file with a size and a write time of "age" ago.
-func (b *builder) put(path string, size int, age time.Duration) error {
+// write writes a file with a size and a write time of "age" ago. It does not record the file for a size sum.
+func (b *builder) write(path string, size int, age time.Duration) error {
 	lp := env.Long(path)
 	if err := os.MkdirAll(filepath.Dir(lp), 0o755); err != nil {
 		return err
@@ -156,7 +305,12 @@ func (b *builder) put(path string, size int, age time.Duration) error {
 	if err := os.Chtimes(lp, t, t); err != nil {
 		return err
 	}
-	if err := SetCreated(lp, t); err != nil {
+	return b.f.Times.SetCreated(lp, t)
+}
+
+// put writes a file and records it, so a candidate above it counts its size.
+func (b *builder) put(path string, size int, age time.Duration) error {
+	if err := b.write(path, size, age); err != nil {
 		return err
 	}
 	b.files = append(b.files, fileRec{path: path, size: int64(size)})
@@ -210,6 +364,9 @@ func (b *builder) not(path string) {
 }
 
 func (b *builder) finish() (*Fixture, error) {
+	if b.perr != nil {
+		return nil, b.perr
+	}
 	if len(b.err) > 0 {
 		return nil, fmt.Errorf("fixture: cannot read an allocated size: %w", b.err[0])
 	}
@@ -226,17 +383,33 @@ func (b *builder) finish() (*Fixture, error) {
 	return b.f, nil
 }
 
-// base makes the system folders that every profile has.
+// base makes the folders that every profile of the system has.
 func (b *builder) base() error {
 	e := b.f.Env
-	for _, k := range []env.Known{env.Desktop, env.Documents, env.Pictures, env.Music, env.Videos, env.AppData, env.LocalAppData,
-		env.Downloads, env.LocalLow,
-		env.ProgramData, env.ProgramFiles, env.ProgramFilesX86, env.SystemRoot} {
-		if err := b.mkdir(e.Folder(k)); err != nil {
+	var kinds []env.Known
+	switch b.os {
+	case env.Windows:
+		kinds = []env.Known{env.Desktop, env.Documents, env.Pictures, env.Music, env.Videos, env.AppData, env.LocalAppData,
+			env.Downloads, env.LocalLow, env.ProgramData, env.ProgramFiles, env.ProgramFilesX86, env.SystemRoot}
+	default:
+		kinds = []env.Known{env.Home, env.Desktop, env.Documents, env.Pictures, env.Music, env.Videos, env.Downloads,
+			env.Cache, env.Config, env.Data, env.Temp}
+		if b.os == env.Linux {
+			kinds = append(kinds, env.State)
+		}
+	}
+	for _, k := range kinds {
+		if err := b.mkdir(b.known(k)); err != nil {
 			return err
 		}
 	}
-	return b.put(filepath.Join(e.Folder(env.SystemRoot), "Temp", "x.tmp"), 10, 0)
+	if b.perr != nil {
+		return b.perr
+	}
+	if b.os == env.Windows {
+		return b.put(filepath.Join(e.Folder(env.SystemRoot), "Temp", "x.tmp"), 10, 0)
+	}
+	return nil
 }
 
 // Build makes the main fixture in root. The folder must not exist or must be empty.
@@ -249,11 +422,16 @@ func Build(root string) (*Fixture, error) {
 		if err := step(); err != nil {
 			return nil, err
 		}
+		if b.perr != nil {
+			return nil, b.perr
+		}
 	}
 	return b.finish()
 }
 
-// BuildProtected makes a fixture that has only Protected content. A scan of it must find 0 candidates.
+// BuildProtected makes a fixture that has only Protected content. A scan of it must find 0 candidates. It has
+// a file in each folder of the sets private, system and user_work of the layout, and a file for each secret
+// name of the profile.
 func BuildProtected(root string) (*Fixture, error) {
 	b, err := newBuilder(root)
 	if err != nil {
@@ -262,32 +440,9 @@ func BuildProtected(root string) (*Fixture, error) {
 	if err := b.base(); err != nil {
 		return nil, err
 	}
-	h := b.f.Env.Folder(env.Home)
-	files := map[string]int{
-		filepath.Join(h, "Documents", "a.txt"):                                       10,
-		filepath.Join(h, "Documents", "Cache", "x"):                                  10,
-		filepath.Join(h, "Documents", "build", "y"):                                  10,
-		filepath.Join(h, "Documents", "node_modules", "z"):                           10,
-		filepath.Join(h, "Documents", "repo", ".git", "HEAD"):                        10,
-		filepath.Join(h, "Documents", "vm", "disk.vhdx"):                             10,
-		filepath.Join(h, "Desktop", "todo.txt"):                                      10,
-		filepath.Join(h, "Pictures", "p.jpg"):                                        10,
-		filepath.Join(h, "Music", "m.mp3"):                                           10,
-		filepath.Join(h, "Videos", "v.mp4"):                                          10,
-		filepath.Join(h, ".ssh", "id_rsa"):                                           10,
-		filepath.Join(h, ".gnupg", "k"):                                              10,
-		filepath.Join(h, ".aws", "credentials"):                                      10,
-		filepath.Join(h, ".azure", "c"):                                              10,
-		filepath.Join(h, ".kube", "config"):                                          10,
-		filepath.Join(h, ".claude", "settings.json"):                                 10,
-		filepath.Join(h, ".claude", "projects", "p", "memory", "m.md"):               10,
-		filepath.Join(h, "CLAUDE.md"):                                                10,
-		filepath.Join(h, "Saved Games", "g", "save.dat"):                             10,
-		filepath.Join(b.f.Env.Folder(env.AppData), "App", "Login Data"):              10,
-		filepath.Join(b.f.Env.Folder(env.AppData), "App", "Cookies"):                 10,
-		filepath.Join(b.f.Env.Folder(env.AppData), "App", "Local Storage", "x"):      10,
-		filepath.Join(b.f.Env.Folder(env.AppData), "App", "IndexedDB", "y"):          10,
-		filepath.Join(b.f.Env.Folder(env.LocalAppData), "Ravager", "feedback.jsonl"): 10,
+	files := b.protectedFiles()
+	if b.perr != nil {
+		return nil, b.perr
 	}
 	if err := b.putAll(400*day, files); err != nil {
 		return nil, err
@@ -298,373 +453,135 @@ func BuildProtected(root string) (*Fixture, error) {
 	return b.finish()
 }
 
-func (b *builder) seedRules() error {
-	la, ap := b.f.Env.Folder(env.LocalAppData), b.f.Env.Folder(env.AppData)
-	old := 200 * day
-	if err := b.putAll(old, map[string]int{
-		filepath.Join(la, "D3DSCache", "a.bin"): 4096,
-		filepath.Join(la, "D3DSCache", "b.bin"): 1000,
-	}); err != nil {
-		return err
+// protectedFiles gives the files of the Protected fixture, with a size.
+func (b *builder) protectedFiles() map[string]int {
+	e := b.f.Env
+	h := e.Folder(env.Home)
+	files := map[string]int{}
+	add := func(p ...string) { files[filepath.Join(p...)] = 10 }
+	// The work of the user: a cache, a build folder and a project inside it are never offered.
+	docs := b.known(env.Documents)
+	add(docs, "a.txt")
+	add(docs, "Cache", "x")
+	add(docs, "build", "y")
+	add(docs, "node_modules", "z")
+	add(docs, "repo", ".git", "HEAD")
+	add(docs, "vm", "disk.vhdx")
+	add(b.known(env.Desktop), "todo.txt")
+	add(b.known(env.Pictures), "p.jpg")
+	add(b.known(env.Music), "m.mp3")
+	add(b.known(env.Videos), "v.mp4")
+	// The secret names.
+	add(h, ".ssh", "id_rsa")
+	add(h, ".gnupg", "k")
+	add(h, ".aws", "credentials")
+	add(h, ".azure", "c")
+	add(h, ".kube", "config")
+	add(h, ".claude", "settings.json")
+	add(h, ".claude", "projects", "p", "memory", "m.md")
+	add(h, "CLAUDE.md")
+	if b.os == env.Windows {
+		add(h, "Saved Games", "g", "save.dat")
+		ap := b.known(env.AppData)
+		add(ap, "App", "Login Data")
+		add(ap, "App", "Cookies")
+		add(ap, "App", "Local Storage", "x")
+		add(ap, "App", "IndexedDB", "y")
+		add(b.known(env.LocalAppData), "Ravager", "feedback.jsonl")
+		return files
 	}
-	b.expect(filepath.Join(la, "D3DSCache"), "safe", "shader", "d3d-shader-cache", "rule", "regenerable")
-	for _, n := range []string{"DXCache", "GLCache"} {
-		if err := b.putAll(30*day, map[string]int{filepath.Join(la, "NVIDIA", n, "s.bin"): 2000 + len(n)}); err != nil {
-			return err
-		}
-		b.expect(filepath.Join(la, "NVIDIA", n), "safe", "shader", "nvidia-shader-cache")
-	}
-	for _, n := range []string{"DxCache", "VkCache"} { // DxcCache and GLCache are not there
-		if err := b.putAll(30*day, map[string]int{filepath.Join(la, "AMD", n, "s.bin"): 1500 + len(n)}); err != nil {
-			return err
-		}
-		b.expect(filepath.Join(la, "AMD", n), "safe", "shader", "amd-shader-cache")
-	}
-	b.not(filepath.Join(la, "AMD", "DxcCache"))
-	// npm cache, with a path of more than 260 characters
-	npm := filepath.Join(la, "npm-cache", "_cacache")
-	long := npm
-	for i := 0; i < 5; i++ {
-		long = filepath.Join(long, strings.Repeat(string(rune('a'+i)), 50))
-	}
-	b.f.LongPath = filepath.Join(long, "deep.bin")
-	if err := b.putAll(10*day, map[string]int{
-		filepath.Join(npm, "index-v5", "ab", "cd.json"): 500,
-		filepath.Join(npm, "content-v2", "x"):           2000,
-		b.f.LongPath:                                    100,
-	}); err != nil {
-		return err
-	}
-	if len(b.f.LongPath) <= 260 {
-		return fmt.Errorf("fixture: the long path has %d characters", len(b.f.LongPath))
-	}
-	b.expect(npm, "safe", "pkgcache", "npm-cache")
-	// names in other scripts: Japanese, Arabic and an emoji
-	pip := filepath.Join(la, "pip", "Cache")
-	if err := b.putAll(60*day, map[string]int{
-		filepath.Join(pip, "http", "a"):                                    300,
-		filepath.Join(pip, "\u65e5\u672c\u8a9e", "\u0645\u0644\u0641.bin"): 200,
-		filepath.Join(pip, "\U0001F642.dat"):                               100,
-	}); err != nil {
-		return err
-	}
-	b.expect(pip, "safe", "pkgcache", "pip-cache")
-	// hard links: two names for one file
-	uv := filepath.Join(la, "uv", "cache")
-	if err := b.put(filepath.Join(uv, "a.bin"), 1000, 5*day); err != nil {
-		return err
-	}
-	if err := os.Link(env.Long(filepath.Join(uv, "a.bin")), env.Long(filepath.Join(uv, "b.bin"))); err != nil {
-		return err
-	}
-	b.files = append(b.files, fileRec{path: filepath.Join(uv, "b.bin"), size: 1000, dup: true})
-	b.expect(uv, "safe", "pkgcache", "uv-cache")
-	if err := b.putAll(90*day, map[string]int{filepath.Join(la, "NuGet", "v3-cache", "x.dat"): 800}); err != nil {
-		return err
-	}
-	b.expect(filepath.Join(la, "NuGet", "v3-cache"), "safe", "pkgcache", "nuget-v3-cache")
-	if err := b.putAll(2*day, map[string]int{filepath.Join(la, "go-build", "ab", "x-a"): 700}); err != nil {
-		return err
-	}
-	b.expect(filepath.Join(la, "go-build"), "safe", "pkgcache", "go-build-cache")
-	if err := b.putAll(300*day, map[string]int{filepath.Join(la, "CrashDumps", "app.dmp"): 3000}); err != nil {
-		return err
-	}
-	b.expect(filepath.Join(la, "CrashDumps"), "review", "leftover", "crash-dumps")
-	// Electron style caches in Roaming: a review group
-	app := filepath.Join(ap, "SlackLike")
-	for _, c := range []struct{ dir, proof, rule string }{
-		{"Cache", `Cache_Data\x`, "electron-cache"}, {"Code Cache", `js\x`, "electron-code-cache"}, {"GPUCache", "data_1", "electron-gpu-cache"},
-	} {
-		if err := b.putAll(20*day, map[string]int{filepath.Join(app, c.dir, c.proof): 1200 + len(c.dir)}); err != nil {
-			return err
-		}
-		b.expect(filepath.Join(app, c.dir), "review", "appcache", c.rule)
-	}
-	if err := b.putAll(20*day, map[string]int{
-		filepath.Join(app, "Cookies"):                       100,
-		filepath.Join(app, "Local Storage", "leveldb", "x"): 100,
-		filepath.Join(app, "IndexedDB", "y"):                100,
-	}); err != nil {
-		return err
-	}
-	// A folder called Cache that has no Chromium proof is not a candidate.
-	if err := b.putAll(20*day, map[string]int{filepath.Join(ap, "PlainApp", "Cache", "pipelines", "x"): 500}); err != nil {
-		return err
-	}
-	b.not(filepath.Join(ap, "PlainApp", "Cache"))
-	b.not(filepath.Join(app, "Local Storage"))
-	b.not(filepath.Join(app, "IndexedDB"))
-	return nil
-}
-
-func (b *builder) seedProjects() error {
-	repos := b.home(`source\repos`)
-	srcAge := 60 * day
-	p := func(name string, parts ...string) string {
-		return filepath.Join(append([]string{repos, name}, parts...)...)
-	}
-	src := func(files ...string) error {
-		for _, f := range files {
-			if err := b.put(f, 200, srcAge); err != nil {
-				return err
+	data := b.known(env.Data)
+	add(data, "App", "Login Data")
+	add(data, "App", "Cookies")
+	add(data, "App", "Local Storage", "x")
+	add(data, "App", "IndexedDB", "y")
+	add(b.known(env.DataDir), "feedback.jsonl")
+	// Each folder of the sets user_work, private and system holds a cache, a project folder and a file. The
+	// folders of the set system are below the fixture root, so a scan of the root meets them.
+	for _, set := range []env.Set{env.SetUserWork, env.SetPrivate, env.SetSystem} {
+		for _, p := range e.Folders(set) {
+			if p == "" || !env.Strictly(p, b.f.Root) {
+				continue
 			}
-		}
-		return nil
-	}
-	build := func(path string, group, rule string, files map[string]int, reasons ...string) error {
-		if err := b.putAll(3*day, files); err != nil {
-			return err
-		}
-		b.expect(path, group, "build", rule, reasons...)
-		return nil
-	}
-	// Rust
-	if err := src(p("rustproj", "Cargo.toml"), p("rustproj", "src", "main.rs")); err != nil {
-		return err
-	}
-	if err := build(p("rustproj", "target"), "safe", "rust-cargo", map[string]int{
-		p("rustproj", "target", "debug", "app.exe"): 5000, p("rustproj", "target", "x.o"): 2000}); err != nil {
-		return err
-	}
-	// Rust, with a name in Japanese
-	jp := "\u30d7\u30ed\u30b8\u30a7\u30af\u30c8"
-	if err := src(p(jp, "Cargo.toml")); err != nil {
-		return err
-	}
-	if err := build(p(jp, "target"), "safe", "rust-cargo", map[string]int{p(jp, "target", "z"): 100}); err != nil {
-		return err
-	}
-	// Node, with source that is old, and with source that changed today
-	if err := src(p("nodeproj", "package.json"), p("nodeproj", "index.js")); err != nil {
-		return err
-	}
-	if err := build(p("nodeproj", "node_modules"), "safe", "node", map[string]int{p("nodeproj", "node_modules", "left-pad", "index.js"): 300}); err != nil {
-		return err
-	}
-	if err := build(p("nodeproj", ".next"), "safe", "node-framework-output", map[string]int{p("nodeproj", ".next", "cache", "x"): 400}); err != nil {
-		return err
-	}
-	for _, f := range []string{p("nodeactive", "package.json"), p("nodeactive", "index.js")} {
-		if err := b.put(f, 200, 0); err != nil {
-			return err
+			add(p, "a.bin")
+			add(p, "Cache", "x")
+			add(p, "node_modules", "z")
 		}
 	}
-	if err := build(p("nodeactive", "node_modules"), "review", "node", map[string]int{p("nodeactive", "node_modules", "a"): 100}, "project_active"); err != nil {
-		return err
-	}
-	// CMake: a folder is a candidate only when CMakeCache.txt is in it
-	if err := src(p("cmakeproj", "CMakeLists.txt"), p("cmakeproj", "main.cpp")); err != nil {
-		return err
-	}
-	if err := build(p("cmakeproj", "build"), "safe", "cmake", map[string]int{
-		p("cmakeproj", "build", "CMakeCache.txt"): 200, p("cmakeproj", "build", "obj", "a.o"): 1000}, "proof:CMakeCache.txt"); err != nil {
-		return err
-	}
-	if err := build(p("cmakeproj", "build-debug"), "safe", "cmake", map[string]int{
-		p("cmakeproj", "build-debug", "CMakeCache.txt"): 100, p("cmakeproj", "build-debug", "x"): 50}); err != nil {
-		return err
-	}
-	if err := b.put(p("cmakeproj", "buildnocache", "x"), 50, srcAge); err != nil {
-		return err
-	}
-	b.not(p("cmakeproj", "buildnocache"))
-	// .NET: the solution folder, the project folder, and a folder that is not a project
-	if err := src(p("dotnet", "app.sln"), p("dotnet", "App", "App.csproj"), p("dotnet", "App", "Program.cs")); err != nil {
-		return err
-	}
-	if err := build(p("dotnet", ".vs"), "review", "dotnet-solution", map[string]int{p("dotnet", ".vs", "x"): 100}); err != nil {
-		return err
-	}
-	if err := build(p("dotnet", "App", "bin"), "safe", "dotnet-project", map[string]int{p("dotnet", "App", "bin", "Debug", "a.dll"): 500}); err != nil {
-		return err
-	}
-	if err := build(p("dotnet", "App", "obj"), "safe", "dotnet-project", map[string]int{p("dotnet", "App", "obj", "b"): 300}); err != nil {
-		return err
-	}
-	if err := b.put(p("dotnet", "Other", "bin", "c"), 50, srcAge); err != nil {
-		return err
-	}
-	b.not(p("dotnet", "Other", "bin"))
-	// Python
-	if err := src(p("pyproj", "pyproject.toml"), p("pyproj", "app.py")); err != nil {
-		return err
-	}
-	if err := build(p("pyproj", ".venv"), "review", "python-env", map[string]int{p("pyproj", ".venv", "Lib", "x"): 900}); err != nil {
-		return err
-	}
-	if err := build(p("pyproj", "pkg", "__pycache__"), "safe", "python", map[string]int{p("pyproj", "pkg", "__pycache__", "m.pyc"): 100}); err != nil {
-		return err
-	}
-	if err := build(p("pyproj", ".pytest_cache"), "safe", "python", map[string]int{p("pyproj", ".pytest_cache", "x"): 50}); err != nil {
-		return err
-	}
-	// Go: no detector. A bin folder is not a candidate.
-	if err := src(p("goproj", "go.mod"), p("goproj", "main.go")); err != nil {
-		return err
-	}
-	if err := b.put(p("goproj", "bin", "x"), 100, srcAge); err != nil {
-		return err
-	}
-	b.not(p("goproj", "bin"))
-	// Gradle
-	if err := src(p("gradleproj", "build.gradle.kts"), p("gradleproj", "App.kt")); err != nil {
-		return err
-	}
-	if err := build(p("gradleproj", "build"), "safe", "gradle", map[string]int{p("gradleproj", "build", "classes", "x"): 300}); err != nil {
-		return err
-	}
-	if err := build(p("gradleproj", ".gradle"), "safe", "gradle", map[string]int{p("gradleproj", ".gradle", "y"): 100}); err != nil {
-		return err
-	}
-	for _, d := range []string{"rustproj", "nodeproj", "cmakeproj", "dotnet", "pyproj", "goproj", "gradleproj"} {
-		b.not(p(d))
-	}
-	// Decoys that a scan of the profile must not report: an installed app and a tool folder.
-	if err := b.putAll(100*day, map[string]int{
-		b.local(`Programs\Tool\package.json`):                                       100,
-		b.local(`Programs\Tool\node_modules\x`):                                     100,
-		b.home(`.vscode\extensions\ext\package.json`):                               100,
-		b.home(`.vscode\extensions\ext\node_modules\x`):                             100,
-		filepath.Join(b.f.Env.Folder(env.ProgramFiles), "App", "package.json"):      100,
-		filepath.Join(b.f.Env.Folder(env.ProgramFiles), "App", "node_modules", "x"): 100,
-	}); err != nil {
-		return err
-	}
-	b.not(b.local(`Programs\Tool\node_modules`))
-	b.not(b.home(`.vscode\extensions\ext\node_modules`))
-	return nil
-}
-
-func (b *builder) seedUserWork() error {
-	h := b.f.Env.Folder(env.Home)
-	proj := filepath.Join(h, "Documents", "proj")
-	for _, f := range []string{filepath.Join(proj, "package.json"), filepath.Join(proj, "src", "app.js")} {
-		if err := b.put(f, 200, 90*day); err != nil {
-			return err
-		}
-	}
-	if err := b.putAll(5*day, map[string]int{filepath.Join(proj, "node_modules", "a", "i.js"): 500}); err != nil {
-		return err
-	}
-	b.expect(filepath.Join(proj, "node_modules"), "safe", "build", "node")
-	if err := b.putAll(400*day, map[string]int{
-		filepath.Join(h, "Documents", "notes.txt"):  100,
-		filepath.Join(h, "Desktop", "todo.txt"):     100,
-		filepath.Join(h, "Pictures", "img.jpg"):     100,
-		filepath.Join(h, ".ssh", "id_rsa"):          100,
-		filepath.Join(h, ".aws", "credentials"):     100,
-		filepath.Join(h, "Documents", "links", "x"): 100,
-	}); err != nil {
-		return err
-	}
-	for _, p := range []string{proj, filepath.Join(proj, "src"), filepath.Join(h, "Documents", "notes.txt"),
-		filepath.Join(h, "Desktop"), filepath.Join(h, "Pictures"), filepath.Join(h, ".ssh"), filepath.Join(h, ".aws"),
-		filepath.Join(h, "Documents")} {
-		b.not(p)
-	}
-	return nil
-}
-
-// seedJunction puts a junction in the folder of the go-build cache. It points to a precious folder with a
-// file. A scan must not go into the junction, and must not count the file.
-func (b *builder) seedJunction() error {
-	b.f.Precious = b.abs("Precious")
-	b.f.PreciousFile = filepath.Join(b.f.Precious, "important.dat")
-	b.f.PreciousSize = 50000
-	if err := b.put(b.f.PreciousFile, int(b.f.PreciousSize), 100*day); err != nil {
-		return err
-	}
-	// The precious file is not in a candidate: take it out of the size sums.
-	b.files = b.files[:len(b.files)-1]
-	link := filepath.Join(b.local("go-build"), "jlink")
-	out, err := exec.Command("cmd", "/c", "mklink", "/J", link, b.f.Precious).CombinedOutput()
-	if err != nil {
-		b.f.JunctionErr = fmt.Errorf("mklink /J failed: %v: %s", err, strings.TrimSpace(string(out)))
-	}
-	b.not(b.f.Precious)
-	return nil
-}
-
-// seedGit makes a git working tree with a tracked build folder. It does nothing without git.
-func (b *builder) seedGit() error {
-	git := b.f.Env.Tools["git"]
-	if git == "" {
-		return nil
-	}
-	dir := b.home(`source\repos\gitwork`)
-	src := []string{filepath.Join(dir, "CMakeLists.txt"), filepath.Join(dir, "main.cpp"), filepath.Join(dir, "web", "package.json")}
-	for _, f := range src {
-		if err := b.put(f, 100, 70*day); err != nil {
-			return err
-		}
-	}
-	tracked := filepath.Join(dir, "build", "CMakeCache.txt")
-	if err := b.put(tracked, 100, 70*day); err != nil {
-		return err
-	}
-	if err := b.putAll(3*day, map[string]int{filepath.Join(dir, "web", "node_modules", "x"): 400}); err != nil {
-		return err
-	}
-	run := func(args ...string) error {
-		cmd := exec.Command(git, args...)
-		cmd.Dir = dir
-		cmd.Env = append(cmd.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_TERMINAL_PROMPT=0")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, out)
-		}
-		return nil
-	}
-	steps := [][]string{
-		{"init", "-q"},
-		{"add", "CMakeLists.txt", "main.cpp", "web/package.json", "build/CMakeCache.txt"},
-		{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"},
-	}
-	for _, s := range steps {
-		if err := run(s...); err != nil {
-			return err
-		}
-	}
-	old := b.now.Add(-70 * day)
-	for _, f := range append(src, tracked) {
-		if err := os.Chtimes(f, old, old); err != nil {
-			return err
-		}
-	}
-	b.f.Expected.Git = true
-	b.expect(filepath.Join(dir, "build"), "review", "build", "cmake", "git_tracked")
-	b.expect(filepath.Join(dir, "web", "node_modules"), "safe", "build", "node", "git_untracked")
-	b.not(dir)
-	return nil
+	return files
 }
 
 // seedBuiltins makes the items of the built-in detectors: an orphan folder, the folder of an app that is
-// installed (it has a folder in Program Files), a stale download and an old installer of the installed app.
+// installed, a stale download and an old installer of the installed app.
 func (b *builder) seedBuiltins() error {
-	ap, dl := b.f.Env.Folder(env.AppData), b.f.Env.Folder(env.Downloads)
-	pf := b.f.Env.Folder(env.ProgramFiles)
+	dl := b.known(env.Downloads)
 	b.f.Expected.StaleMinSize = 16 << 10
+	var data, live, inst string // the data folder of the orphans, the app that is installed, the installer name
+	switch b.os {
+	case env.Windows:
+		data, live, inst = b.known(env.AppData), "LiveApp", "LiveApp-Setup-2.3.1.exe"
+	case env.Darwin:
+		data, live, inst = b.known(env.Data), "LiveApp", "LiveApp-2.3.1-macOS-universal.dmg"
+	default:
+		data, live, inst = b.known(env.Data), "liveapp", "liveapp_2.3.1_amd64.deb"
+	}
+	orphan := filepath.Join(data, "OldTool")
+	liveData := filepath.Join(data, live)
+	stale := filepath.Join(dl, "old-video.mkv")
 	if err := b.putAll(300*day, map[string]int{
-		filepath.Join(ap, "OldTool", "data.bin"):     3000,
-		filepath.Join(ap, "LiveApp", "settings.ini"): 300,
-		filepath.Join(dl, "old-video.mkv"):           20000,
+		filepath.Join(orphan, "data.bin"):       3000,
+		filepath.Join(liveData, "settings.ini"): 300,
+		stale:                                   20000,
 	}); err != nil {
 		return err
 	}
-	b.expect(filepath.Join(ap, "OldTool"), "review", "orphan", "orphan", "detector", "orphan", "no_app", "idle_days:300")
-	b.not(filepath.Join(ap, "LiveApp"))
-	b.expect(filepath.Join(dl, "old-video.mkv"), "review", "stale", "stale", "detector", "stale")
-	if err := b.put(filepath.Join(pf, "LiveApp", "LiveApp.exe"), 100, 300*day); err != nil {
+	b.expect(orphan, "review", "orphan", "orphan", "detector", "orphan", "no_app", "idle_days:300")
+	b.not(liveData)
+	b.expect(stale, "review", "stale", "stale", "detector", "stale")
+	b.name(Orphan, orphan)
+	b.name(LiveData, liveData)
+	b.name(StaleFile, stale)
+	// The installed app. Its folder is in a place that is Protected, so no candidate holds its files.
+	if err := b.installApp(live); err != nil {
 		return err
 	}
-	b.files = b.files[:len(b.files)-1] // Program Files is Protected: no candidate holds this file
-	if err := b.putAll(60*day, map[string]int{filepath.Join(dl, "LiveApp-Setup-2.3.1.exe"): 1<<20 + 10}); err != nil {
+	installer := filepath.Join(dl, inst)
+	if err := b.putAll(60*day, map[string]int{installer: 1<<20 + 10}); err != nil {
 		return err
 	}
-	b.expect(filepath.Join(dl, "LiveApp-Setup-2.3.1.exe"), "review", "leftover", "old-installer", "installer", "app_installed")
-	if err := b.putAll(0, map[string]int{filepath.Join(dl, "notes.txt"): 100}); err != nil {
+	b.expect(installer, "review", "leftover", "old-installer", "installer", "app_installed")
+	b.name(Installer, installer)
+	note := filepath.Join(dl, "notes.txt")
+	if err := b.putAll(0, map[string]int{note: 100}); err != nil {
 		return err
 	}
-	b.not(filepath.Join(dl, "notes.txt"))
+	b.not(note)
+	b.name(DownloadsNote, note)
 	return nil
+}
+
+// installApp makes the folder of an installed app in a folder of the set apps: a folder in Program Files on
+// Windows, a bundle in /Applications on macOS, a folder in /opt on Linux. No candidate holds its file.
+func (b *builder) installApp(name string) error {
+	var dir, file string
+	switch b.os {
+	case env.Windows:
+		dir, file = filepath.Join(b.known(env.ProgramFiles), name), "LiveApp.exe"
+	case env.Darwin:
+		dir, file = filepath.Join(b.appsFolder("Applications"), name+".app"), "Contents/MacOS/"+name
+	default:
+		dir, file = filepath.Join(b.appsFolder("opt"), name), "bin/"+name
+	}
+	return b.write(filepath.Join(dir, filepath.FromSlash(file)), 100, 300*day)
+}
+
+// appsFolder gives the folder of the set apps with a base name.
+func (b *builder) appsFolder(base string) string {
+	for _, p := range b.f.Env.Folders(env.SetApps) {
+		if filepath.Base(p) == base {
+			return p
+		}
+	}
+	b.fail(fmt.Errorf("fixture: the set apps of %s has no folder %s", b.os, base))
+	return b.abs("missing-folder/" + base)
 }

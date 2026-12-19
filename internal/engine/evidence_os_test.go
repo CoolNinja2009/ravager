@@ -113,13 +113,3 @@ func TestOrphanGateOnEachSystem(t *testing.T) {
 		}
 	}
 }
-
-// TestOrphanGateDoesNotChangeWindows: on Windows an empty list of evidence is a valid list, so the result is
-// the old one (the folder does not exist here, so it is empty).
-func TestOrphanGateDoesNotChangeWindows(t *testing.T) {
-	f := windowsFake(t, t.TempDir())
-	p := filepath.Join(f.Folder(env.AppData), "NoSuchTool")
-	if why := orphanWhy(t, f, &apps.Evidence{}, p); why == "no_evidence" || why != "empty" {
-		t.Errorf("Windows, empty evidence: why %q", why)
-	}
-}

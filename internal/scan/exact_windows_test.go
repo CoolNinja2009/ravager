@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"ravager/tools/mkfixture/fixture"
+	"ravager/tools/mkfixture/fixtime"
 )
 
 // ntfsTemp gives a temporary folder on an NTFS volume, or skips the test.
@@ -218,7 +218,7 @@ func TestCreationTimeIsRead(t *testing.T) {
 	p := filepath.Join(root, "x.bin")
 	write(t, p, 100)
 	old := time.Now().Add(-90 * 24 * time.Hour).Truncate(time.Second)
-	if err := fixture.SetCreated(p, old); err != nil {
+	if err := fixtime.SetCreated(p, old); err != nil {
 		t.Fatal(err)
 	}
 	for _, read := range []func(string) ([]Entry, error){ReadDirExact, ReadDir} {

@@ -41,8 +41,11 @@ func newEngine(t *testing.T, e env.Env, sink out.Sink) *Engine {
 	eng := New(e, p, protect.New(e), sink)
 	eng.Workers = 4
 	eng.Procs = func() []string { return nil } // a test never depends on the processes of the PC
-	// A test never reads the registry: the evidence comes from the folders of the fake environment only.
-	eng.Apps = func(procs []string) *apps.Evidence { return apps.Build(apps.Sources{}, e, procs) }
+	// A test never reads the registry or the real system: the evidence comes from the folders of the fake
+	// environment only.
+	eng.Apps = func(procs []string) *apps.Evidence { return evidenceFor(e, procs) }
+	// On macOS and Linux the reader gives the creation times that the fixture kept (hostReader).
+	eng.ReadDir = engineReader()
 	return eng
 }
 
@@ -87,7 +90,6 @@ func runScan(t *testing.T, f *fixture.Fixture, e env.Env, opts Options, tweak fu
 
 func build(t *testing.T) *fixture.Fixture {
 	t.Helper()
-	skipUnlessWindows(t)
 	f, err := fixture.Build(filepath.Join(t.TempDir(), "fx"))
 	if err != nil {
 		t.Fatal(err)
@@ -169,7 +171,7 @@ func TestJunctionTargetIsNotCountedOrEntered(t *testing.T) {
 		t.Skipf("no junction: %v", f.JunctionErr)
 	}
 	res := runScan(t, f, f.Env, Options{}, nil)
-	rel := "Users/u/AppData/Local/go-build"
+	rel := f.Rel(fixture.GoBuild)
 	c, ok := res.cands[rel]
 	if !ok {
 		t.Fatal("go-build is not a candidate")
@@ -179,7 +181,7 @@ func TestJunctionTargetIsNotCountedOrEntered(t *testing.T) {
 	}
 	found := false
 	for _, s := range res.skipped {
-		if strings.HasSuffix(s.Path, `go-build\jlink`) && s.Why == "reparse" {
+		if strings.HasSuffix(s.Path, filepath.Join(filepath.Base(f.Abs(rel)), fixture.LinkName)) && s.Why == "reparse" {
 			found = true
 		}
 	}
@@ -200,7 +202,6 @@ func TestJunctionTargetIsNotCountedOrEntered(t *testing.T) {
 }
 
 func TestProtectedOnlyFixtureGivesNoCandidates(t *testing.T) {
-	skipUnlessWindows(t)
 	f, err := fixture.BuildProtected(filepath.Join(t.TempDir(), "p"))
 	if err != nil {
 		t.Fatal(err)
@@ -216,10 +217,10 @@ func TestProtectedOnlyFixtureGivesNoCandidates(t *testing.T) {
 func TestDocumentsProject(t *testing.T) {
 	f := build(t)
 	res := runScan(t, f, f.Env, Options{}, nil)
-	if _, ok := res.cands["Users/u/Documents/proj/node_modules"]; !ok {
+	if _, ok := res.cands[f.Rel(fixture.DocsProject)]; !ok {
 		t.Fatal("node_modules in Documents is not a candidate")
 	}
-	for _, p := range []string{"Users/u/Documents/proj", "Users/u/Documents/notes.txt", "Users/u/Documents", "Users/u/Documents/proj/src"} {
+	for _, p := range []string{f.H("Documents/proj"), f.H("Documents/notes.txt"), f.H("Documents"), f.H("Documents/proj/src")} {
 		if _, ok := res.cands[p]; ok {
 			t.Errorf("%s is a candidate", p)
 		}
@@ -267,11 +268,11 @@ func TestOnlyOneCallOfTheGuardInEngine(t *testing.T) {
 func TestProjectActiveRule(t *testing.T) {
 	f := build(t)
 	res := runScan(t, f, f.Env, Options{}, nil)
-	c := res.cands["Users/u/source/repos/nodeactive/node_modules"]
+	c := res.cands[f.H("source/repos/nodeactive/node_modules")]
 	if c.Group != "review" || !has(c.Reasons, "project_active") {
 		t.Fatalf("active project: %+v", c)
 	}
-	c = res.cands["Users/u/source/repos/nodeproj/node_modules"]
+	c = res.cands[f.H("source/repos/nodeproj/node_modules")]
 	if c.Group != "safe" || has(c.Reasons, "project_active") {
 		t.Fatalf("old project: %+v", c)
 	}
@@ -279,7 +280,7 @@ func TestProjectActiveRule(t *testing.T) {
 	later := *f.Env
 	later.Clock = f.Env.Clock.Add(15 * 24 * time.Hour)
 	res = runScan(t, f, &later, Options{}, nil)
-	if c := res.cands["Users/u/source/repos/nodeactive/node_modules"]; c.Group != "safe" {
+	if c := res.cands[f.H("source/repos/nodeactive/node_modules")]; c.Group != "safe" {
 		t.Fatalf("after 15 days: %+v", c)
 	}
 }
@@ -290,11 +291,11 @@ func TestGitChecks(t *testing.T) {
 		t.Skip("git is not installed")
 	}
 	res := runScan(t, f, f.Env, Options{}, nil)
-	b := res.cands["Users/u/source/repos/gitwork/build"]
+	b := res.cands[f.H("source/repos/gitwork/build")]
 	if b.Group != "review" || !has(b.Reasons, "git_tracked") {
 		t.Fatalf("tracked build: %+v", b)
 	}
-	n := res.cands["Users/u/source/repos/gitwork/web/node_modules"]
+	n := res.cands[f.H("source/repos/gitwork/web/node_modules")]
 	if n.Group != "safe" || !has(n.Reasons, "git_untracked") {
 		t.Fatalf("untracked node_modules: %+v", n)
 	}
@@ -302,12 +303,12 @@ func TestGitChecks(t *testing.T) {
 	nogit := *f.Env
 	nogit.Tools = map[string]string{}
 	res = runScan(t, f, &nogit, Options{}, nil)
-	for _, p := range []string{"Users/u/source/repos/gitwork/build", "Users/u/source/repos/gitwork/web/node_modules"} {
+	for _, p := range []string{f.H("source/repos/gitwork/build"), f.H("source/repos/gitwork/web/node_modules")} {
 		if c := res.cands[p]; c.Group != "review" || !has(c.Reasons, "git_unknown") {
 			t.Fatalf("%s without git: %+v", p, c)
 		}
 	}
-	if c := res.cands["Users/u/source/repos/nodeproj/node_modules"]; c.Group != "safe" || has(c.Reasons, "git_unknown") {
+	if c := res.cands[f.H("source/repos/nodeproj/node_modules")]; c.Group != "safe" || has(c.Reasons, "git_unknown") {
 		t.Fatalf("a project outside a working tree: %+v", c)
 	}
 }
@@ -320,7 +321,7 @@ func TestReadErrorGivesSkippedAndExitCode2(t *testing.T) {
 			if env.Key(p) == env.Key(bad) {
 				return nil, fmt.Errorf("open %s: %w", p, fs.ErrPermission)
 			}
-			return scan.ReadDir(p)
+			return hostReader()(p)
 		}
 	})
 	if res.sum.ReadErrors != 1 {
@@ -335,10 +336,10 @@ func TestReadErrorGivesSkippedAndExitCode2(t *testing.T) {
 	if !found {
 		t.Fatalf("skipped = %v", res.skipped)
 	}
-	if _, ok := res.cands["Users/u/source/repos/rustproj/target"]; !ok {
+	if _, ok := res.cands[f.H("source/repos/rustproj/target")]; !ok {
 		t.Fatal("the scan did not continue after the error")
 	}
-	if _, ok := res.cands["Users/u/source/repos/pyproj/.venv"]; ok {
+	if _, ok := res.cands[f.H("source/repos/pyproj/.venv")]; ok {
 		t.Fatal("a folder that could not be read gave a candidate")
 	}
 }
@@ -347,28 +348,46 @@ func TestPathsLimitTheScan(t *testing.T) {
 	f := build(t)
 	repos := filepath.Join(f.Env.Folder(env.Home), "source", "repos", "rustproj")
 	res := runScan(t, f, f.Env, Options{Paths: []string{repos}}, nil)
-	if len(res.cands) != 1 || res.cands["Users/u/source/repos/rustproj/target"].Rule != "rust-cargo" {
+	if len(res.cands) != 1 || res.cands[f.H("source/repos/rustproj/target")].Rule != "rust-cargo" {
 		t.Fatalf("candidates = %v", keys(res.cands))
 	}
-	// A rule path inside the given path is reported. A rule path outside is not.
-	la := f.Env.Folder(env.LocalAppData)
-	res = runScan(t, f, f.Env, Options{Paths: []string{filepath.Join(la, "NVIDIA")}}, nil)
-	got := keys(res.cands)
-	if len(got) != 2 || !strings.Contains(got[0], "NVIDIA") {
+	// A rule path inside the given path is reported. A rule path outside is not. The parent folder of the npm
+	// cache holds this one rule path only.
+	res = runScan(t, f, f.Env, Options{Paths: []string{filepath.Dir(f.Abs(f.Rel(fixture.Npm)))}}, nil)
+	if got := keys(res.cands); len(got) != 1 || got[0] != f.Rel(fixture.Npm) {
 		t.Fatalf("candidates = %v", got)
+	}
+	if f.OS() == env.Windows {
+		la := f.Env.Folder(env.LocalAppData)
+		res = runScan(t, f, f.Env, Options{Paths: []string{filepath.Join(la, "NVIDIA")}}, nil)
+		got := keys(res.cands)
+		if len(got) != 2 || !strings.Contains(got[0], "NVIDIA") {
+			t.Fatalf("candidates = %v", got)
+		}
 	}
 }
 
 func TestFiltersCategoryAndMinSize(t *testing.T) {
 	f := build(t)
-	res := runScan(t, f, f.Env, Options{Categories: map[string]bool{"shader": true}}, nil)
+	// Windows has 5 shader candidates. macOS has none, so it uses the category pkgcache.
+	cat := "shader"
+	if f.OS() == env.Darwin {
+		cat = "pkgcache"
+	}
+	want := 0
+	for _, c := range f.Expected.Candidates {
+		if c.Category == cat {
+			want++
+		}
+	}
+	res := runScan(t, f, f.Env, Options{Categories: map[string]bool{cat: true}}, nil)
 	for p, c := range res.cands {
-		if c.Category != "shader" {
+		if c.Category != cat {
 			t.Errorf("%s has category %s", p, c.Category)
 		}
 	}
-	if len(res.cands) != 5 {
-		t.Fatalf("shader candidates = %v", keys(res.cands))
+	if len(res.cands) != want || want == 0 || (f.OS() == env.Windows && want != 5) {
+		t.Fatalf("%s candidates = %v, want %d", cat, keys(res.cands), want)
 	}
 	res = runScan(t, f, f.Env, Options{MinSize: 4000}, nil)
 	for p, c := range res.cands {
@@ -381,14 +400,14 @@ func TestFiltersCategoryAndMinSize(t *testing.T) {
 func TestNonLatinNamesAndLongPath(t *testing.T) {
 	f := build(t)
 	res := runScan(t, f, f.Env, Options{}, nil)
-	if _, ok := res.cands["Users/u/source/repos/\u30d7\u30ed\u30b8\u30a7\u30af\u30c8/target"]; !ok {
+	if _, ok := res.cands[f.H("source/repos/\u30d7\u30ed\u30b8\u30a7\u30af\u30c8/target")]; !ok {
 		t.Fatal("the Japanese project is missing")
 	}
-	pip := "Users/u/AppData/Local/pip/Cache"
+	pip := f.Rel(fixture.Pip)
 	if c := res.cands[pip]; c.Size != expected(t, f, pip).Alloc || c.Files != 3 {
 		t.Fatalf("pip cache with names in other scripts: %+v", c)
 	}
-	npm := "Users/u/AppData/Local/npm-cache/_cacache"
+	npm := f.Rel(fixture.Npm)
 	if c := res.cands[npm]; c.Size != expected(t, f, npm).Alloc || c.Files != 3 {
 		t.Fatalf("npm cache with a long path: %+v", c)
 	}
@@ -397,11 +416,11 @@ func TestNonLatinNamesAndLongPath(t *testing.T) {
 func TestFixedScores(t *testing.T) {
 	f := build(t)
 	res := runScan(t, f, f.Env, Options{}, nil)
-	c := res.cands["Users/u/AppData/Local/D3DSCache"]
+	c := res.cands[f.Rel(fixture.OldSafe)]
 	if c.ScoreSafe != 0.95 || c.ScoreWant <= 0 || !has(c.Reasons, "age_days:200") || c.Text == "" || c.BlockedBy == nil {
 		t.Fatalf("%+v", c)
 	}
-	if c := res.cands["Users/u/AppData/Roaming/SlackLike/Cache"]; c.ScoreSafe != 0.5 || c.Group != "review" {
+	if c := res.cands[f.Rel(fixture.ReviewRule)]; c.ScoreSafe != 0.5 || c.Group != "review" {
 		t.Fatalf("%+v", c)
 	}
 }
@@ -409,8 +428,8 @@ func TestFixedScores(t *testing.T) {
 func TestExplainCandidateAndMissing(t *testing.T) {
 	f := build(t)
 	eng := newEngine(t, f.Env, out.NewJSON(&bytes.Buffer{}, nil))
-	ex := eng.Explain(context.Background(), filepath.Join(f.Env.Folder(env.LocalAppData), "D3DSCache"))
-	if !ex.Candidate || ex.Item == nil || ex.Item.Rule != "d3d-shader-cache" {
+	ex := eng.Explain(context.Background(), f.Abs(f.Rel(fixture.OldSafe)))
+	if !ex.Candidate || ex.Item == nil || ex.Item.Rule != expected(t, f, f.Rel(fixture.OldSafe)).Rule {
 		t.Fatalf("%+v", ex)
 	}
 	ex = eng.Explain(context.Background(), filepath.Join(f.Env.Folder(env.Home), "source", "repos", "pyproj", "pkg", "__pycache__"))
@@ -434,7 +453,7 @@ func TestExplainCandidateAndMissing(t *testing.T) {
 		t.Fatalf("%+v", ex)
 	}
 	if f.JunctionErr == nil {
-		ex = eng.Explain(context.Background(), filepath.Join(f.Env.Folder(env.LocalAppData), "go-build", "jlink"))
+		ex = eng.Explain(context.Background(), filepath.Join(f.Abs(f.Rel(fixture.GoBuild)), fixture.LinkName))
 		if ex.Candidate || ex.Why != "reparse" {
 			t.Fatalf("%+v", ex)
 		}
@@ -444,7 +463,7 @@ func TestExplainCandidateAndMissing(t *testing.T) {
 func TestHardLinksDoNotBreakTheScan(t *testing.T) {
 	f := build(t)
 	res := runScan(t, f, f.Env, Options{}, nil)
-	rel := "Users/u/AppData/Local/uv/cache"
+	rel := f.Rel(fixture.Uv)
 	c := res.cands[rel]
 	exp := expected(t, f, rel)
 	if exp.Size != 2000 || exp.SizeUnique != 1000 {
@@ -454,8 +473,13 @@ func TestHardLinksDoNotBreakTheScan(t *testing.T) {
 	if c.Files != 2 || c.Size != exp.Alloc || c.Shared != 0 {
 		t.Fatalf("two names of one file: %+v, want the size %d", c, exp.Alloc)
 	}
-	// The fast reader gives no file ID. uv-cache has links: true, so the link check reads the file ID from the
-	// file, and the two names still count one time (with the logical size).
+	// The fast reader of Windows gives no file ID and no number of links. uv-cache has links: true, so the link
+	// check reads the file ID from the file, and the two names still count one time (with the logical size). The
+	// fast reader of macOS and Linux gives the number of links but no file ID, so it cannot join two names: this
+	// case is for Windows only.
+	if f.OS() != env.Windows {
+		return
+	}
 	res = runScan(t, f, f.Env, Options{}, func(e *Engine) { e.ReadDir = scan.ReadDir })
 	if c := res.cands[rel]; c.Files != 2 || c.Size != 1000 {
 		t.Fatalf("the fast reader with the link check: %+v", c)

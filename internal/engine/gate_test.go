@@ -13,6 +13,7 @@ import (
 	"ravager/internal/env"
 	"ravager/internal/out"
 	"ravager/internal/scan"
+	"ravager/tools/mkfixture/fixture"
 )
 
 // These tests use a fake profile of the host. They run on each host.
@@ -87,7 +88,7 @@ func TestGateSkipDarwinStyle(t *testing.T) {
 // A folder of the set allowed can be below a folder of the set system. The project search must reach it, and
 // it must not enter the other folders of the system folder.
 func TestProjectSearchReachesAllowedFolderBelowSystemFolder(t *testing.T) {
-	root := t.TempDir()
+	root := fixture.Resolve(t.TempDir()) // the exact reader refuses a link in the path (/var on macOS)
 	f := env.NewFake(root)
 	sys := filepath.Join(root, "sysdir")
 	allowed := filepath.Join(sys, "var", "tmp")

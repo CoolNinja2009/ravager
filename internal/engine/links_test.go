@@ -1,5 +1,3 @@
-//go:build windows
-
 package engine
 
 import (
@@ -10,10 +8,12 @@ import (
 	"ravager/internal/env"
 )
 
+// TestLinksKeyMovesOutsideLinksToShared: a file of the bun cache has a hard link in a project. The bytes of the
+// file are shared, so they are not in the size of the candidates (a hard link works on each system).
 func TestLinksKeyMovesOutsideLinksToShared(t *testing.T) {
-	f := env.NewFake(t.TempDir())
+	f := hostFake(t, t.TempDir())
 	home := f.Folder(env.Home)
-	bun := filepath.Join(home, ".bun", "install", "cache")
+	bun := rulePath(t, f, "bun-cache", 0)
 	put(t, filepath.Join(bun, "pkg", "own.js"), 5000)
 	store := filepath.Join(bun, "pkg", "linked.js")
 	put(t, store, 20000)

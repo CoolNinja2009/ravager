@@ -48,20 +48,25 @@ func scanFake(t *testing.T, f *env.Fake, opts Options) (map[string]out.Detail, S
 }
 
 func TestRuleCandidateWithSecretIsProtected(t *testing.T) {
-	f := windowsFake(t, t.TempDir())
-	la := f.Folder(env.LocalAppData)
-	// Three rule folders: each holds a secret name. One more is clean.
-	put(t, filepath.Join(la, "D3DSCache", "a", "Login Data"), 10)
-	put(t, filepath.Join(la, "go-build", "x", ".ssh", "k"), 10)
-	put(t, filepath.Join(la, "NuGet", "v3-cache", "deep", "server.pem"), 10)
-	put(t, filepath.Join(la, "uv", "cache", "ok.bin"), 10)
+	f := hostFake(t, t.TempDir())
+	// Three rule folders: each holds a secret name. One more is clean. The folder A is a rule folder that has no
+	// packages key (the cache of the shaders on Windows, the snapshots of an AI tool on macOS and Linux).
+	a := hostSafeRule(t, f)
+	if f.OS() != env.Windows {
+		a = rulePath(t, f, "claude-shell-snapshots", 0)
+	}
+	gb, nuget, uv := rulePath(t, f, "go-build-cache", 0), rulePath(t, f, "nuget-v3-cache", 0), rulePath(t, f, "uv-cache", 0)
+	put(t, filepath.Join(a, "a", "Login Data"), 10)
+	put(t, filepath.Join(gb, "x", ".ssh", "k"), 10)
+	put(t, filepath.Join(nuget, "deep", "server.pem"), 10)
+	put(t, filepath.Join(uv, "ok.bin"), 10)
 	got, sum := scanFake(t, f, Options{})
-	for _, p := range []string{"d3dscache", `go-build`, `nuget\v3-cache`} {
-		if _, ok := got[strings.ToLower(filepath.Join(la, p))]; ok {
+	for _, p := range []string{a, gb, nuget} {
+		if _, ok := got[strings.ToLower(p)]; ok {
 			t.Errorf("%s was published", p)
 		}
 	}
-	if _, ok := got[strings.ToLower(filepath.Join(la, "uv", "cache"))]; !ok {
+	if _, ok := got[strings.ToLower(uv)]; !ok {
 		t.Errorf("the clean folder is not a candidate: %v", got)
 	}
 	if sum.Protected != 3 {
@@ -69,14 +74,14 @@ func TestRuleCandidateWithSecretIsProtected(t *testing.T) {
 	}
 	// explain gives the code.
 	eng := newEngine(t, f, out.Discard{})
-	ex := eng.Explain(context.Background(), filepath.Join(la, "D3DSCache"))
+	ex := eng.Explain(context.Background(), a)
 	if !ex.Protected || ex.Why != "contains_secret" {
 		t.Errorf("explain: %+v", ex)
 	}
 }
 
 func TestProjectFolderWithSecretNameStaysCandidate(t *testing.T) {
-	f := windowsFake(t, t.TempDir())
+	f := hostFake(t, t.TempDir())
 	proj := filepath.Join(f.Folder(env.Home), "source", "web")
 	put(t, filepath.Join(proj, "package.json"), 5)
 	put(t, filepath.Join(proj, "node_modules", "cookies", "index.js"), 10)
@@ -95,12 +100,13 @@ func TestProjectFolderWithSecretNameStaysCandidate(t *testing.T) {
 }
 
 func TestPoetryVirtualenvsAreReviewOnly(t *testing.T) {
-	f := windowsFake(t, t.TempDir())
-	la := f.Folder(env.LocalAppData)
-	put(t, filepath.Join(la, "pypoetry", "Cache", "virtualenvs", "proj-py3.12", "a.bin"), 10)
-	put(t, filepath.Join(la, "pypoetry", "Cache", "artifacts", "b.bin"), 10)
+	f := hostFake(t, t.TempDir())
+	venvs := rulePath(t, f, "poetry-virtualenvs", 0)
+	cacheDir := filepath.Dir(venvs)
+	put(t, filepath.Join(venvs, "proj-py3.12", "a.bin"), 10)
+	put(t, filepath.Join(cacheDir, "artifacts", "b.bin"), 10)
 	got, _ := scanFake(t, f, Options{})
-	d, ok := got[strings.ToLower(filepath.Join(la, "pypoetry", "Cache", "virtualenvs"))]
+	d, ok := got[strings.ToLower(venvs)]
 	if !ok || d.Group != "review" {
 		t.Fatalf("virtualenvs: %+v %v", d, ok)
 	}
@@ -112,25 +118,8 @@ func TestPoetryVirtualenvsAreReviewOnly(t *testing.T) {
 		t.Errorf("no review_only reason: %v", d.Reasons)
 	}
 	// The cache folder itself is never offered.
-	if _, ok := got[strings.ToLower(filepath.Join(la, "pypoetry", "Cache"))]; ok {
+	if _, ok := got[strings.ToLower(cacheDir)]; ok {
 		t.Error("the parent folder was offered")
-	}
-}
-
-func TestExactRuleWinsOverTempWildcard(t *testing.T) {
-	f := windowsFake(t, t.TempDir())
-	tmp := f.Getenv("TEMP")
-	put(t, filepath.Join(tmp, "NuGetScratch", "a"), 10)
-	put(t, filepath.Join(tmp, "other", "b"), 10)
-	f.Clock = f.Clock.AddDate(0, 0, 30)
-	got, _ := scanFake(t, f, Options{})
-	d := got[strings.ToLower(filepath.Join(tmp, "NuGetScratch"))]
-	if d.Rule != "nuget-scratch" || d.Group != "safe" {
-		t.Errorf("NuGetScratch: %+v", d)
-	}
-	o := got[strings.ToLower(filepath.Join(tmp, "other"))]
-	if o.Rule != "temp-old" || o.Group != "review" {
-		t.Errorf("other: %+v", o)
 	}
 }
 
@@ -156,8 +145,8 @@ func scanWith(t *testing.T, f *env.Fake, opts Options, tweak func(*Engine)) (map
 }
 
 func TestPackagesRuleSkipsTheSecretCount(t *testing.T) {
-	f := windowsFake(t, t.TempDir())
-	la := f.Folder(env.LocalAppData)
+	f := hostFake(t, t.TempDir())
+	la := cacheBase(f)
 	for _, n := range []string{"pk", "np"} {
 		put(t, filepath.Join(la, n, "cookies-1.0", "a.txt"), 10)
 		put(t, filepath.Join(la, n, "test.pem"), 10)
@@ -190,64 +179,34 @@ func TestPackagesRuleSkipsTheSecretCount(t *testing.T) {
 	}
 }
 
-func TestRuleProof(t *testing.T) {
-	f := windowsFake(t, t.TempDir())
-	ap := f.Folder(env.AppData)
-	put(t, filepath.Join(ap, "Real", "Cache", "Cache_Data", "f_000001"), 10)
-	put(t, filepath.Join(ap, "Plain", "Cache", "pipelines", "x"), 10)
-	put(t, filepath.Join(ap, "Plain", "GPUCache", "index"), 10)
-	put(t, filepath.Join(ap, "Odd", "GPUCache", "other.bin"), 10)
-	got, eng := scanWith(t, f, Options{}, func(*Engine) {})
-	if d := got[strings.ToLower(filepath.Join(ap, "Real", "Cache"))]; d.Rule != "electron-cache" {
-		t.Errorf("Real\\Cache: %+v", d)
-	}
-	if d := got[strings.ToLower(filepath.Join(ap, "Plain", "GPUCache"))]; d.Rule != "electron-gpu-cache" {
-		t.Errorf("Plain\\GPUCache: %+v", d)
-	}
-	for _, p := range []string{`Plain\Cache`, `Odd\GPUCache`} {
-		if _, ok := got[strings.ToLower(filepath.Join(ap, p))]; ok {
-			t.Errorf("%s is a candidate", p)
-		}
-		ex := eng.Explain(context.Background(), filepath.Join(ap, p))
-		if ex.Candidate || ex.Why != "no_proof" {
-			t.Errorf("explain %s: %+v", p, ex)
-		}
-	}
-	if ex := eng.Explain(context.Background(), filepath.Join(ap, "Real", "Cache")); !ex.Candidate {
-		t.Errorf("explain Real\\Cache: %+v", ex)
-	}
-}
-
 func TestUnreadPartGivesReview(t *testing.T) {
-	f := windowsFake(t, t.TempDir())
-	la := f.Folder(env.LocalAppData)
-	put(t, filepath.Join(la, "go-build", "ok", "a"), 10)
-	put(t, filepath.Join(la, "go-build", "bad", "b"), 10)
-	put(t, filepath.Join(la, "uv", "cache", "ok", "a"), 10)
+	f := hostFake(t, t.TempDir())
+	gb, uv := rulePath(t, f, "go-build-cache", 0), rulePath(t, f, "uv-cache", 0)
+	put(t, filepath.Join(gb, "ok", "a"), 10)
+	put(t, filepath.Join(gb, "bad", "b"), 10)
+	put(t, filepath.Join(uv, "ok", "a"), 10)
 	got, _ := scanWith(t, f, Options{}, func(e *Engine) {
 		e.ReadDir = func(p string) ([]scan.Entry, error) {
-			if strings.HasSuffix(strings.ToLower(p), `go-build\bad`) {
+			if strings.HasSuffix(strings.ToLower(p), strings.ToLower(filepath.Join(filepath.Base(gb), "bad"))) {
 				return nil, fs.ErrPermission
 			}
-			return scan.ReadDir(p)
+			return hostReader()(p)
 		}
 	})
-	d := got[strings.ToLower(filepath.Join(la, "go-build"))]
+	d := got[strings.ToLower(gb)]
 	if d.Group != "review" || !has(d.Reasons, "unread_part") {
 		t.Errorf("go-build: %+v", d)
 	}
-	if d := got[strings.ToLower(filepath.Join(la, "uv", "cache"))]; d.Group != "safe" || has(d.Reasons, "unread_part") {
+	if d := got[strings.ToLower(uv)]; d.Group != "safe" || has(d.Reasons, "unread_part") {
 		t.Errorf("uv: %+v", d)
 	}
 }
 
-func TestFindUsesTheSameOrderAsScan(t *testing.T) {
-	f := windowsFake(t, t.TempDir())
-	eng := newEngine(t, f, out.Discard{})
-	if r := eng.Pack.Find(filepath.Join(f.Getenv("TEMP"), "NuGetScratch")); r == nil || r.ID != "nuget-scratch" {
-		t.Errorf("Find = %+v", r)
+// cacheBase gives a folder of the fake profile where a test can put a folder of its own rule: the folder
+// LocalAppData on Windows, the cache folder on macOS and Linux.
+func cacheBase(f *env.Fake) string {
+	if f.OS() == env.Windows {
+		return f.Folder(env.LocalAppData)
 	}
-	if r := eng.Pack.Find(filepath.Join(f.Getenv("TEMP"), "other")); r == nil || r.ID != "temp-old" {
-		t.Errorf("Find = %+v", r)
-	}
+	return f.Folder(env.Cache)
 }

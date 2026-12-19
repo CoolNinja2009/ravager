@@ -10,6 +10,9 @@ import (
 	"testing"
 
 	"ravager/internal/env"
+	"ravager/internal/protect"
+	"ravager/internal/rules"
+	"ravager/tools/mkfixture/fixture"
 )
 
 func runCmd(t *testing.T, e env.Env, args ...string) (int, string, string) {
@@ -19,18 +22,61 @@ func runCmd(t *testing.T, e env.Env, args ...string) (int, string, string) {
 	return code, o.String(), er.String()
 }
 
+// fakeProfile makes the fake profile of the host in a temporary folder. The links in the path are resolved,
+// because the exact reader of macOS and Linux refuses a link in the path of a folder (/var on macOS).
 func fakeProfile(t *testing.T) *env.Fake {
 	t.Helper()
-	if env.Host != env.Windows {
-		t.Skip("this test needs a Windows profile; step P9 ports it to the other systems")
+	f := env.NewFake(fixture.Resolve(t.TempDir()))
+	kinds := []env.Known{env.Home, env.Documents, env.Cache, env.Config, env.Data}
+	if f.OS() == env.Windows {
+		kinds = []env.Known{env.Home, env.AppData, env.LocalAppData, env.Documents}
 	}
-	f := env.NewFake(t.TempDir())
-	for _, k := range []env.Known{env.Home, env.AppData, env.LocalAppData, env.Documents} {
+	for _, k := range kinds {
 		if err := os.MkdirAll(f.Folder(k), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	return f
+}
+
+// hostRules names rules of the host for the tests: a safe rule (with the category of its folder) and a review
+// rule. Windows uses the shader cache of DirectX and the crash dumps, as before.
+func hostRules(f *env.Fake) (safe, category, review string) {
+	if f.OS() == env.Windows {
+		return "d3d-shader-cache", "shader", "crash-dumps"
+	}
+	return "go-build-cache", "pkgcache", "go-module-cache"
+}
+
+// rulePath gives the first path of a rule of the pack, for the system of the fake profile.
+func rulePath(t *testing.T, f *env.Fake, id string) string {
+	t.Helper()
+	l := rules.Loader{Env: f, Guard: protect.New(f)}
+	p, err := l.LoadEmbedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range p.Rules {
+		if r.ID == id && len(r.Patterns) > 0 {
+			return r.Patterns[0]
+		}
+	}
+	t.Fatalf("the rule %s has no path on %s", id, f.OS())
+	return ""
+}
+
+// safeFolder makes the folder of the safe rule of the host with one file, and gives its path.
+func safeFolder(t *testing.T, f *env.Fake) string {
+	t.Helper()
+	id, _, _ := hostRules(f)
+	dir := rulePath(t, f, id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a"), make([]byte, 100), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 func TestNotImplementedCommands(t *testing.T) {
@@ -71,7 +117,7 @@ func TestVersionAndRules(t *testing.T) {
 	if code != 0 || !strings.Contains(o, `"type":"hello"`) || !strings.Contains(o, `"os":"`+string(env.Host)+`"`) {
 		t.Fatalf("version --json: %d %q", code, o)
 	}
-	if code, o, _ = runCmd(t, f, "rules"); code != 0 || !strings.Contains(o, "nvidia-shader-cache") || !strings.Contains(o, "dotnet-project") {
+	if code, o, _ = runCmd(t, f, "rules"); code != 0 || !strings.Contains(o, map[bool]string{true: "nvidia-shader-cache", false: "go-build-cache"}[f.OS() == env.Windows]) || !strings.Contains(o, "dotnet-project") {
 		t.Fatalf("rules text: %q", o)
 	}
 	// The built-in detectors with their thresholds (the options change them).
@@ -92,9 +138,8 @@ func TestVersionAndRules(t *testing.T) {
 
 func TestScanOfEmptyProfileAndOptions(t *testing.T) {
 	f := fakeProfile(t)
-	dir := filepath.Join(f.Folder(env.LocalAppData), "D3DSCache")
-	os.MkdirAll(dir, 0o755)
-	os.WriteFile(filepath.Join(dir, "a"), make([]byte, 100), 0o644)
+	dir := safeFolder(t, f)
+	_, cat, _ := hostRules(f)
 	code, o, _ := runCmd(t, f, "scan", "--json", "--min-size", "1K")
 	if code != 0 || strings.Contains(o, `"type":"candidate"`) {
 		t.Fatalf("min-size: %d %s", code, o)
@@ -103,8 +148,8 @@ func TestScanOfEmptyProfileAndOptions(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("an option before the command must be a usage error: %d", code)
 	}
-	code, o, _ = runCmd(t, f, "scan", "--category=shader")
-	if code != 0 || !strings.Contains(o, "D3DSCache") || !strings.Contains(o, "1 items") {
+	code, o, _ = runCmd(t, f, "scan", "--category="+cat)
+	if code != 0 || !strings.Contains(o, filepath.Base(dir)) || !strings.Contains(o, "1 items") {
 		t.Fatalf("table: %d %s", code, o)
 	}
 	code, o, _ = runCmd(t, f, "explain", "--json", dir)

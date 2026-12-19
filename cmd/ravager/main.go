@@ -56,85 +56,6 @@ Usage:
 Run "ravager <command> --help" for the details of a command.
 `
 
-const scanHelp = `Usage: ravager scan [paths] [--json] [--out file] [--category c,...] [--min-size n] [--all-drives]
-
-Find the items that you can get back. Nothing is changed on the disk.
-
-Without paths, scan reads the known locations of the rules and looks for the folders of projects (build
-output) in the user profile folder, and in the folders Desktop, Documents, Pictures, Music and Videos when
-they are outside the profile. It does not enter the data folders of apps (AppData) for projects.
-With paths, scan limits the project search to those paths. The rules report only the folders inside them.
-
-Options:
-  --json             Write one JSON object on each line (format version 1).
-  --out <file>       Write the JSON lines to a new file as UTF-8 (for clean --from). The file must not
-                     exist. Without --json, the table also goes to the screen. With --json, the screen
-                     gets nothing.
-  --category c,...   Report only these categories (for example shader,build).
-  --min-size n       Report only items of at least n bytes (a suffix K, M or G is allowed).
-  --all-drives       Also look for projects on each fixed drive (not with paths). The search does not
-                     enter the Windows folder, the program folders, ProgramData and the Recycle Bin.
-  --orphan-days n    An orphan folder must be unused for n days (default 180).
-  --stale-days n     A stale entry of Downloads must be unused for n days (default 180).
-  --stale-min-size n A stale entry must have at least n bytes (default 100M).
-
-The built-in detectors find folders in AppData that no installed app has (orphan), large old entries in
-Downloads (stale) and installers in Downloads of apps that are installed (leftover). Their items are always
-in the review group.
-
-Exit codes: 0 success, 1 wrong usage, 2 success but some folders were not read, 3 failure.
-`
-
-const cleanHelp = `Usage: ravager clean --from <file> [--dry-run] [--review] [--json]
-
-Move the items of a file to the Recycle Bin. Ravager never deletes permanently.
-
-The file has JSON lines: the candidate lines of "ravager scan --json", or lines with only "id" and "path".
-Other lines of the scan output are ignored. The file can be UTF-8 (with or without a BOM) or UTF-16
-with a BOM. In PowerShell, make it with: ravager scan --out scan.jsonl A line that is not valid stops the command before any move.
-There is no clean of all items: without --from, clean does nothing.
-
-Immediately before the move of each item, clean checks it again: the Protected check, the rule or the
-detector (the item must be a candidate of the same rule and group), the processes that run, and links in
-the path. Then it checks the Recycle Bin of the drive (a fixed drive, the bin is on, the item fits). An item
-that fails a check is kept, and its line tells why. After each move, clean checks that the item is gone and
-that the Recycle Bin has it. If this check fails, clean stops at once.
-
-The Recycle Bin of Windows cannot take a folder when the full path of a file in it has more than 259
-characters. Then clean folds the folder before the move: it renames the parts with long paths into the
-folder .ravager-long in the item, with a manifest of their original places. The line of the item has
-"folded" (the number of parts). If you restore such a folder from the Recycle Bin, run
-"ravager unfold <folder>" to put the parts back. When the move does not succeed, clean undoes the fold.
-
-Options:
-  --from <file>      The file with the items.
-  --dry-run          Do all the checks, but move nothing. Nothing on the disk changes.
-  --review           Also move items of the group review. Without it, only safe items move.
-  --json             Write one JSON object on each line (format version 1).
-  --orphan-days n, --stale-days n, --stale-min-size n
-                     The thresholds of the built-in detectors. Use the values of the scan.
-
-Exit codes: 0 all items moved (or would move), 1 wrong usage or a bad file, 2 success but some items were
-kept, 3 failure (the run stopped).
-`
-
-const unfoldHelp = `Usage: ravager unfold <folder> [--json]
-
-Put the parts of a folded folder back at their original places. Use it after you restore a folded folder
-from the %s (the clean line of the folder had "folded").
-
-Unfold reads <folder>\.ravager-long\manifest.jsonl and renames each part back. It never replaces a file or
-a folder that exists: such a part stays in .ravager-long, and the output tells its path. Then make the
-place free and run unfold again. When all parts are back, unfold removes the manifest and the folder
-.ravager-long. Unfold does not follow links, and it refuses a manifest that is not valid.
-
-Options:
-  --json             Write one JSON object on each line (format version 1).
-
-Exit codes: 0 all parts are back, 1 wrong usage, 2 some parts stay in .ravager-long, 3 unfold refused the
-folder (nothing changed).
-`
-
 // newBin makes the Recycle Bin of clean. Tests replace it with a fake bin. The real bin panics in a test.
 var newBin = func() recycle.Bin { return shell.New() }
 
@@ -165,11 +86,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, e env.Env
 	if a.help {
 		switch cmd {
 		case "scan":
-			fmt.Fprint(stdout, scanHelp)
+			fmt.Fprint(stdout, scanHelp(e.OS()))
 		case "clean":
-			fmt.Fprint(stdout, cleanHelp)
+			fmt.Fprint(stdout, cleanHelp(e.OS()))
 		case "unfold":
-			fmt.Fprintf(stdout, unfoldHelp, out.BinName(e.OS()))
+			fmt.Fprint(stdout, unfoldHelp(e.OS()))
 		default:
 			fmt.Fprint(stdout, usage)
 		}

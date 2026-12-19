@@ -1,6 +1,9 @@
 //go:build windows
 
-package fixture
+// Package fixtime sets the times of the files of a fixture. It imports no code of Ravager except env, so a
+// test of any package can use it (the package fixture imports the rule pack, so it cannot be a part of a test
+// of a package that the pack uses).
+package fixtime
 
 import (
 	"time"
@@ -9,6 +12,9 @@ import (
 
 	"ravager/internal/env"
 )
+
+// Settable is true when SetCreated sets the real creation time of a file. Windows can do this.
+const Settable = true
 
 // SetCreated sets the creation time of a file or a folder in a fixture. Tests use it to make an old download.
 func SetCreated(path string, t time.Time) error {
