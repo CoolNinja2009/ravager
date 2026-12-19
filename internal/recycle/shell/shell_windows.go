@@ -144,6 +144,10 @@ func binUsed(root string) int64 {
 	return info.size
 }
 
+// Hold is true: Windows can delete a single file permanently when it is too large for the bin, and the sink
+// cannot see it before the delete (DESIGN.md section 8). The hold link restores such a file.
+func (s *Shell) Hold() bool { return true }
+
 // PathLimit gives the largest length of a relative path inside the item that the bin takes, with a margin:
 // maxFullPath less the item path, less the separator, less limitMargin. A value below 0 means that the
 // path of the item itself is too long.

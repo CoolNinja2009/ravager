@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"ravager/internal/env"
 	"ravager/internal/recycle"
 	"ravager/internal/recycle/fakebin"
 )
@@ -16,7 +17,7 @@ func useFakeBin(t *testing.T) *fakebin.Bin {
 	t.Helper()
 	b := fakebin.New(filepath.Join(t.TempDir(), "bin"))
 	old := newBin
-	newBin = func() recycle.Bin { return b }
+	newBin = func(env.Env) recycle.Bin { return b }
 	t.Cleanup(func() { newBin = old })
 	return b
 }
@@ -118,7 +119,7 @@ func TestCleanRealBinPanicsInTests(t *testing.T) {
 			t.Fatal("the real bin must panic in a test")
 		}
 	}()
-	newBin()
+	newBin(nil)
 }
 
 func TestScanOutAndEncodings(t *testing.T) {

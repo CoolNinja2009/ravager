@@ -20,6 +20,13 @@ func whyOfRename(err error) string {
 	return WhyMoveFailed
 }
 
+// noFlag tells if a rename failed because the file system does not have the flag that refuses to replace an
+// entry (RENAME_NOREPLACE or RENAME_EXCL). On macOS ENOTSUP and EOPNOTSUPP are two values.
+func noFlag(err error) bool {
+	return errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EOPNOTSUPP) ||
+		errors.Is(err, unix.ENOSYS)
+}
+
 // setDirTime sets the modification time of a folder. It does not follow a symbolic link, and it refuses an
 // entry that is not a folder.
 func setDirTime(path string, t time.Time) error {

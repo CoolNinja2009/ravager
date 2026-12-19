@@ -34,6 +34,9 @@ type Bin struct {
 	// Nuke makes Move delete the item and report success, as Windows does with a file that is too large for
 	// the bin. Record finds no record.
 	Nuke bool
+	// NoHold is the opposite of the answer of Hold. The default (false) asks the mover for a hold link, as the
+	// Recycle Bin of Windows does. True acts as the Trash: the mover makes no hold link.
+	NoHold bool
 
 	mu    sync.Mutex
 	moved map[string]string // key of the original path -> path in Dir
@@ -49,6 +52,9 @@ func New(dir string) *Bin {
 
 // Volume returns Vol.
 func (b *Bin) Volume(path string) (recycle.Volume, error) { return b.Vol, nil }
+
+// Hold returns the opposite of NoHold.
+func (b *Bin) Hold() bool { return !b.NoHold }
 
 // PathLimit returns Limit.
 func (b *Bin) PathLimit(path string) int { return b.Limit }

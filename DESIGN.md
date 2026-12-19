@@ -99,21 +99,25 @@ internal/apps/      The installed apps (Uninstall registry keys, Store packages)
                     The installed apps are a list of evidence names: the Uninstall keys (HKLM, WOW6432Node,
                     HKCU), the Store packages (folders and registry keys), the folders in the program folders
                     and one level below, and the processes. `Evidence.Match` is the match of section 5a.
+                    The sources of macOS and Linux are in section 13.8.
 internal/protect/   The Protected check. The last gate before the output.
 internal/rank/      Features, the neural network, the tree model, the reason text. Models are embedded.
                     (Now: only the fixed score table of section 9 and the text of a candidate.)
 internal/feedback/  The Keep and Clean decisions of the user, and the exclusion list.
-internal/recycle/   The move to the Recycle Bin. The only package that changes the disk. recycle.Mover has the
-                    barriers before and after the move around a Bin (an interface). recycle/shell is the real
-                    bin (IFileOperation, Windows only). Only cmd/ravager imports it. recycle/fakebin is the bin
-                    of the tests (a folder). The $I format of the bin is in recycle/irecord.go. The fold for
-                    long paths, its undo and Unfold are in recycle/fold.go (no build tag). The rename that never
-                    replaces an entry and the time of a folder are in recycle/fsops_*.go and rename_*.go.
+internal/recycle/   The move to the Recycle Bin or the Trash. The only package that changes the disk.
+                    recycle.Mover has the barriers before and after the move around a Bin (an interface).
+                    recycle/shell is the real bin of Windows (IFileOperation). recycle/trash is the real bin of
+                    Linux and macOS (the Trash, section 13.7). Only cmd/ravager imports them. recycle/fakebin is
+                    the bin of the tests (a folder). The $I format of the bin is in recycle/irecord.go. The fold
+                    for long paths, its undo and Unfold are in recycle/fold.go (no build tag). The rename that
+                    never replaces an entry (RenameNoReplace) is in recycle/rename.go and rename_*.go, the time
+                    of a folder in recycle/fsops_*.go.
 internal/out/       The JSON lines writer and the text writer.
 train/              Python: the label generator, the training, the export of the models. Not shipped.
 testdata/, tools/   Fixtures and the fixture maker (`tools/mkfixture`, the library is `tools/mkfixture/fixture`).
 internal/archtest/  The tests of the rules below (no os.Remove outside recycle, no env access outside env, only
-                    cmd/ravager imports recycle/shell, no non-test code imports recycle/fakebin).
+                    cmd/ravager imports recycle/shell and recycle/trash, no non-test code imports
+                    recycle/fakebin).
 ```
 
 `internal/env` also has the path helpers: `Long` (adds `\\?\`), `Short` (removes it), `Key` (the form that code
@@ -122,12 +126,16 @@ compares: no prefix, cleaned, lower case) and `MatchName` (the wildcards `*` and
 Rules for the code:
 
 - Only `internal/recycle` can delete, move or rename a file of the user. A test fails the build when another
-  package calls the functions that do this (`os.Remove`, `os.RemoveAll`, `os.Rename`, and `DeleteFile`,
-  `RemoveDirectory`, `MoveFile`, `MoveFileEx` and `SHFileOperation` of `windows` and `syscall`, also with the
-  suffix `W`, and `Renameat2`, `RenamexNp`, `Renameat`, `Rename`, `Unlink`, `Unlinkat`, `Rmdir` and
-  `UtimesNanoAt` of `unix`). A second test checks that the list finds the real calls in `internal/recycle`.
-  Only `cmd/ravager` can import the real bin (`internal/recycle/shell`). The engine gets the bin
-  through the interface `recycle.Bin`.
+  package (not the fixture maker) calls the functions that do this, or that make a link, change the content, the
+  mode, the owner or the time of an existing file (`internal/archtest`, `diskChanges`: `os.Remove`,
+  `os.RemoveAll`, `os.Rename`, `os.Link`, `os.Symlink`, `os.Chmod`, `os.Chown`, `os.Lchown`, `os.Chtimes`,
+  `os.Truncate`, `os.WriteFile`, `os.Create`; `DeleteFile`, `RemoveDirectory`, `MoveFile`, `MoveFileEx`,
+  `SHFileOperation`, `CreateHardLink`, `CreateSymbolicLink`, `SetFileAttributes`, `SetFileTime` and
+  `SetFileInformationByHandle` of `windows` and `syscall`, also with the suffix `W`; the rename, unlink, link,
+  truncate, mode, owner and time calls of `unix` and `syscall`). The program makes its own new files with
+  `os.OpenFile` and `O_EXCL` (`scan --out`). A second test checks that the list finds the real calls in
+  `internal/recycle`. Only `cmd/ravager` can import the real bins (`internal/recycle/shell`,
+  `internal/recycle/trash`). The engine gets the bin through the interface `recycle.Bin`.
 - All access to the environment goes through `internal/env`. No package calls `os.Getenv` or `os.UserHomeDir`
   directly. Thus a test can give a fake profile, and no test scans the real profile of the developer.
 - Code for one system is in files with the suffix `_windows.go`, `_darwin.go` or `_linux.go`. Code that macOS
@@ -243,6 +251,12 @@ the content check for secret names applies.
 - Downloads and LocalLow themselves are Protected (like `%APPDATA%`). Their entries are not Protected as a
   whole, but each Protected rule applies (a `*.pem` file or a `*.vhdx` file in Downloads is Protected).
 - A file that is a reparse point or online-only is never a candidate (why `reparse` or `online_only`).
+- **The three systems (steps P5 and P8).** The text above gives the values of Windows. The places of the orphan
+  detector are the set `orphan` of the system (section 13.4). The skip list of system folders, the installer
+  extensions and the words of an installer name have a list for each system in `detect/builtin.go`
+  (`IsSystemFolderFor`, `IsInstallerNameFor`, `InstallerAppFor`, `BuiltinsFor`). On macOS and Linux the orphan
+  detector and the installer detector give no candidate when the list of installed apps is empty or a main
+  source failed (why `no_evidence`, `apps.Reliable`, section 13.8). On Windows this gate is always open.
 
 ## 6. The rule pack
 
@@ -407,7 +421,7 @@ lines come from phase 1, which counts each name of a hard link. The `size` of a 
 
 `explain --json` writes one line: `{"v":1,"type":"explain","path":...,"exists":...,"candidate":...,"protected":...,
 "why":...,"item":{...},"evidence":...}`. The `item` has the fields of a candidate line. `why` is a code: `missing`,
-`reparse`, `mount` (the path is a mount point, section 13.6), `no_rule`, `empty`, `too_new`, `too_small`, `no_proof`, `system_folder`, `rule_inside`, `online_only`,
+`reparse`, `mount` (the path is a mount point, section 13.6), `no_rule`, `empty`, `too_new`, `too_small`, `no_proof`, `system_folder`, `rule_inside`, `online_only`, `no_evidence` (macOS and Linux: the list of installed apps is empty or not complete, section 13.8),
 `app_installed` (then `evidence` has the name of the installed app that matched) or a Protected code (`root`, `system`, `user_work`, `contains_protected`, `secret`,
 `contains_secret`, `game_save`, `vm_disk`, `git`, `ai_config`, `own_data`). `rules --json` writes a `rules` line, then a `rule` line for
 each rule and a `detector` line for each project detector. These lines have the field `source`. Then it writes a
@@ -529,7 +543,9 @@ all items first):
 4. The path and each parent must not be a reparse point. Also the final path of an open handle (opened with
    `FILE_FLAG_OPEN_REPARSE_POINT`, `GetFinalPathNameByHandleW`) must be the normalised path. Else `reparse`.
 5. The barriers before the move (`recycle.Mover.Check`). The size is the larger of the allocated and the
-   logical size.
+   logical size. The list below is for the Recycle Bin of Windows. The Trash of macOS and Linux has its own
+   barriers (section 13.7); it has no capacity (`Volume.NoLimit`), so `Check` skips only the two size barriers.
+   A bin can also keep the item from `Volume` with a why code (the Trash: `reparse`, `mount`).
    - The volume is a fixed local drive (`GetVolumePathNameW`, `GetDriveTypeW`): else `not_fixed_drive`.
    - The bin is on: the policy `NoRecycleFiles` (HKCU and HKLM `...\Policies\Explorer`) is not 1, and
      `NukeOnDelete` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\{GUID}` is not 1:
@@ -544,8 +560,8 @@ all items first):
    - The plan of the fold (section 8, "Long paths"): an item whose own path is too long for the bin, or that
      no fold can make fit, is kept (`path_too_long`). The check only reads.
 6. Move the item (`recycle.Mover.Move`), then the checks after the move: the original path does not exist, and
-   the bin has a `$I` record for the original path. If one of these fails, the run stops at once
-   (`after_check`). If the move fails and a folder has fewer files than before, the run stops (`partial_move`).
+   the bin has a `$I` record for the original path (the Trash: section 13.7). If one of these fails, the run
+   stops at once (`after_check`). If the move fails and a folder has fewer files than before, the run stops (`partial_move`).
    Other failures keep the item (`permanent_delete`, `path_too_long`, `in_use`, `move_failed`).
 
 `--dry-run` does steps 0 to 5 and writes `would_clean`. It does not change the disk.
@@ -556,8 +572,10 @@ Ravager never empties it. An item that is larger than the free part of the bin i
 that is larger than the bin is kept (`too_large_for_bin`). For `bin_full`, empty the Recycle Bin, then run
 `clean` again. For `too_large_for_bin`, make the bin larger in its Properties, or remove the item yourself.
 
-**The hold link of a file.** Before the move of a regular file, the mover makes a hard link to the file in the
-same folder (`<name>.ravager-hold-<hex>`). A file that cannot get a hold link (for example on a file system
+**The hold link of a file.** Before the move of a regular file, when the bin asks for it (`Bin.Hold`), the mover
+makes a hard link to the file in the same folder (`<name>.ravager-hold-<hex>`). The Recycle Bin of Windows asks
+for it. The Trash of macOS and Linux does not: one rename cannot delete a file. Without a hold link the checks
+after the move are the same: an item that is gone without a record stops the run, but nothing is restored. A file that cannot get a hold link (for example on a file system
 without hard links) is kept (`no_hold_link`). After a move with a good after-check, the mover removes the hold
 link (the data stays in the bin). After a failed move, when the file is still there, it removes the hold link.
 When the file is gone and the bin has no record of it (Windows deleted it permanently), the mover renames the
@@ -629,7 +647,9 @@ does not document. Thus Ravager makes the paths short before the move, with rena
   <folder>` (`recycle.Unfold`) reads the manifest, puts each part back at its original place in the opposite
   order, removes the manifest and `.ravager-long` when they hold nothing else, and sets the times back. The
   `clean` line has the field `folded` (the number of parts), so a host can tell the user.
-- **Unfold trusts nothing in the manifest.** It refuses a folder or a `.ravager-long` that is a link. The source
+- **Unfold trusts nothing in the manifest.** It refuses a folder or a `.ravager-long` that is a link, and a
+  folder that has a link (a junction, a symbolic link or another reparse point) in a folder above it (`reparse`,
+  the check of clean: `scan.ReparseInChain`; step P7). The source
   of a part is only `.ravager-long\<number>`. The target is a list of names in the folder: each name is valid
   (not empty, not `.` or `..`, no separator, no `:`, no character that Windows does not permit, no space or
   dot at the end, no device name such as `CON`), the first name is not `.ravager-long`, and no number or path
@@ -648,7 +668,11 @@ does not document. Thus Ravager makes the paths short before the move, with rena
 - `Check` makes the plan too, so `--dry-run` tells the truth (the field `folded`) and changes nothing. `Move`
   makes the plan again immediately before the fold.
 - The fold is in `internal/recycle/fold.go` (no build tag). The rename that never replaces an entry is
-  `MoveFileExW` on Windows, `renameat2(RENAME_NOREPLACE)` on Linux and `renamex_np(RENAME_EXCL)` on macOS. Only
+  `recycle.RenameNoReplace`, the one rename of the fold, of `unfold` and of the Trash: `MoveFileExW` on Windows,
+  `renameat2(RENAME_NOREPLACE)` on Linux and `renamex_np(RENAME_EXCL)` on macOS. When the file system of Linux or
+  macOS does not have the flag (`EINVAL`, `ENOTSUP`, `EOPNOTSUPP`, `ENOSYS`), the rename fails and the item stays.
+  There is no plain `rename`: between a read of the target and a plain rename, another program can make the
+  target, and the rename then replaces it. Only
   a bin with a limit uses the fold. The Trash of macOS and Linux has no limit (section 13.7: its `PathLimit`
   gives 0), so the fold never runs there. `unfold` works on each system.
 - All barriers stay as they are. The fold never deletes a file of the user, never copies, and there is no fall
@@ -786,9 +810,9 @@ candidate.
 | P4 | Part 4: the research notes `docs/research-macos.md` and `docs/research-linux.md` | normal (documents). Done (2026-12-19) |
 | P5 | Part 5: the rules, the skip lists and the installer names of macOS and Linux, from the research notes | normal. Done (2026-12-19) |
 | P6 | Part 6: the readers of macOS and Linux (exact reader, mount points, access time for each volume, online-only files, final path, hard links from the listing) | hard. Done (2026-12-19; the code of macOS and Linux did not run on a real system: section 13.13) |
-| P7 | Part 7: the Trash of Linux and macOS (`internal/recycle/trash`), the barriers, the mover without a hold link, `bin_path` for the Trash (the field exists since step 5b), the bans of `archtest` | hard |
-| P8 | Part 8: the installed apps and the processes of macOS and Linux, the orphan places of each system | normal |
-| P9 | Part 9: the fixture maker and the tests of each system, the cross-build check, the workflow file, the documents | normal |
+| P7 | Part 7: the Trash of Linux and macOS (`internal/recycle/trash`), the barriers, the mover without a hold link, `bin_path` for the Trash (the field exists since step 5b), the bans of `archtest` | hard. Done (2026-12-19; the code of macOS and Linux did not run on a real system: section 13.13) |
+| P8 | Part 8: the installed apps and the processes of macOS and Linux, the orphan places of each system | normal. Done (2026-12-19; the code of macOS and Linux did not run on a real system: section 13.13) |
+| P9 | Part 9: the fixture maker and the tests of each system, the cross-build check, the workflow file, the documents | normal. Done (2026-12-19; the tests of macOS and Linux did not run: section 13.13) |
 | 6 | `train/`: the label generator, the network, the trees, the export. Go inference and the parity test | hard |
 | 7 | `feedback`, the exclusion list, the feedback inputs | normal |
 | 8 | Conqueror: `clean.c` and `ui_clean.c` (in the Conqueror repository) | normal |
@@ -850,7 +874,8 @@ Section 13.13 tells what is built and what is tested.
 | `internal/apps` | `procs_windows.go`, `procs_linux.go`, `procs_darwin.go`, `sources_windows.go`, `sources_linux.go`, `sources_darwin.go` | The processes that run, and the raw data of the installed apps |
 | `internal/apps` | `plist.go`, `desktop.go`, `dpkg.go` (no build tag) | The readers of `Info.plist`, `.desktop` files and package lists, as pure functions |
 | `internal/recycle/shell` | `*_windows.go` | The Recycle Bin of Windows (no change) |
-| `internal/recycle/trash` | `trash_unix.go`, `trash_linux.go`, `trash_darwin.go`, `info.go` (no build tag) | The Trash of Linux and macOS. `info.go` has the `.trashinfo` format, the names and the choice of the trash folder |
+| `internal/recycle/trash` | `ops_unix.go`, `ops_linux.go`, `ops_darwin.go` (the real file operations); `trash.go` (no build tag) | The Trash of Linux and macOS. `trash.go` has the logic: the choice of the trash folder, the names, the `.trashinfo` format, the move and its checks |
+| `internal/recycle` | `rename_linux.go`, `rename_darwin.go`, `fsops_unix.go`, `fsops_windows.go`; `rename.go` (no build tag: `RenameNoReplace`, with no fallback to a plain rename) | The rename that never replaces an entry, the time of a folder |
 | `cmd/ravager` | `bin_windows.go`, `bin_unix.go` | The choice of the real bin |
 | `tools/mkfixture/fixture` | `alloc_windows.go`, `alloc_unix.go`, `times_windows.go`, `times_unix.go`, `link_windows.go`, `link_unix.go` | The allocated size, the creation time and the link of the fixture |
 
@@ -947,6 +972,28 @@ Linux the mount points of `/proc/self/mountinfo` whose source is a block device 
 macOS the local volumes below `/Volumes` that are not read-only. Limit: on macOS the search does not find a
 project that is outside the home folder on the start volume (for example in `/Users/Shared`).
 
+**As built in steps P3 and P5 (2026-12-19).** The code (`internal/env/layout.go`) has more entries than the table.
+Each one protects more, or lets a rule of the pack reach a folder that the research notes confirm:
+
+- `roots`, macOS: also `/tmp`.
+- `system`, macOS: also `/var`, `/etc`, `~/.cargo/bin`, `~/go/bin` and `~/.local/share/uv`. Linux: also
+  `~/.cargo/bin`, `~/go/bin`, `data/uv`, `~/.local/share/uv`, `data/pypoetry` and `~/.local/share/pypoetry`. These
+  folders hold installed programs, not caches.
+- `allowed`, macOS: `temp` only when it is below `/var/folders` or `/private/var/folders` (the temporary folder
+  that macOS gives each user), and `/private/tmp`. Linux: also the home folder when it is below `/var/home`
+  (Fedora Silverblue and other systems of this kind).
+- `private`, macOS: also `~/Library/Containers`, `~/Library/Group Containers`, `cache/com.apple.Safari`,
+  `config/pnpm`, the profiles of the browsers and the user data of the editors in `data` (Chrome and its
+  channels, Chromium, Edge, Brave, Vivaldi, Firefox, `Code/User`, JetBrains, Claude, Cursor), `~/.vscode`,
+  `~/.vscode-shared` and `~/.docker`. Linux: also the same kinds of folders in `config` (the browsers,
+  `Code/User`, JetBrains, Cursor, `pypoetry`, `containers`, `docker`, `gcloud`) and in `data` (JetBrains,
+  `akonadi`, `docker`, `gnome-boxes`, `libvirt`, `Steam`), and `~/.vscode`, `~/.vscode-shared`, `~/.docker`,
+  `~/.wine` and `~/.steam`.
+- **The project search and the set `system`.** The project search does not enter a folder of the set `system`.
+  The exception is a folder that has an `allowed` folder below it (for example `/private` and `/var` on macOS):
+  the search enters it only on the way to the `allowed` folder (`engine/projects.go`: `hasAllowedBelow`,
+  `gateSkip`).
+
 **Rule variables** (`Env.Var`). A rule path names a variable as `%NAME%` on each system.
 
 | System | Variables |
@@ -1018,6 +1065,11 @@ rules:
   Electron caches, and the data of AI tools. Rules of one system: the shader caches of Windows drivers and the
   leftovers of Windows; on macOS the folders of Xcode, Homebrew and CocoaPods; on Linux the Mesa shader cache and
   the thumbnail cache. The research notes decide each rule.
+- **As built in steps P5 and P8.** The pack has the version `2026.12.6`. It has 46 active rules on macOS and 42
+  on Linux. The process names (`running`) of macOS and Linux are the names of the programs of each tool (for
+  example `cargo`, `rustc`, `ollama`, `brew`, `xcodebuild`). No source confirms each name, and no real system
+  ran them. This is permitted because a name of `running` can only block a clean: a wrong name protects more
+  or does nothing. It can never make a candidate.
 
 ### 13.6 The scanner on macOS and Linux
 
@@ -1128,68 +1180,106 @@ names, and calls `fstatat` with `AT_SYMLINK_NOFOLLOW` for each name (on Linux `s
 
 ### 13.7 The Trash on Linux and macOS
 
-The package `internal/recycle/trash` is the real bin of Linux and macOS. It implements `recycle.Bin`. The mover
-(`recycle.Mover`) and its checks stay. Changes in `internal/recycle`:
+The package `internal/recycle/trash` is the real bin of Linux and macOS (built in step P7, 2026-12-19). It
+implements `recycle.Bin`. The mover (`recycle.Mover`) and its checks stay. The logic (`trash.go`) has no build
+tag: it works on a small interface of file operations (`trash.FS`: read an entry without a follow of a link,
+with its device number, inode number, owner and mode; make a folder; make a file with exclusive creation; one
+rename that never replaces; remove a file that is not a folder; read a small file; the mount of a path) and uses
+the path style of the system (`env.StyleOf`). Thus the tests on each host run the logic with a fake in memory.
+The real operations are thin files: `ops_unix.go`, `ops_linux.go`, `ops_darwin.go`. `trash.New` panics in a test
+unless the environment is a fake one with its home folder in the temporary folder. Changes in
+`internal/recycle`:
 
-- `Volume.NoLimit`: the bin has no capacity limit. `Check` then skips the size barriers. The Trash of Linux and
-  macOS has no limit that the move enforces. The rename needs no free space.
+- `Volume.NoLimit`: the bin has no capacity limit. `Check` then skips the size barriers only; each other
+  barrier stays. The Trash of Linux and macOS has no limit that the move enforces. The rename needs no free space.
 - `Bin.Hold()`: tells if the mover must make a hold link for a file. The Recycle Bin of Windows needs it
-  (section 8). The Trash of Linux and macOS does not: one `rename` cannot delete a file.
+  (section 8). The Trash does not: one `rename` cannot delete a file. The fake bin has the field `NoHold`.
 - `Receipt.BinPath` goes to the output: the `clean` line has the field `bin_path` (the path of the item in the
-  bin or the Trash). A host or the user can restore an item with it. Step 5b added the field for the Recycle Bin
-  of Windows; the Trash must fill `Receipt.BinPath` too.
+  bin or the Trash). The Trash fills it.
 - `Bin.PathLimit` (step 5b): the Trash gives 0 (no limit), so the fold never runs there.
+- A `Volume` error that is an `*recycle.Error` keeps the item with its why code. A `Record` error that is an
+  `*recycle.Error` gives the text of the failed check (the Trash names the path in the trash folder).
+- `recycle.RenameNoReplace` is the one rename (section 8, "Long paths"). The why code `mount` is also in
+  `internal/recycle` (`WhyMount`).
 
 **The move, on both systems.**
 
-1. Read the item without following a link (`lstat`): its device number, its inode number and its type. A link is
-   refused.
-2. Find the trash folder of the volume of the item (below). When there is none: keep the item
-   (`no_recycle_bin`).
-3. Pick a free name in the trash folder.
-4. Rename the item into the trash folder with a call that never replaces an existing entry: `renameat2` with
-   `RENAME_NOREPLACE` on Linux, `renameatx_np` with `RENAME_EXCL` on macOS. When the file system does not have
-   the flag, check that the name is free, then use `renameat`. An error keeps the item (`move_failed`). The
-   error `EXDEV` (another file system) also keeps the item: there is no copy.
-5. The checks after the move (the mover): the original path does not exist, and `Record` finds the item in the
-   trash folder with the same device number and inode number. On Linux the `.trashinfo` file must also name the
-   original path. If a check fails, the run stops (`after_check`).
+1. Read the item without a follow of a link (`lstat`): its device number, its inode number and its type. A link
+   is refused (`reparse`). A folder whose device number differs from its parent folder is refused (`mount`). The
+   engine refuses both before with the same why codes. A file is not checked this way, because on overlayfs a
+   file can have another device number than its folder; the device check of step 2 keeps such a file.
+2. Find the trash folder of the volume of the item (below). The item and the trash folder must be on the same
+   file system: the device number of the item (from `lstat`) must be the device number of the trash folder and
+   of its `files` folder. A path prefix is never the proof. A network file system is kept (`not_fixed_drive`).
+   An item that holds the trash folder or is in it is kept. When there is no trash folder: keep the item
+   (`no_recycle_bin`, with the reason).
+3. Pick a free name in the trash folder. The read of each name without a follow of a link must answer "does not
+   exist". When the system refuses the read, the item stays (`no_recycle_bin`).
+4. Rename the item into the trash folder with `recycle.RenameNoReplace`: `renameat2` with `RENAME_NOREPLACE` on
+   Linux, `renamex_np` with `RENAME_EXCL` on macOS. When the file system does not have the flag, the rename
+   fails: there is no plain `rename` (section 8, "Long paths"). An error keeps the item (`move_failed`). The error
+   `EXDEV` (another file system) also keeps the item: there is no copy. A folder that the user cannot change
+   (a read-only folder cannot move to another parent) is kept (`move_failed`); Ravager never changes a mode.
+5. The checks after the move (`Record`): the original path does not exist, and the entry in the Trash with the
+   chosen name has the device number and the inode number that the item had before the move (read without a
+   follow of a link). On Linux the `.trashinfo` file must also still name the original path. If a check fails,
+   the run stops (`after_check`), and the error names the path in the Trash.
 
-**Barriers before the move** (`Volume` and `Check`): a trash folder exists or can be made on the volume of the
-item; it is a real folder (not a link) that the user owns; the item has no mount point inside and is not a mount
-point (`mount`, from the measure at clean time). There is no size barrier.
+**Barriers before the move** (`Volume` and `Check`, read-only): the item is not a link and not a mount point;
+the file system is local (`Fixed`); a trash folder exists or can be made on the file system of the item, and
+each part of it that exists is a real folder (not a link) that the user owns, on the device of the item (else
+`NoBin`, with the reason in `Source`); a read of the name of the item in the trash folder works. `NoLimit` is
+true: there is no size barrier. `--dry-run` makes no folder.
 
-**Linux: the FreeDesktop.org Trash specification.**
+**Linux: the FreeDesktop.org Trash specification 1.0.**
 
-- The home trash is `$XDG_DATA_HOME/Trash`, with the folders `files` and `info`. Ravager uses it for an item
-  on the same file system as that folder.
-- For an item on another file system, `$topdir` is its mount point. Ravager uses `$topdir/.Trash/$uid` when
-  `$topdir/.Trash` is a folder, is not a symbolic link and has the sticky bit. Else it uses
+- The home trash is `<data folder>/Trash` (`$XDG_DATA_HOME/Trash`), with the folders `files` and `info`. Ravager
+  uses it for an item on the same file system as that folder (when `Trash` does not exist yet: as the data
+  folder). It makes `Trash`, `files` and `info` when they are missing (mode 0700). The data folder must exist and
+  be a real folder; Ravager does not make it.
+- For an item on another file system, `$topdir` is its mount point from `/proc/self/mountinfo`
+  (`env.ParseMountInfo`, `trash.MountFor`: the longest mount point that holds the path; the later line wins). The
+  device number of `$topdir` must be the device number of the item. Ravager uses `$topdir/.Trash/$uid` when
+  `$topdir/.Trash` is a folder, is not a symbolic link, has the sticky bit and is on the device, and
+  `$topdir/.Trash/$uid` passes the checks or is missing (it is then made, mode 0700). Else it uses
   `$topdir/.Trash-$uid` and makes it when necessary (mode 0700). When neither is possible, the item is kept
   (`no_recycle_bin`). Ravager never moves such an item to the home trash, because that is a copy and a delete.
-- Before the rename, Ravager makes `info/<name>.trashinfo` with exclusive creation (`O_EXCL`). This reserves the
-  name. When the name exists, it tries `<name>.2`, `<name>.3` and so on. The file has the lines `[Trash Info]`,
-  `Path=` and `DeletionDate=`. `Path` is the original path with percent-encoding: absolute in the home trash,
-  relative to `$topdir` in a trash of `$topdir`. `DeletionDate` is the local time as `YYYY-MM-DDThh:mm:ss`.
-- When the rename fails, Ravager removes the info file that it made (it is its own file) and keeps the item.
+- A file system type of a network (`nfs`, `nfs4`, `cifs`, `smb3`, `smbfs`, `9p`, `ceph`, `fuse.sshfs` and others,
+  `trash.LocalType`) is not fixed (`not_fixed_drive`).
+- For each name `<name>`, `<name>.2`, `<name>.3` and so on (at most 10,000 tries, then the item stays): the name
+  must be free in `files`, then Ravager makes `info/<name>.trashinfo` with exclusive creation (`O_EXCL`,
+  `O_NOFOLLOW`, mode 0600). This reserves the name. When the name exists, it tries the next name. The file has
+  the lines `[Trash Info]`, `Path=` and `DeletionDate=`. `Path` is the original path with percent-encoding (each
+  byte that is not unreserved and not `/`): absolute in the home trash, relative to `$topdir` in a trash of
+  `$topdir`. `DeletionDate` is the local time as `YYYY-MM-DDThh:mm:ss`. The file is written, synced and closed
+  before the rename.
+- When the write or the rename fails, Ravager removes the info file that it made (it is its own file, `unlink`)
+  and keeps the item. It removes nothing else from a Trash.
 - Ravager does not write the optional file `directorysizes`.
 - A desktop can remove old items of the Trash by itself (a setting of the user). That is not a part of the move.
 
 **macOS.**
 
-- The Trash of the home volume is `~/.Trash`. For an item on another volume it is `<volume>/.Trashes/<uid>`,
-  only when `<volume>/.Trashes` exists (the Finder makes it). Else the item is kept (`no_recycle_bin`).
-- When the name exists in the Trash, Ravager adds a number before the extension (`name 2.ext`).
+- The Trash of the home volume is `~/.Trash`. For an item on another volume (from `statfs`: `f_mntonname`,
+  `MNT_LOCAL`) it is `<volume>/.Trashes/<uid>`, only when `<volume>/.Trashes` exists (the Finder makes it).
+  Ravager never makes `~/.Trash` or `.Trashes`; it makes `<uid>` in `.Trashes` when it is missing (mode 0700).
+  Else the item is kept (`no_recycle_bin`). A volume without `MNT_LOCAL` is not fixed (`not_fixed_drive`).
+- When the name exists in the Trash, Ravager adds a number before the extension (`name 2.ext`), with the same
+  limit of tries.
 - **"Put Back" does not work for these items.** The Finder keeps the original place in its own data, and only
   the Finder writes it. `NSFileManager` does not write it either, so cgo would not help. The user restores an
   item by hand, with the path in `bin_path` or in the scan file. An option that asks the Finder to do the move
   (through `osascript`) can give "Put Back", but then the Finder controls the move, macOS asks for a permission,
   and the checks are weaker. It is not built (section 13.14).
-- **Privacy (TCC).** macOS can refuse a listing of `~/.Trash` to a program without Full Disk Access. Thus the
-  check after the move does not list the Trash. It keeps a descriptor of the item that was opened before the
-  move (`O_EVTONLY`), and after the move it reads the entry in the Trash by name. When macOS refuses that read,
-  it asks the system for the path of the descriptor (`F_GETPATH`), which must be the path in the Trash. When no
-  method confirms the place, the run stops.
+- **Privacy (TCC). Change of step P7.** macOS can refuse a listing of `~/.Trash` to a program without Full Disk
+  Access. The first design used `F_GETPATH` on a descriptor for the check after the move; `golang.org/x/sys` has
+  no safe call for it, and Ravager does not use `unsafe`. Thus, BEFORE the move, the choice of the free name
+  reads the target name in the Trash without a follow of a link, and that read must answer "does not exist"
+  (also `Volume` reads the name, so `--dry-run` tells it). When macOS refuses the read (`EPERM` or `EACCES`),
+  the item stays (`no_recycle_bin`), and the error tells the user to give the terminal Full Disk Access. So
+  nothing moves when the check after the move could not see the Trash. AFTER the move, the check reads the
+  same name: it must have the device number and the inode number of the item. The check does not list the
+  Trash. When the check fails, the run stops.
 - macOS asks the user for consent when a program reads Desktop, Documents or Downloads. A folder that macOS
   refuses gives a `skipped` line with `denied` (exit code 2). The README tells the user to give the terminal
   Full Disk Access for a full scan.
@@ -1197,10 +1287,16 @@ point (`mount`, from the measure at clean time). There is no size barrier.
 **Files in use.** On macOS and Linux a file that a process has open can be renamed. There is no `in_use`. Thus
 the process check (`blocked_by`) is the only protection against a clean of data that an app uses now.
 
-**Tests.** The Trash of both systems is a set of folders below the home folder. With a fake environment the
-trash folder is in the fixture, so the normal tests run the real code and never touch the Trash of the user.
-The case "another volume" needs a second file system, so the tests check only the pure choice of the folder
-with a fake mount table.
+**Tests.** The tests of the logic (`trash_test.go`, `fake_test.go`) run on each host with a fake file system
+in memory: the choice of the trash folder (home, `$topdir/.Trash/$uid`, `$topdir/.Trash-$uid`, `~/.Trash`,
+`.Trashes/<uid>`), the free name, the content of the `.trashinfo` file, the order of the steps, each failure (the
+name is taken, the rename fails, `EXDEV`, the info file cannot be made or written, a trash folder is a link or
+belongs to another user, the mount table does not match, a network file system, the refused read of macOS, the
+check after the move finds another inode or another info file), and that no step removes or replaces an entry
+that the move did not make. The real tests (`trash_unix_test.go`, `trash_linux_test.go`,
+`trash_darwin_test.go`) use a fake environment whose home folder is in `t.TempDir()`, so the trash folder is in
+the fixture and the Trash of the user is never touched. They did not run yet (section 13.13). The case "another
+volume" needs a second file system, so it is tested only with the fake.
 
 ### 13.8 Installed apps and processes
 
@@ -1228,6 +1324,25 @@ content of the user. When in doubt, the app counts as installed.
   `.msixbundle`, `.appx`; macOS `.dmg`, `.pkg`; Linux `.deb`, `.rpm`. An `.AppImage` file is the app itself, so
   it is not an installer.
 
+**As built in step P8 (2026-12-19).** The code is in `internal/apps`:
+
+- Pure code with no build tag, which the tests on each host run: `plist.go` (the XML format and the binary
+  format `bplist00` of `Info.plist`, read by code of Ravager), `desktop.go` (the keys of a `.desktop` file),
+  `packages.go` (the names of the package lists), `unix.go` (`Roots`, `RootsFor`, `fillUnix`: the sources of
+  each system as paths below a root, so a test gives a fake root), `procfs.go` (the texts of `/proc`) and
+  `procmatch.go` (`RunningMatches`, `RunningAppMatches`).
+- Thin files for one system: `sources_linux.go`, `sources_darwin.go`, `procs_linux.go`, `procs_darwin.go`, and
+  `run.go` (the program `rpm`, with a limit of 5 seconds; it only reads).
+- `apps.ReadSources(e)` takes the environment, so a test never reads the real system.
+- **Evidence that is not complete makes no orphan.** `apps.Reliable(os, evidence)` is true on macOS and Linux
+  only when a main source gave names and no main source failed. When it is false, the orphan detector and the
+  installer detector give no candidate (why `no_evidence`). On Windows it is always true, so no result of Windows
+  changes.
+- `blocked_by` uses `apps.RunningMatches` for `running` and `apps.RunningAppMatches` for `running_app`: the case
+  rule of the system, and the cut names of 15 bytes (Linux) and 16 bytes (macOS).
+- Not run on a real system: the format of `kern.procargs2`, the read of `/proc`, the real package lists and the
+  real `Info.plist` files. The parsers ran on Windows with sample data only.
+
 ### 13.9 Protected lists
 
 The Protected check of section 3 stays the last gate. The lists come from the folder sets (section 13.4) and
@@ -1251,7 +1366,10 @@ All changes are compatible additions to format version 1.
 - The `hello` line has the new field `os` (`windows`, `darwin` or `linux`).
 - `skipped`: the new why code `mount` (macOS and Linux).
 - `candidate`: the new reason `mount_inside`.
-- `clean`: the field `bin_path` (added in step 5b for Windows), and the new why code `mount`.
+- `clean`: the field `bin_path` (added in step 5b for Windows; the Trash fills it too: the path in the trash
+  folder), and the new why code `mount`. The Trash uses the why codes that exist: `no_recycle_bin` (no usable
+  trash folder, or macOS refused a read in the Trash), `not_fixed_drive` (a network file system), `reparse`,
+  `mount`, `move_failed` (also `EXDEV`) and `after_check`.
 - The text for people says "Recycle Bin" on Windows and "Trash" on macOS and Linux.
 - Paths have the separator of the system. An `id` is valid only on the system that made it.
 
@@ -1276,6 +1394,13 @@ All changes are compatible additions to format version 1.
 - **The cross-build check.** `go run ./tools/crosscheck` runs `go build ./...` and `go vet ./...` for `windows`,
   `darwin` and `linux`, each with `amd64` and `arm64`. `go vet` also compiles the tests of that system. This must
   pass before each commit of a step of section 13.
+- **As built in step P9.** The seeds are in `tools/mkfixture/fixture/seeds.go`. The creation times and the access
+  times of the seeds are in the package `tools/mkfixture/fixtime`: on Windows it sets them on the files; on macOS
+  and Linux it keeps them in a list, and the tests of the engine give them to the reader (`Engine.ReadDir`, a
+  hook of the tests only). On macOS and Linux a fixture root goes through `fixture.Resolve` (the temporary
+  folder of macOS is below the link `/var`, and the exact reader refuses a link in a path). The orphan tests on
+  these systems make one installed app folder, so the evidence is reliable. The help text of `scan`, `clean`
+  and `unfold` is in `cmd/ravager/help.go`, with one text for Windows and one for macOS and Linux.
 - **A workflow file** (`.github/workflows/test.yml`) runs build, vet and the tests on Windows, macOS and Linux
   runners. It works only when the owner puts the repository on GitHub. The repository has no remote now.
 
@@ -1294,7 +1419,12 @@ Thus, for macOS and Linux:
 - **Not run on a real system:** each file with the suffix `_darwin.go`, `_linux.go` or `_unix.go`, and each test
   with these suffixes. This is the exact reader, the mount point check, the access time rules, the final path,
   the move to the Trash and its checks, the process list, the readers of the installed apps, the fixture, and
-  the commands `scan`, `explain`, `rules` and `clean` as a whole.
+  the commands `scan`, `explain`, `rules` and `clean` as a whole. For the Trash (step P7): the real file
+  operations (`internal/recycle/trash/ops_unix.go`, `ops_linux.go`, `ops_darwin.go`), the rename of Linux and
+  macOS (`internal/recycle/rename_linux.go`, `rename_darwin.go`, `fsops_unix.go`; the rule "no flag, no rename"
+  runs on Windows in `rename_test.go`), `cmd/ravager/bin_unix.go`, and the tests
+  `trash_unix_test.go`, `trash_linux_test.go`, `trash_darwin_test.go` and `recycle/fold_unix_test.go`. The logic
+  of the Trash (`trash.go`) runs on Windows with a fake file system.
 - **Not confirmed on a real system:** each path of macOS and Linux in the rule pack. Each has a primary source,
   but no person looked at the folder on a real PC (there are no `test:` checks for these systems).
 
@@ -1310,15 +1440,19 @@ Until a real run exists, treat macOS and Linux as not tested. The first run on e
 | 3 | Clones (APFS) and reflinks (Btrfs, XFS) make `size` larger than the space that comes back |
 | 4 | macOS volumes that are case-sensitive are treated as not case-sensitive. A path that differs only in the Unicode form is another key |
 | 5 | On Linux a process of an Electron app can have the name `electron`, so `running_app` does not see it. An open file does not block a move on macOS and Linux |
-| 6 | The Trash of a second volume is not tested (it needs a second file system). On macOS it is used only when `.Trashes` exists |
+| 6 | The Trash of a second volume is tested only with the fake file system (it needs a second file system). On macOS it is used only when `.Trashes` exists |
 | 7 | `--all-drives` on macOS does not search the start volume outside the home folder |
 | 8 | rpm systems without the program `rpm`, and apps that are installed by hand outside the known places, give less evidence. The orphan detector can then report a folder of an installed app (group `review`) |
 | 9 | A path longer than the limit of the system (1,024 bytes on macOS) cannot be read: `unread_part` |
 | 10 | The orphan detector does not read `~/Library/Containers`, and it does not read the folders of the home folder that start with a dot |
-| 11 | macOS privacy (TCC): no source tells if a command-line program can rename an item into `~/.Trash` without Full Disk Access. When macOS refuses, the item is kept. This needs a test on a real Mac before a person uses `clean` there |
+| 11 | macOS privacy (TCC): no source tells if a command-line program can read a name in `~/.Trash` or rename an item into it without Full Disk Access. When macOS refuses the read of the name before the move, the item is kept (`no_recycle_bin`, step P7). This needs a test on a real Mac before a person uses `clean` there |
 | 12 | A folder that is read-only cannot be moved to another parent folder on Linux (`EACCES`), and probably not on macOS. The module cache of Go is such a folder. Ravager does not change permissions, so the item is kept (`move_failed`). The official command is `go clean -modcache` |
 | 13 | macOS: Ravager cannot switch off the download of online-only files for its process (`setiopolicy_np` is not in `golang.org/x/sys`). The protection is that it never enters an online-only folder and never enters the cloud folders |
 | 14 | A fact of the research notes with the status NC is used only in a protective list (Protected, `private`, `no_walk`, skip names), where a wrong path can only protect more. It is never the path of a rule |
 | 15 | The owner must decide: are old backups of an iPhone (`~/Library/Application Support/MobileSync`) `protected` or `review`? Now they are Protected (set `private`) |
 | 16 | macOS: a firmlink (for example `/Users`) gives the device of the data volume, so a walk of `/` sees it as a mount point and does not enter it (step P6). No scan of Ravager starts at `/` now |
 | 17 | macOS: the format of `com.apple.lastuseddate#PS` (16 bytes, seconds and nanoseconds) has no source in the research note (fact 15 says "do not use it"). Step P6 reads it as the design says. A value with another length or a time in the future is ignored |
+| 18 | Linux: a Btrfs subvolume has another device number than its mount point, so an item in a subvolume that is not the home trash file system finds no trash folder of `$topdir` (the device of `$topdir` differs): it is kept (`no_recycle_bin`). On overlayfs a file can have another device number than its folder: it is kept too |
+| 19 | The list of network file system types of Linux (`trash.LocalType`) is a list of known names. A network type that is not in the list counts as local; the move is then still one rename, or it fails |
+| 20 | Linux: when the data folder (`$XDG_DATA_HOME`) does not exist, Ravager does not make it, and an item of the home file system is kept (`no_recycle_bin`). macOS: Ravager never makes `~/.Trash` |
+| 21 | A file system without a rename that refuses to replace an entry keeps each item (`move_failed`): Ravager has no plain rename (section 8). Not confirmed which file systems this is; probably OpenZFS before 2.2 and some FUSE file systems on Linux, and exFAT and FAT volumes on macOS. ext4, Btrfs, XFS, tmpfs, APFS and HFS+ have the flag. A fallback with no time window is possible (make an empty folder with `mkdir`, then rename the folder onto it; for a file, a hard link and then the removal of the old name). It is not built: the owner decides |

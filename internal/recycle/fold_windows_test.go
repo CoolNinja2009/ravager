@@ -107,3 +107,33 @@ func TestUnfoldRefusesLinks(t *testing.T) {
 		t.Fatal("unfold put a part through a junction")
 	}
 }
+
+// TestUnfoldRefusesAJunctionAbove: a folded item is in a folder that a junction shows. Unfold through the
+// junction refuses (reparse) and changes nothing. Unfold of the real path works.
+func TestUnfoldRefusesAJunctionAbove(t *testing.T) {
+	base := t.TempDir()
+	realDir := filepath.Join(base, "real")
+	item := filepath.Join(realDir, "item")
+	put(t, filepath.Join(append(append([]string{item}, chain(3, 30)...), "deep.bin")...), "deep")
+	b := fakebin.New(filepath.Join(realDir, "bin"))
+	b.Limit = 60
+	moved, err := recycle.New(b).Move(item)
+	if err != nil || moved.Folded == 0 {
+		t.Fatalf("%+v %v", moved, err)
+	}
+	link := filepath.Join(base, "jlink")
+	junction(t, link, realDir)
+	rel, err := filepath.Rel(realDir, moved.BinPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := tree(t, moved.BinPath)
+	_, err = recycle.Unfold(filepath.Join(link, rel))
+	if err == nil || recycle.WhyOf(err) != recycle.WhyReparse || !strings.Contains(err.Error(), "jlink") {
+		t.Fatalf("unfold through the junction: %v", err)
+	}
+	same(t, "refused unfold", before, tree(t, moved.BinPath))
+	if res, err := recycle.Unfold(moved.BinPath); err != nil || !res.Removed {
+		t.Fatalf("unfold of the real path: %+v %v", res, err)
+	}
+}
