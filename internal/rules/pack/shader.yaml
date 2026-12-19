@@ -1,6 +1,6 @@
 # Shader caches of graphics drivers and game engines. The driver or the program makes these files again.
 # A source of the form test:<id> is a check on a real PC. The row is in docs/checks.md.
-version: 2026.12.5
+version: 2026.12.6
 rules:
   - id: d3d-shader-cache
     app: DirectX

@@ -1,15 +1,13 @@
+//go:build windows
+
 package apps
 
 import (
-	"runtime"
 	"strings"
 	"testing"
 )
 
 func TestRunningHasNames(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("the process list is a function of Windows")
-	}
 	list := Running()
 	if len(list) == 0 {
 		t.Fatal("no process runs: the list is wrong")

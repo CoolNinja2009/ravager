@@ -1,6 +1,6 @@
 # Data of AI tools. A session log, a model or a download is review, never safe, unless the tool makes it again.
 # Memory, settings and credentials of AI tools are Protected (see internal/protect). No rule names them.
-version: 2026.12.5
+version: 2026.12.6
 rules:
   - id: hf-hub-repos
     app: Hugging Face
@@ -44,6 +44,8 @@ rules:
         - '%USERPROFILE%\.ollama\models'
       darwin:
         - '%HOME%/.ollama/models'
+    running:
+      darwin: [ollama]
     source:
       windows: https://docs.ollama.com/faq
       darwin: https://docs.ollama.com/faq
@@ -60,6 +62,7 @@ rules:
         - '%HOME%/.claude/shell-snapshots'
     running:
       windows: [claude.exe]
+      unix: [claude]
     source:
       windows: https://code.claude.com/docs/en/claude-directory
       unix: https://code.claude.com/docs/en/claude-directory
@@ -80,6 +83,7 @@ rules:
         - '%HOME%/.claude/logs'
     running:
       windows: [claude.exe]
+      unix: [claude]
     source:
       windows: https://code.claude.com/docs/en/claude-directory
       unix: https://code.claude.com/docs/en/claude-directory
@@ -96,6 +100,7 @@ rules:
         - '%HOME%/.claude/debug'
     running:
       windows: [claude.exe]
+      unix: [claude]
     source:
       windows: https://code.claude.com/docs/en/claude-directory
       unix: https://code.claude.com/docs/en/claude-directory
@@ -114,6 +119,7 @@ rules:
         - '%HOME%/.claude/image-cache'
     running:
       windows: [claude.exe]
+      unix: [claude]
     source:
       windows: https://code.claude.com/docs/en/claude-directory
       unix: https://code.claude.com/docs/en/claude-directory
@@ -130,6 +136,7 @@ rules:
         - '%HOME%/.claude/file-history'
     running:
       windows: [claude.exe]
+      unix: [claude]
     source:
       windows: https://code.claude.com/docs/en/claude-directory
       unix: https://code.claude.com/docs/en/claude-directory
@@ -155,6 +162,8 @@ rules:
     paths:
       darwin:
         - '%HOME%/.ollama/logs'
+    running:
+      darwin: [ollama]
     source:
       darwin: https://docs.ollama.com/troubleshooting
     note: Logs of the Ollama server. Nothing makes old logs again.
@@ -179,6 +188,8 @@ rules:
     paths:
       unix:
         - '%HOME%/.claude/plans'
+    running:
+      unix: [claude]
     source:
       unix: https://code.claude.com/docs/en/claude-directory
     note: Plans that Claude Code wrote. Claude Code removes old ones by itself. Nothing makes a removed plan again.
@@ -190,6 +201,8 @@ rules:
     paths:
       unix:
         - '%HOME%/.claude/uploads'
+    running:
+      unix: [claude]
     source:
       unix: https://code.claude.com/docs/en/claude-directory
     note: Files that you gave to Claude Code. Claude Code removes old ones by itself. Nothing makes a removed file again.
@@ -201,6 +214,8 @@ rules:
     paths:
       unix:
         - '%HOME%/.claude/backups'
+    running:
+      unix: [claude]
     source:
       unix: https://code.claude.com/docs/en/claude-directory
     note: Session data that Claude Code keeps in the folder backups. Claude Code removes old ones by itself. Nothing makes a removed file again.

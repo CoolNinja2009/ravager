@@ -59,7 +59,7 @@ func TestEmbeddedPackLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Version != "2026.12.5" || len(p.Rules) < 40 || len(p.Projects) < 20 || len(p.Projects) > 64 {
+	if p.Version != "2026.12.6" || len(p.Rules) < 40 || len(p.Projects) < 20 || len(p.Projects) > 64 {
 		t.Fatalf("version %s rules %d projects %d", p.Version, len(p.Rules), len(p.Projects))
 	}
 	for _, r := range p.Rules {

@@ -55,7 +55,7 @@ type Engine struct {
 // New makes an engine.
 func New(e env.Env, p *rules.Pack, g *protect.Guard, s out.Sink) *Engine {
 	return &Engine{Env: e, Pack: p, Guard: g, Sink: s, Procs: apps.Running, matcher: detect.NewMatcher(p.Projects),
-		Apps: func(procs []string) *apps.Evidence { return apps.Build(apps.ReadSources(), e, procs) }}
+		Apps: func(procs []string) *apps.Evidence { return apps.Build(apps.ReadSources(e), e, procs) }}
 }
 
 // Options are the options of a scan.
@@ -446,7 +446,8 @@ func (r *run) publish(res result) bool {
 }
 
 // blockedBy gives the processes that run now and block the candidate of a rule. A name of the list running
-// blocks when a process has that name (case not important). With running_app, the name of the folder above the
+// blocks when a process has that name (apps.RunningMatches: the case is not important on Windows and macOS, and a
+// process name that the system cut is also a match). With running_app, the name of the folder above the
 // matched folder is the app: a process blocks when its name (without .exe, spaces removed, lower case) is equal
 // to the normalised folder name. When the folder name has 6 or more characters, a process name that starts with
 // it also blocks. A folder name of fewer than 3 characters never blocks.
@@ -461,7 +462,7 @@ func (r *run) blockedBy(rule *rules.Rule, path string) []string {
 	}
 	for _, want := range rule.Running {
 		for _, p := range r.procs {
-			if strings.EqualFold(p, want) {
+			if apps.RunningMatches(r.e.Env.OS(), want, p) {
 				add(want)
 				break
 			}
@@ -471,8 +472,7 @@ func (r *run) blockedBy(rule *rules.Rule, path string) []string {
 		app := normApp(filepath.Base(filepath.Dir(env.Short(path))))
 		if n := len([]rune(app)); n >= 3 {
 			for _, p := range r.procs {
-				np := normApp(p)
-				if np == app || (n >= 6 && strings.HasPrefix(np, app)) {
+				if apps.RunningAppMatches(r.e.Env.OS(), app, p) {
 					add(p)
 				}
 			}

@@ -81,6 +81,13 @@ func (r *run) evidence() *apps.Evidence {
 	return r.ev
 }
 
+// evidenceReliable tells if the evidence of the run can say that an app is not installed (apps.Reliable). On
+// macOS and Linux an empty list, or a list with a failed main source, gives false: the orphan detector and the
+// installer detector then give no candidate.
+func (r *run) evidenceReliable() bool {
+	return apps.Reliable(r.e.Env.OS(), r.evidence())
+}
+
 // allRuleKeys gives the keys of all folders that the rules name, with no limit of the paths of the scan.
 func (r *run) allRuleKeys() []string {
 	r.keysOnce.Do(func() {
@@ -237,6 +244,10 @@ func (r *run) evaluateBuiltin(it item) result {
 			return res
 		case r.ruleInside(it.path):
 			res.why = "rule_inside"
+			return res
+		case !r.evidenceReliable():
+			// Evidence that is empty or failed must never make an orphan (DESIGN.md section 13.8).
+			res.why = "no_evidence"
 			return res
 		}
 		if ev, ok := r.evidence().Match(name); ok {

@@ -3,7 +3,7 @@
 # A folder is a candidate only when it has the proof: a name that the Chromium cache formats have. A folder
 # with the same name from another kind of app is not a candidate.
 # Rules match folders only. A web storage folder (Local Storage, IndexedDB, Network, Service Worker) is never named here.
-version: 2026.12.5
+version: 2026.12.6
 rules:
   - id: electron-cache
     app: Electron app
