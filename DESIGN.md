@@ -124,7 +124,9 @@ Rules for the code:
 - Only `internal/recycle` can delete, move or rename a file of the user. A test fails the build when another
   package calls the functions that do this (`os.Remove`, `os.RemoveAll`, `os.Rename`, and `DeleteFile`,
   `RemoveDirectory`, `MoveFile`, `MoveFileEx` and `SHFileOperation` of `windows` and `syscall`, also with the
-  suffix `W`). Only `cmd/ravager` can import the real bin (`internal/recycle/shell`). The engine gets the bin
+  suffix `W`, and `Renameat2`, `RenamexNp`, `Renameat`, `Rename`, `Unlink`, `Unlinkat`, `Rmdir` and
+  `UtimesNanoAt` of `unix`). A second test checks that the list finds the real calls in `internal/recycle`.
+  Only `cmd/ravager` can import the real bin (`internal/recycle/shell`). The engine gets the bin
   through the interface `recycle.Bin`.
 - All access to the environment goes through `internal/env`. No package calls `os.Getenv` or `os.UserHomeDir`
   directly. Thus a test can give a fake profile, and no test scans the real profile of the developer.
