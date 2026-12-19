@@ -45,5 +45,6 @@ the licenses of other tools. `docs/checks.md` has the checks that a rule can nam
 `internal/rules/pack/checks.txt`. `NOTICE.md` has the notice of kondo. The list of secret names is in `internal/scan/secret.go`.
 The clean pipeline (the file reader and the checks before each move) is in `internal/engine/clean.go`. The
 barriers of the bin are in `internal/recycle/recycle.go`, the real bin (IFileOperation, the progress sink, the `$I`
-check) in `internal/recycle/shell`, and the fake bin of the tests in `internal/recycle/fakebin`. Tests with the real
+check, `PathLimit`) in `internal/recycle/shell`, and the fake bin of the tests in `internal/recycle/fakebin`.
+The fold for long paths (the plan, the fold, the undo and `Unfold`) is in `internal/recycle/fold.go`. Tests with the real
 Recycle Bin need `RAVAGER_REAL_BIN=1` and use fixture items only. Never empty the Recycle Bin.
