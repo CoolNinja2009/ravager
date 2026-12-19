@@ -47,7 +47,7 @@ func TestMoverBarriers(t *testing.T) {
 	for _, c := range cases {
 		b := fakebin.New(t.TempDir())
 		b.Vol = c.vol
-		err := recycle.New(b).Check("C:\\x", c.size)
+		_, err := recycle.New(b).Check("C:\\x", c.size)
 		if recycle.WhyOf(err) != c.why && !(c.why == "" && err == nil) {
 			t.Errorf("%+v size %d: %v, want %q", c.vol, c.size, err, c.why)
 		}
@@ -60,7 +60,7 @@ func TestMoverBarriers(t *testing.T) {
 func TestMoverMoveAndAfterCheck(t *testing.T) {
 	p := item(t)
 	b := fakebin.New(filepath.Join(t.TempDir(), "bin"))
-	if err := recycle.New(b).Move(p); err != nil {
+	if _, err := recycle.New(b).Move(p); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(p); !os.IsNotExist(err) || b.Where(p) == "" {
@@ -69,13 +69,13 @@ func TestMoverMoveAndAfterCheck(t *testing.T) {
 	// A bin that lies: the item is still there.
 	p = item(t)
 	b.Lie = true
-	err := recycle.New(b).Move(p)
+	_, err := recycle.New(b).Move(p)
 	if !recycle.IsFatal(err) || recycle.WhyOf(err) != recycle.WhyAfterCheck {
 		t.Fatalf("lie: %v", err)
 	}
 	// A bin that moves but keeps no record.
 	b.Lie, b.Forget = false, true
-	err = recycle.New(b).Move(p)
+	_, err = recycle.New(b).Move(p)
 	if !recycle.IsFatal(err) || recycle.WhyOf(err) != recycle.WhyAfterCheck {
 		t.Fatalf("forget: %v", err)
 	}
@@ -83,7 +83,7 @@ func TestMoverMoveAndAfterCheck(t *testing.T) {
 	p = item(t)
 	b.Forget = false
 	b.Refuse[env.Key(p)] = recycle.Keep(recycle.WhyInUse, errors.New("open"))
-	err = recycle.New(b).Move(p)
+	_, err = recycle.New(b).Move(p)
 	if recycle.IsFatal(err) || recycle.WhyOf(err) != recycle.WhyInUse {
 		t.Fatalf("refuse: %v", err)
 	}
@@ -102,7 +102,7 @@ func (g goneBin) Move(path string) (recycle.Receipt, error) {
 
 func TestMoverRefusedButGoneIsFatal(t *testing.T) {
 	p := item(t)
-	err := recycle.New(goneBin{fakebin.New(t.TempDir())}).Move(p)
+	_, err := recycle.New(goneBin{fakebin.New(t.TempDir())}).Move(p)
 	if !recycle.IsFatal(err) {
 		t.Fatalf("%v", err)
 	}
@@ -172,7 +172,7 @@ func TestHoldLinkRestoresANukedFile(t *testing.T) {
 	p := file(t, "precious content")
 	b := fakebin.New(filepath.Join(t.TempDir(), "bin"))
 	b.Nuke = true
-	err := recycle.New(b).Move(p)
+	_, err := recycle.New(b).Move(p)
 	if !recycle.IsFatal(err) || recycle.WhyOf(err) != recycle.WhyAfterCheck || !strings.Contains(err.Error(), "restored") {
 		t.Fatalf("%v", err)
 	}
@@ -189,7 +189,7 @@ func TestHoldLinkIsRemoved(t *testing.T) {
 	// A normal move.
 	p := file(t, "x")
 	b := fakebin.New(filepath.Join(t.TempDir(), "bin"))
-	if err := recycle.New(b).Move(p); err != nil {
+	if _, err := recycle.New(b).Move(p); err != nil {
 		t.Fatal(err)
 	}
 	if h := holdFiles(t, filepath.Dir(p)); len(h) != 0 {
@@ -201,7 +201,7 @@ func TestHoldLinkIsRemoved(t *testing.T) {
 	// A failed move.
 	p = file(t, "y")
 	b.Refuse[env.Key(p)] = recycle.Keep(recycle.WhyInUse, errors.New("open"))
-	if err := recycle.New(b).Move(p); recycle.IsFatal(err) || recycle.WhyOf(err) != recycle.WhyInUse {
+	if _, err := recycle.New(b).Move(p); recycle.IsFatal(err) || recycle.WhyOf(err) != recycle.WhyInUse {
 		t.Fatalf("%v", err)
 	}
 	if h := holdFiles(t, filepath.Dir(p)); len(h) != 0 {
@@ -210,7 +210,7 @@ func TestHoldLinkIsRemoved(t *testing.T) {
 	// A bin that lies (the file stays): the run stops, and no hold file is left.
 	p = file(t, "z")
 	b.Lie = true
-	if err := recycle.New(b).Move(p); !recycle.IsFatal(err) {
+	if _, err := recycle.New(b).Move(p); !recycle.IsFatal(err) {
 		t.Fatalf("%v", err)
 	}
 	if h := holdFiles(t, filepath.Dir(p)); len(h) != 0 {

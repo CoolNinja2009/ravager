@@ -5,13 +5,17 @@ package shell
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"unicode/utf16"
 
 	"ravager/internal/env"
+	"ravager/internal/recycle"
 )
 
 // TestRealBinPathLimit is the experiment for the path limit of the Recycle Bin (DESIGN.md section 8, "Long
@@ -131,3 +135,70 @@ func relOfLength(n int, single bool) string {
 }
 
 func u16(s string) int { return len(utf16.Encode([]rune(s))) }
+
+// looseBin is the real bin with a path limit that is too large, so the plan does not fold enough.
+type looseBin struct {
+	*Shell
+	extra int
+}
+
+func (l looseBin) PathLimit(path string) int { return l.Shell.PathLimit(path) + l.extra }
+
+// TestRealBinFoldUndo: the limit of the plan is wrong (too large). The mover folds one part, the real bin
+// refuses the item (the sink stops the permanent delete), and the mover undoes the fold. The item is complete
+// and as before. It runs only with RAVAGER_REAL_BIN=1 and uses a fixture item ravager-fixture-fold-*.
+func TestRealBinFoldUndo(t *testing.T) {
+	s := realBin(t)
+	b := make([]byte, 4)
+	rand.Read(b)
+	item := filepath.Join(os.TempDir(), "ravager-fixture-fold-"+hex.EncodeToString(b))
+	t.Cleanup(func() { os.RemoveAll(env.Long(item)) })
+	real := s.PathLimit(item)
+	lb := looseBin{s, 40}
+	// A path that the loose plan folds, and a path that it leaves, but that the bin refuses.
+	write(t, filepath.Join(item, "x", relOfLength(lb.PathLimit(item)+20-2, false)), 10)
+	write(t, filepath.Join(item, "y", relOfLength(real+limitMargin+5-2, false)), 10)
+	write(t, filepath.Join(item, "short.txt"), 10)
+	before := listTree(t, item)
+	out, err := recycle.New(lb).Move(item)
+	t.Logf("move with a loose limit: %+v %v", out, err)
+	if err == nil || recycle.IsFatal(err) || recycle.WhyOf(err) != recycle.WhyPermanent {
+		t.Fatalf("the bin must refuse the item: %v", err)
+	}
+	if after := listTree(t, item); strings.Join(before, "\n") != strings.Join(after, "\n") {
+		t.Fatalf("the item is not as before:\n%s\n---\n%s", strings.Join(before, "\n"), strings.Join(after, "\n"))
+	}
+	// With the real limit, the fold makes the item fit, and the item goes to the bin.
+	out, err = recycle.New(s).Move(item)
+	t.Logf("move with the real limit: %+v %v", out, err)
+	if err != nil || out.Folded == 0 || out.BinPath == "" {
+		t.Fatalf("%+v %v", out, err)
+	}
+}
+
+// listTree gives the relative path, the size of each file and the time of each entry below root.
+func listTree(t *testing.T, root string) []string {
+	t.Helper()
+	var l []string
+	err := filepath.WalkDir(env.Long(root), func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		fi, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		size := fi.Size()
+		if fi.IsDir() {
+			size = 0
+		}
+		rel, _ := filepath.Rel(env.Long(root), p)
+		l = append(l, fmt.Sprintf("%s %d %d", rel, size, fi.ModTime().UnixNano()))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(l)
+	return l
+}

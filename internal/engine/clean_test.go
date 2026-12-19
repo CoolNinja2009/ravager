@@ -119,7 +119,13 @@ func listing(t *testing.T, root string) []string {
 		if err != nil {
 			return err
 		}
-		l = append(l, fmt.Sprintf("%s %d %d %v", env.Short(p), fi.Size(), fi.ModTime().UnixNano(), fi.Mode()))
+		// The size of a folder is not compared: NTFS can make the index of a folder larger when entries come
+		// and go (a fold and its undo), and does not make it small again.
+		size := fi.Size()
+		if fi.IsDir() {
+			size = 0
+		}
+		l = append(l, fmt.Sprintf("%s %d %d %v", env.Short(p), size, fi.ModTime().UnixNano(), fi.Mode()))
 		return nil
 	})
 	if err != nil {
@@ -528,5 +534,62 @@ func TestCleanRestoresANukedFile(t *testing.T) {
 	}
 	if !exists(fxPath(f.Root).abs("Users/u/AppData/Local/D3DSCache")) {
 		t.Fatal("the run did not stop")
+	}
+}
+
+// TestCleanFoldsALongPath: the bin has a path limit, and the npm cache of the fixture has a path that is too
+// long. A dry run tells that the item would be folded and changes nothing. A refused move undoes the fold. A
+// move folds the item, and Unfold on the item in the bin (as after a restore) puts the long path back.
+func TestCleanFoldsALongPath(t *testing.T) {
+	f := build(t)
+	npmRel := "Users/u/AppData/Local/npm-cache/_cacache"
+	npm := fxPath(f.Root).abs(npmRel)
+	longRel, _ := filepath.Rel(npm, f.LongPath)
+	lines := pick(t, f, scanLines(t, f), npmRel, "Users/u/AppData/Local/go-build")
+	before := listing(t, f.Root)
+
+	bin := newBin(t)
+	bin.Limit = 150
+	res := runClean(t, f, lines, CleanOptions{DryRun: true}, bin, nil)
+	if c := res.items[npmRel]; c.Result != out.ResultWouldClean || c.Folded == 0 {
+		t.Fatalf("dry run: %+v", c)
+	}
+	if c := res.items["Users/u/AppData/Local/go-build"]; c.Result != out.ResultWouldClean || c.Folded != 0 {
+		t.Fatalf("dry run, go-build: %+v", c)
+	}
+	if !strings.Contains(res.raw, `"folded":`) || exists(bin.Dir) {
+		t.Fatalf("dry run: %s", res.raw)
+	}
+	if strings.Join(before, "\n") != strings.Join(listing(t, f.Root), "\n") {
+		t.Fatal("the dry run changed the fixture")
+	}
+
+	// The bin refuses the folded item: the fold is undone, and the item is kept as before.
+	bin.Refuse[env.Key(npm)] = recycle.Keep(recycle.WhyPermanent, errors.New("refused"))
+	res = runClean(t, f, lines[:1], CleanOptions{}, bin, nil)
+	if c := res.items[npmRel]; c.Result != out.ResultKept || c.Why != recycle.WhyPermanent || c.Folded != 0 || res.sum.Stopped {
+		t.Fatalf("refused: %+v %+v", c, res.errs)
+	}
+	if strings.Join(before, "\n") != strings.Join(listing(t, f.Root), "\n") {
+		t.Fatal("the undo did not give the item back as before")
+	}
+
+	// The move.
+	delete(bin.Refuse, env.Key(npm))
+	res = runClean(t, f, lines, CleanOptions{}, bin, nil)
+	c := res.items[npmRel]
+	moved := bin.Where(npm)
+	if c.Result != out.ResultCleaned || c.Folded == 0 || c.BinPath == "" || env.Key(c.BinPath) != env.Key(moved) || exists(npm) {
+		t.Fatalf("move: %+v %+v", c, res.errs)
+	}
+	if exists(filepath.Join(moved, longRel)) || !exists(filepath.Join(moved, recycle.FoldDir, recycle.ManifestName)) {
+		t.Fatal("the item in the bin is not folded")
+	}
+	u, err := recycle.Unfold(moved)
+	if err != nil || !u.Removed {
+		t.Fatalf("unfold: %+v %v", u, err)
+	}
+	if b, err := os.ReadFile(env.Long(filepath.Join(moved, longRel))); err != nil || len(b) != 100 {
+		t.Fatalf("the long path did not come back: %v", err)
 	}
 }

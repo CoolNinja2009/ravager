@@ -34,6 +34,11 @@ type CleanLine struct {
 	BlockedBy []string `json:"blocked_by"`
 	// Error has details for people (for example the HRESULT of Windows).
 	Error string `json:"error,omitempty"`
+	// Folded is the number of parts that the fold renamed into .ravager-long before the move (or would
+	// rename, in a dry run). After a restore from the bin, "ravager unfold <path>" puts them back.
+	Folded int `json:"folded,omitempty"`
+	// BinPath is the path of the item in the Recycle Bin, when the bin tells it.
+	BinPath string `json:"bin_path,omitempty"`
 }
 
 // CleanError is the line that stops a clean run (type "error"): the check after a move failed.
@@ -71,6 +76,7 @@ type CleanSink interface {
 func (j *JSON) CleanItem(c CleanLine) {
 	c.Head = NewHead("clean")
 	c.Path = env.Short(c.Path)
+	c.BinPath = env.Short(c.BinPath)
 	if c.BlockedBy == nil {
 		c.BlockedBy = []string{}
 	}
@@ -124,6 +130,9 @@ func (t *CleanTable) CleanDone(d CleanDone) {
 		if len(c.BlockedBy) > 0 {
 			why += " (" + strings.Join(c.BlockedBy, ", ") + ")"
 		}
+		if c.Folded > 0 {
+			why = strings.TrimSpace(why + fmt.Sprintf(" (folded: %d parts)", c.Folded))
+		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", c.Result, HumanSize(c.Size), c.Group, c.Rule, env.Short(c.Path), why)
 	}
 	tw.Flush()
@@ -135,5 +144,11 @@ func (t *CleanTable) CleanDone(d CleanDone) {
 	}
 	if d.Stopped {
 		fmt.Fprintln(t.w, "The run stopped after an error. The items after it were not processed.")
+	}
+	for _, c := range t.items {
+		if c.Folded > 0 && c.Result == ResultCleaned {
+			fmt.Fprintln(t.w, "Some items were folded because their paths are too long for the Recycle Bin. If you restore such an item, run \"ravager unfold <folder>\" on it.")
+			break
+		}
 	}
 }

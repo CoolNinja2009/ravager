@@ -269,14 +269,16 @@ func (e *Engine) cleanOne(ctx context.Context, it CleanItem, inside bool, m *rec
 	if res.rec.Size > size {
 		size = res.rec.Size
 	}
-	if err := m.Check(path, size); err != nil {
+	plan, err := m.Check(path, size)
+	if err != nil {
 		return keep(recycle.WhyOf(err), err)
 	}
 	if o.DryRun {
-		line.Result = out.ResultWouldClean
+		line.Result, line.Folded = out.ResultWouldClean, plan.Folded
 		return line, nil
 	}
-	if err := m.Move(path); err != nil {
+	moved, err := m.Move(path)
+	if err != nil {
 		if recycle.IsFatal(err) {
 			return line, err
 		}
@@ -290,7 +292,7 @@ func (e *Engine) cleanOne(ctx context.Context, it CleanItem, inside bool, m *rec
 		}
 		return keep(recycle.WhyOf(err), err)
 	}
-	line.Result = out.ResultCleaned
+	line.Result, line.Folded, line.BinPath = out.ResultCleaned, moved.Folded, moved.BinPath
 	return line, nil
 }
 

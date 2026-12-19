@@ -144,6 +144,13 @@ func binUsed(root string) int64 {
 	return info.size
 }
 
+// PathLimit gives the largest length of a relative path inside the item that the bin takes, with a margin:
+// maxFullPath less the item path, less the separator, less limitMargin. A value below 0 means that the
+// path of the item itself is too long.
+func (s *Shell) PathLimit(path string) int {
+	return pathLimit(path)
+}
+
 // operation holds the out values of the COM calls. It is on the heap (see keep), so its memory does not move
 // while Windows writes to it.
 type operation struct {

@@ -10,6 +10,10 @@
 //   - After the move (Move): the original path does not exist, and the Recycle Bin has a record for the
 //     original path. When this check fails, the error is fatal and the clean run must stop.
 //
+// When a bin has a path limit (the Recycle Bin of Windows), a folder with a path that is too long is folded
+// before the move: renames inside the item make all paths short (fold.go, DESIGN.md section 8, "Long
+// paths"). When the move does not succeed, the fold is undone.
+//
 // Ravager never deletes permanently. No code here falls back to a delete when the bin refuses an item.
 package recycle
 
@@ -49,6 +53,12 @@ const (
 	WhyInUse = "in_use"
 	// WhyMoveFailed: the move failed for another reason. Error has the details.
 	WhyMoveFailed = "move_failed"
+	// WhyReparse: a path is a link (a junction, a symbolic link or another reparse point). Unfold uses it.
+	WhyReparse = "reparse"
+	// WhyNoFold: the folder has no fold to undo (no folder .ravager-long or no manifest). Unfold uses it.
+	WhyNoFold = "no_fold"
+	// WhyBadManifest: the manifest of a fold is not valid. Unfold changes nothing.
+	WhyBadManifest = "bad_manifest"
 	// WhyAfterCheck: the check after the move failed. This error is always fatal.
 	WhyAfterCheck = "after_check"
 	// WhyPartial: the move failed, but a part of the item is gone. This error is always fatal.
@@ -120,10 +130,23 @@ type Receipt struct {
 	BinPath string
 }
 
+// Outcome tells what a check or a move did, or what a move would do.
+type Outcome struct {
+	// Folded is the number of parts of the fold of the item (0: no fold). After a check, it is the number
+	// of parts that the move would fold.
+	Folded int
+	// BinPath is the path of the item in the bin after a move, when the bin tells it.
+	BinPath string
+}
+
 // Bin is one kind of Recycle Bin.
 type Bin interface {
 	// Volume reads the settings of the bin of the volume of a path. It changes nothing.
 	Volume(path string) (Volume, error)
+	// PathLimit gives the largest length (in UTF-16 code units) of a relative path inside the item that the
+	// bin takes for this item, with a margin. 0 means no limit. A value below 0 means that the path of the
+	// item itself is too long for the bin. It changes nothing.
+	PathLimit(path string) int
 	// Move moves one item to the bin. It returns an *Error for an item that it did not move. It never deletes
 	// permanently.
 	Move(path string) (Receipt, error)
@@ -153,31 +176,45 @@ func Margin(capacity int64) int64 {
 }
 
 // Check runs the barriers before the move. size is the larger of the logical and the allocated size of the
-// item. It changes nothing. A dry run calls it too.
-func (m *Mover) Check(path string, size int64) error {
+// item. It also makes the plan of the fold, so the outcome tells how many parts a move would fold. It
+// changes nothing. A dry run calls it too.
+func (m *Mover) Check(path string, size int64) (Outcome, error) {
 	v, err := m.Bin.Volume(path)
 	if err != nil {
-		return Keep(WhyBinUnknown, err)
+		return Outcome{}, Keep(WhyBinUnknown, err)
 	}
 	switch {
 	case !v.Fixed:
-		return Keep(WhyNotFixed, nil)
+		return Outcome{}, Keep(WhyNotFixed, nil)
 	case v.NoBin:
-		return Keep(WhyNoBin, fmt.Errorf("the Recycle Bin of the volume deletes items immediately (%s)", v.Source))
+		return Outcome{}, Keep(WhyNoBin, fmt.Errorf("the Recycle Bin of the volume deletes items immediately (%s)", v.Source))
 	case v.Capacity <= 0:
 		// For a file that is too large for the bin, Windows announces a recycle and then deletes the file
 		// permanently (DESIGN.md section 12, item 7). The barriers need the capacity.
-		return Keep(WhyBinUnknown, fmt.Errorf("the capacity of the Recycle Bin is not known (%s)", v.Source))
+		return Outcome{}, Keep(WhyBinUnknown, fmt.Errorf("the capacity of the Recycle Bin is not known (%s)", v.Source))
 	case v.Used < 0:
-		return Keep(WhyBinUnknown, fmt.Errorf("the used size of the Recycle Bin is not known (%s)", v.Source))
+		return Outcome{}, Keep(WhyBinUnknown, fmt.Errorf("the used size of the Recycle Bin is not known (%s)", v.Source))
 	case size > v.Capacity:
-		return Keep(WhyTooLarge, fmt.Errorf("%d bytes, the bin takes %d bytes (%s)", size, v.Capacity, v.Source))
+		return Outcome{}, Keep(WhyTooLarge, fmt.Errorf("%d bytes, the bin takes %d bytes (%s)", size, v.Capacity, v.Source))
 	}
 	if free := v.Capacity - v.Used - Margin(v.Capacity); size > free {
-		return Keep(WhyBinFull, fmt.Errorf("%d bytes, the bin has %d free bytes after a margin of %d bytes (%s)",
+		return Outcome{}, Keep(WhyBinFull, fmt.Errorf("%d bytes, the bin has %d free bytes after a margin of %d bytes (%s)",
 			size, v.Capacity-v.Used, Margin(v.Capacity), v.Source))
 	}
-	return nil
+	p, err := m.plan(path)
+	if err != nil {
+		return Outcome{}, err
+	}
+	return Outcome{Folded: len(p.Parts)}, nil
+}
+
+// plan makes the plan of the fold for the limit of the bin. A plan with no parts means: no fold.
+func (m *Mover) plan(path string) (*Plan, error) {
+	limit := m.Bin.PathLimit(path)
+	if limit == 0 {
+		return &Plan{Item: path}, nil
+	}
+	return PlanFold(path, limit)
 }
 
 // Move moves the item and runs the checks after the move. An error with Fatal set means that the result on
@@ -187,20 +224,35 @@ func (m *Mover) Check(path string, size int64) error {
 // is gone after the move and the bin has no record of it (Windows deleted it permanently), the hold link still
 // has the data, and Move renames it back to the original name. The sink of the shell cannot stop the
 // permanent delete of a single file that is too large for the bin (DESIGN.md section 8).
-func (m *Mover) Move(path string) error {
+//
+// For a folder with a path that is too long for the bin, Move first folds the item (fold.go). When the move
+// does not succeed and the item is still there, Move undoes the fold. When the undo fails, the error is fatal,
+// and the manifest stays in the item for "ravager unfold".
+func (m *Mover) Move(path string) (Outcome, error) {
 	now := time.Now
 	if m.Now != nil {
 		now = m.Now
 	}
 	fi, err := os.Lstat(env.Long(path))
 	if err != nil {
-		return Keep(WhyMoveFailed, err)
+		return Outcome{}, Keep(WhyMoveFailed, err)
+	}
+	p, err := m.plan(path)
+	if err != nil {
+		return Outcome{}, err
+	}
+	var fd *folding
+	if len(p.Parts) > 0 {
+		fd, err = fold(p)
+		if err != nil {
+			return Outcome{}, err
+		}
 	}
 	hold := ""
 	if fi.Mode().IsRegular() {
 		hold, err = makeHold(path)
 		if err != nil {
-			return Keep(WhyNoHold, err)
+			return Outcome{}, Keep(WhyNoHold, err)
 		}
 	}
 	// The time of a record can be a little before the time here (other clocks, rounding).
@@ -233,14 +285,32 @@ func (m *Mover) Move(path string) error {
 			recorded = true
 		}
 	}
+	out := Outcome{BinPath: r.BinPath}
+	if fd != nil {
+		out.Folded = len(fd.parts)
+		switch {
+		case result == nil:
+		case statErr == nil:
+			// The item is still at its place: put the parts back.
+			if uerr := fd.undo(); uerr != nil {
+				result = Fatal(WhyAfterCheck, fmt.Errorf("%v. The undo of the fold failed: %v. The manifest %s stays. Run \"ravager unfold %s\"",
+					result, uerr, fd.manifest(), path))
+			}
+		default:
+			result = Fatal(WhyAfterCheck, fmt.Errorf("%v. The item was folded: the manifest is %s", result, fd.manifest()))
+		}
+	}
+	if result != nil {
+		out.BinPath = ""
+	}
 	if hold == "" {
-		return result
+		return out, result
 	}
 	if statErr != nil && !gone {
 		// The state of the file is not known: keep the hold link.
-		return Fatal(WhyAfterCheck, fmt.Errorf("%v. The hold link %s keeps the data", result, hold))
+		return out, Fatal(WhyAfterCheck, fmt.Errorf("%v. The hold link %s keeps the data", result, hold))
 	}
-	return releaseHold(path, hold, gone, recorded, result)
+	return out, releaseHold(path, hold, gone, recorded, result)
 }
 
 // makeHold makes the hold link of a file: <name>.ravager-hold-<hex> in the same folder.

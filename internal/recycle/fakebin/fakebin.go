@@ -4,6 +4,8 @@ package fakebin
 
 import (
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -25,6 +27,10 @@ type Bin struct {
 	Lie bool
 	// Forget makes Move move the item, but Record finds no record.
 	Forget bool
+	// Limit is the answer of PathLimit (0: no limit). With a limit above 0, Move refuses an item that has a
+	// relative path longer than Limit, as the Recycle Bin of Windows does (permanent_delete: the sink stops
+	// the permanent delete). With a limit below 0, Move refuses each item.
+	Limit int
 	// Nuke makes Move delete the item and report success, as Windows does with a file that is too large for
 	// the bin. Record finds no record.
 	Nuke bool
@@ -44,12 +50,21 @@ func New(dir string) *Bin {
 // Volume returns Vol.
 func (b *Bin) Volume(path string) (recycle.Volume, error) { return b.Vol, nil }
 
+// PathLimit returns Limit.
+func (b *Bin) PathLimit(path string) int { return b.Limit }
+
 // Move renames the item into Dir.
 func (b *Bin) Move(path string) (recycle.Receipt, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := b.Refuse[env.Key(path)]; err != nil {
 		return recycle.Receipt{}, err
+	}
+	if b.Limit != 0 {
+		if long := longestRel(path); b.Limit < 0 || long > b.Limit {
+			return recycle.Receipt{}, recycle.Keep(recycle.WhyPermanent,
+				fmt.Errorf("the fake bin takes relative paths of %d characters, and the item has %d", b.Limit, long))
+		}
 	}
 	if b.Lie {
 		return recycle.Receipt{}, nil
@@ -73,6 +88,24 @@ func (b *Bin) Move(path string) (recycle.Receipt, error) {
 	}
 	b.order = append(b.order, path)
 	return recycle.Receipt{BinPath: dst}, nil
+}
+
+// longestRel gives the length of the longest relative path in a folder. It does not enter links.
+func longestRel(path string) int {
+	long := 0
+	filepath.WalkDir(env.Long(path), func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		rel, rerr := filepath.Rel(env.Long(path), p)
+		if rerr == nil && rel != "." {
+			if n := recycle.PathLen(rel); n > long {
+				long = n
+			}
+		}
+		return nil
+	})
+	return long
 }
 
 // Record tells if the bin moved the path.

@@ -20,7 +20,8 @@ import (
 // TestCleanRealBin cleans fixture items with the REAL Recycle Bin. It runs only with the opt-in
 // RAVAGER_REAL_BIN=1. The fixture root is ravager-fixture-clean-<random> in the system temporary folder, so
 // the owner can recognise the items in the bin. Items: go-build (it holds the junction to the precious
-// folder), the npm cache (it holds a path of more than 260 characters) and the old installer (a file).
+// folder), the npm cache (it holds a path of more than 260 characters: the mover folds it) and the old
+// installer (a file).
 func TestCleanRealBin(t *testing.T) {
 	if os.Getenv("RAVAGER_REAL_BIN") != "1" {
 		t.Skip("set RAVAGER_REAL_BIN=1 to use the real Recycle Bin")
@@ -60,20 +61,15 @@ func TestCleanRealBin(t *testing.T) {
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatalf("the precious file changed: %v", err)
 	}
-	// The npm cache: moved as a whole, or kept as a whole.
+	// The npm cache holds a path of more than 260 characters. The mover folds it, and it goes to the bin as
+	// a whole (step 5b). The after-checks passed, else the run would have stopped.
 	npm := filepath.Join(f.Root, `Users\u\AppData\Local\npm-cache\_cacache`)
 	c := res.items["Users/u/AppData/Local/npm-cache/_cacache"]
-	switch c.Result {
-	case out.ResultCleaned:
-		if exists(npm) {
-			t.Error("the npm cache is still there")
-		}
-	case out.ResultKept:
-		if !exists(f.LongPath) || !exists(filepath.Join(npm, "content-v2", "x")) {
-			t.Error("a part of the kept npm cache is gone")
-		}
-		if c.Why != recycle.WhyPermanent && c.Why != recycle.WhyPathTooLong {
-			t.Errorf("npm cache: %+v", c)
-		}
+	if c.Result != out.ResultCleaned || c.Folded == 0 || exists(npm) {
+		t.Fatalf("npm cache: %+v", c)
 	}
+	if c.BinPath == "" || !exists(filepath.Join(c.BinPath, recycle.FoldDir, recycle.ManifestName)) {
+		t.Fatalf("the npm cache in the bin is not folded: %+v", c)
+	}
+	t.Logf("npm cache: %d parts, in the bin at %s", c.Folded, c.BinPath)
 }

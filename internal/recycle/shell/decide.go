@@ -10,6 +10,7 @@ package shell
 
 import (
 	"fmt"
+	"path/filepath"
 
 	"ravager/internal/env"
 
@@ -92,6 +93,26 @@ func whyOfHR(hr uint32) string {
 }
 
 func hrErr(what string, hr uint32) error { return fmt.Errorf("%s: HRESULT 0x%08X", what, hr) }
+
+// The path limit of the Recycle Bin (experiment of DESIGN.md section 12, item 12, Windows 11 build 26300,
+// LongPathsEnabled=1): the bin refuses a folder when the full path of a file in it, at its old place, has more
+// than maxFullPath characters. The length of the path in the bin does not count, and a folder with no file
+// in it is not refused. The sink then stops the permanent delete (permanent_delete).
+const (
+	maxFullPath = 259 // MAX_PATH (260) less the end of the string
+	// limitMargin is the margin of PathLimit. The fold treats folders like files, which is a second margin.
+	limitMargin = 10
+)
+
+// pathLimit is the rule of PathLimit for a path. It never gives 0, which means "no
+// limit": a limit of 0 or less gives -1.
+func pathLimit(path string) int {
+	l := maxFullPath - recycle.PathLen(filepath.Clean(env.Short(path))) - 1 - limitMargin
+	if l <= 0 {
+		return -1
+	}
+	return l
+}
 
 // smaller gives the smaller capacity. 0 means "not known yet".
 func smaller(have, c int64) int64 {
