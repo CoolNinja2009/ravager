@@ -11,11 +11,11 @@ import (
 // realLayout computes the layout of macOS, and resolves the symbolic links of each folder one time (for
 // example /tmp is /private/tmp).
 func realLayout() Layout {
-	return resolveLinks(LayoutFor(Darwin, Inputs{Getenv: getenv}))
+	return resolveLinks(LayoutFor(Darwin, Inputs{Getenv: resolvedHomeGetenv}))
 }
 
 // realFixedDrives lists the local volumes below /Volumes that are not read-only.
-func realFixedDrives() []string {
+func realFixedDrives(_ Layout) []string {
 	n, err := unix.Getfsstat(nil, unix.MNT_NOWAIT)
 	if err != nil || n <= 0 {
 		return nil

@@ -152,6 +152,23 @@ func (s Style) Key(p string) string {
 	return k
 }
 
+// NameKey gives the form of one name that code compares: lower case when the style ignores the case (Fold),
+// else the name as it is. Names of rules and detectors are compared in this form.
+func (s Style) NameKey(name string) string {
+	if s.Fold() {
+		return strings.ToLower(name)
+	}
+	return name
+}
+
+// Short removes the prefix \\?\ from a path on windows. On the other systems it returns the path as it is.
+func (s Style) Short(p string) string {
+	if s.windows() {
+		return shortWin(p)
+	}
+	return p
+}
+
 // Within is true when path is the same as root or is below it.
 func (s Style) Within(p, root string) bool {
 	k, r := s.Key(p), s.Key(root)

@@ -55,7 +55,7 @@ func get(t *testing.T, m map[string]out.Detail, path string) out.Detail {
 }
 
 func TestLastUsedWithAndWithoutAccessTime(t *testing.T) {
-	f := env.NewFake(t.TempDir())
+	f := windowsFake(t, t.TempDir())
 	dir := filepath.Join(f.Folder(env.LocalAppData), "D3DSCache")
 	p := filepath.Join(dir, "a.bin")
 	put(t, p, 5000)
@@ -86,7 +86,7 @@ func TestLastUsedWithAndWithoutAccessTime(t *testing.T) {
 }
 
 func TestBlockedByRunningAndRunningApp(t *testing.T) {
-	f := env.NewFake(t.TempDir())
+	f := windowsFake(t, t.TempDir())
 	home, ap := f.Folder(env.Home), f.Folder(env.AppData)
 	snaps := filepath.Join(home, ".claude", "shell-snapshots")
 	put(t, filepath.Join(snaps, "s.sh"), 3000)
@@ -176,7 +176,7 @@ func project(t *testing.T, dir string) string {
 func TestAllDrivesAndKnownFolderRoots(t *testing.T) {
 	tmp := t.TempDir()
 	d1, d2 := filepath.Join(tmp, "D1"), filepath.Join(tmp, "D2")
-	f := env.NewFake(d1)
+	f := windowsFake(t, d1)
 	docs := filepath.Join(d2, "Docs")
 	f.SetFolder(env.Documents, docs)
 	f.Drives = []string{d1, d2}
@@ -237,14 +237,14 @@ func TestAllDrivesAndKnownFolderRoots(t *testing.T) {
 }
 
 func TestDisjoint(t *testing.T) {
-	got := disjoint([]string{`C:\`, `C:\Users\u`, `D:\Docs`, `d:\docs`, `D:\Docs\x`, `E:\a`})
+	got := disjoint(env.StyleOf(env.Windows), []string{`C:\`, `C:\Users\u`, `D:\Docs`, `d:\docs`, `D:\Docs\x`, `E:\a`})
 	if strings.Join(got, "|") != `C:\|D:\Docs|E:\a` {
 		t.Fatalf("disjoint = %v", got)
 	}
 }
 
 func TestProofUsesTheReaderOfTheEngine(t *testing.T) {
-	f := env.NewFake(t.TempDir())
+	f := windowsFake(t, t.TempDir())
 	slack := filepath.Join(f.Folder(env.AppData), "SlackLike", "Cache")
 	put(t, filepath.Join(slack, "Cache_Data", "x"), 2000)
 	eng := newEngine(t, f, out.Discard{})

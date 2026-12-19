@@ -55,3 +55,16 @@ func Canonical(p string) (string, error) {
 
 // getenv reads a variable of the process for the layout.
 func getenv(name string) string { return os.Getenv(name) }
+
+// resolvedHomeGetenv is getenv, but it gives the real path of HOME with the symbolic links resolved. The layout
+// then sees the real path (for example /var/home/u when /home is a link to /var/home). When the links cannot be
+// resolved, HOME stays as it is.
+func resolvedHomeGetenv(name string) string {
+	v := getenv(name)
+	if name == "HOME" && v != "" && filepath.IsAbs(v) {
+		if r, err := filepath.EvalSymlinks(v); err == nil {
+			return r
+		}
+	}
+	return v
+}

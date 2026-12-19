@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -160,7 +159,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, e env.Env
 	}
 	switch cmd {
 	case "version":
-		return cmdVersion(a, pack, stdout)
+		return cmdVersion(a, pack, e, stdout)
 	case "rules":
 		return cmdRules(a, pack, stdout)
 	case "explain":
@@ -355,10 +354,11 @@ func parseSize(s string) (int64, error) {
 	return n * mult, nil
 }
 
-func cmdVersion(a args, p *rules.Pack, w io.Writer) int {
+func cmdVersion(a args, p *rules.Pack, e env.Env, w io.Writer) int {
 	if a.json {
 		j := out.NewJSON(w, nil)
-		j.Hello(out.Hello{Tool: "ravager", Version: engine.Version, Rules: p.Version, Models: rank.Models})
+		j.Hello(out.Hello{Tool: "ravager", Version: engine.Version, Rules: p.Version, Models: rank.Models,
+			OS: string(e.OS())})
 		return exitOK
 	}
 	fmt.Fprintf(w, "ravager %s\nrules %s\nmodels %s\n", engine.Version, p.Version, rank.Models)
@@ -428,13 +428,9 @@ func nonNil(s []string) []string {
 	return s
 }
 
-func absPath(p string) (string, error) {
-	a, err := filepath.Abs(p)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Clean(a), nil
-}
+// absPath makes a path that the user typed absolute and clean. On macOS and Linux it also resolves the links of the
+// parent folders (env.Canonical).
+func absPath(p string) (string, error) { return env.Canonical(p) }
 
 func cmdExplain(ctx context.Context, a args, e env.Env, p *rules.Pack, stdout, stderr io.Writer) int {
 	if len(a.paths) != 1 {

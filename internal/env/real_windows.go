@@ -77,7 +77,7 @@ func realLastAccess() bool {
 }
 
 // realFixedDrives lists the drives with the type DRIVE_FIXED, as root folders (for example C:\).
-func realFixedDrives() []string {
+func realFixedDrives(_ Layout) []string {
 	mask, err := windows.GetLogicalDrives()
 	if err != nil {
 		return nil

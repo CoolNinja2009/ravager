@@ -48,17 +48,17 @@ func (r *run) scanProjects(matched map[string]bool) {
 		if specials[pk] == nil {
 			specials[pk] = map[string]bool{}
 		}
-		specials[pk][strings.ToLower(filepath.Base(env.Short(p)))] = true
+		specials[pk][env.NameKey(filepath.Base(env.Short(p)))] = true
 	}
 	for k := range matched {
 		addSpecial(k)
 	}
 	addSpecial(e.Env.Folder(env.SystemRoot))
 	if defaultMode {
-		// Installed apps have node_modules too. Do not read the data folders of apps, the program folders and
-		// the data folder of the system (--all-drives can reach them).
-		for _, k := range []env.Known{env.AppData, env.LocalAppData, env.ProgramFiles, env.ProgramFilesX86, env.ProgramData} {
-			addSpecial(e.Env.Folder(k))
+		// Installed apps have node_modules too. Do not read the folders of the set no_walk: the data folders of
+		// apps, the program folders and the system folders (--all-drives can reach them).
+		for _, p := range e.Env.Folders(env.SetNoWalk) {
+			addSpecial(p)
 		}
 	}
 	homeKey := env.Key(home)
@@ -77,7 +77,7 @@ func (r *run) scanProjects(matched map[string]bool) {
 			mu.Unlock()
 			dec.Skip = map[string]bool{}
 			for _, h := range hs {
-				dec.Skip[strings.ToLower(h.Name)] = true
+				dec.Skip[env.NameKey(h.Name)] = true
 			}
 		}
 		k := env.Key(d.Path)
@@ -95,7 +95,7 @@ func (r *run) scanProjects(matched map[string]bool) {
 			}
 			for _, en := range d.Entries {
 				if en.Dir && (strings.HasPrefix(en.Name, ".") || strings.EqualFold(en.Name, "scoop")) {
-					dec.Skip[strings.ToLower(en.Name)] = true
+					dec.Skip[env.NameKey(en.Name)] = true
 				}
 			}
 		}
@@ -145,8 +145,8 @@ func (r *run) projectRoots() []string {
 	if home != "" {
 		cand = append(cand, home)
 	}
-	for _, k := range env.UserWork {
-		if p := e.Env.Folder(k); p != "" && (home == "" || !env.Within(p, home)) {
+	for _, p := range e.Env.Folders(env.SetUserWork) {
+		if p != "" && (home == "" || !env.Within(p, home)) {
 			cand = append(cand, p)
 		}
 	}
@@ -156,12 +156,12 @@ func (r *run) projectRoots() []string {
 			ok = append(ok, p)
 		}
 	}
-	return disjoint(ok)
+	return disjoint(env.HostStyle(), ok)
 }
 
 // disjoint removes each path that is equal to or inside another path of the list. The order of the rest
 // stays.
-func disjoint(paths []string) []string {
+func disjoint(st env.Style, paths []string) []string {
 	var out []string
 	for i, p := range paths {
 		inside := false
@@ -169,7 +169,7 @@ func disjoint(paths []string) []string {
 			if k == i {
 				continue
 			}
-			if env.Strictly(p, q) || (env.Key(p) == env.Key(q) && k < i) {
+			if st.Strictly(p, q) || (st.Key(p) == st.Key(q) && k < i) {
 				inside = true
 				break
 			}
@@ -217,7 +217,7 @@ func (r *run) projectActive(projectDir string) bool {
 	v.once.Do(func() {
 		cutoff := r.e.Env.Now().Add(-ProjectActiveDays * 24 * time.Hour)
 		skip := func(path string) bool {
-			if ageSkipNames[strings.ToLower(filepath.Base(path))] {
+			if ageSkipNames[env.NameKey(filepath.Base(path))] {
 				return true
 			}
 			r.mu.Lock()

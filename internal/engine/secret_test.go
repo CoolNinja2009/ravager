@@ -48,7 +48,7 @@ func scanFake(t *testing.T, f *env.Fake, opts Options) (map[string]out.Detail, S
 }
 
 func TestRuleCandidateWithSecretIsProtected(t *testing.T) {
-	f := env.NewFake(t.TempDir())
+	f := windowsFake(t, t.TempDir())
 	la := f.Folder(env.LocalAppData)
 	// Three rule folders: each holds a secret name. One more is clean.
 	put(t, filepath.Join(la, "D3DSCache", "a", "Login Data"), 10)
@@ -76,7 +76,7 @@ func TestRuleCandidateWithSecretIsProtected(t *testing.T) {
 }
 
 func TestProjectFolderWithSecretNameStaysCandidate(t *testing.T) {
-	f := env.NewFake(t.TempDir())
+	f := windowsFake(t, t.TempDir())
 	proj := filepath.Join(f.Folder(env.Home), "source", "web")
 	put(t, filepath.Join(proj, "package.json"), 5)
 	put(t, filepath.Join(proj, "node_modules", "cookies", "index.js"), 10)
@@ -95,7 +95,7 @@ func TestProjectFolderWithSecretNameStaysCandidate(t *testing.T) {
 }
 
 func TestPoetryVirtualenvsAreReviewOnly(t *testing.T) {
-	f := env.NewFake(t.TempDir())
+	f := windowsFake(t, t.TempDir())
 	la := f.Folder(env.LocalAppData)
 	put(t, filepath.Join(la, "pypoetry", "Cache", "virtualenvs", "proj-py3.12", "a.bin"), 10)
 	put(t, filepath.Join(la, "pypoetry", "Cache", "artifacts", "b.bin"), 10)
@@ -118,7 +118,7 @@ func TestPoetryVirtualenvsAreReviewOnly(t *testing.T) {
 }
 
 func TestExactRuleWinsOverTempWildcard(t *testing.T) {
-	f := env.NewFake(t.TempDir())
+	f := windowsFake(t, t.TempDir())
 	tmp := f.Getenv("TEMP")
 	put(t, filepath.Join(tmp, "NuGetScratch", "a"), 10)
 	put(t, filepath.Join(tmp, "other", "b"), 10)
@@ -156,7 +156,7 @@ func scanWith(t *testing.T, f *env.Fake, opts Options, tweak func(*Engine)) (map
 }
 
 func TestPackagesRuleSkipsTheSecretCount(t *testing.T) {
-	f := env.NewFake(t.TempDir())
+	f := windowsFake(t, t.TempDir())
 	la := f.Folder(env.LocalAppData)
 	for _, n := range []string{"pk", "np"} {
 		put(t, filepath.Join(la, n, "cookies-1.0", "a.txt"), 10)
@@ -191,7 +191,7 @@ func TestPackagesRuleSkipsTheSecretCount(t *testing.T) {
 }
 
 func TestRuleProof(t *testing.T) {
-	f := env.NewFake(t.TempDir())
+	f := windowsFake(t, t.TempDir())
 	ap := f.Folder(env.AppData)
 	put(t, filepath.Join(ap, "Real", "Cache", "Cache_Data", "f_000001"), 10)
 	put(t, filepath.Join(ap, "Plain", "Cache", "pipelines", "x"), 10)
@@ -219,7 +219,7 @@ func TestRuleProof(t *testing.T) {
 }
 
 func TestUnreadPartGivesReview(t *testing.T) {
-	f := env.NewFake(t.TempDir())
+	f := windowsFake(t, t.TempDir())
 	la := f.Folder(env.LocalAppData)
 	put(t, filepath.Join(la, "go-build", "ok", "a"), 10)
 	put(t, filepath.Join(la, "go-build", "bad", "b"), 10)
@@ -242,7 +242,7 @@ func TestUnreadPartGivesReview(t *testing.T) {
 }
 
 func TestFindUsesTheSameOrderAsScan(t *testing.T) {
-	f := env.NewFake(t.TempDir())
+	f := windowsFake(t, t.TempDir())
 	eng := newEngine(t, f, out.Discard{})
 	if r := eng.Pack.Find(filepath.Join(f.Getenv("TEMP"), "NuGetScratch")); r == nil || r.ID != "nuget-scratch" {
 		t.Errorf("Find = %+v", r)

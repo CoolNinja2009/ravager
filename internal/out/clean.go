@@ -70,7 +70,7 @@ type CleanSink interface {
 // CleanItem writes the line of an item.
 func (j *JSON) CleanItem(c CleanLine) {
 	c.Head = NewHead("clean")
-	c.Path = env.Short(c.Path)
+	c.Path = j.short(c.Path)
 	if c.BlockedBy == nil {
 		c.BlockedBy = []string{}
 	}
@@ -80,7 +80,7 @@ func (j *JSON) CleanItem(c CleanLine) {
 // CleanError writes the error line.
 func (j *JSON) CleanError(c CleanError) {
 	c.Head = NewHead("error")
-	c.Path = env.Short(c.Path)
+	c.Path = j.short(c.Path)
 	j.Line(c)
 }
 
@@ -93,13 +93,20 @@ type CleanTable struct {
 	w     io.Writer
 	errw  io.Writer
 	items []CleanLine
+	os    env.OS // the system of the bin: the hello line sets it, the default is the host
 }
 
 // NewCleanTable makes the writer. Errors go to errw at once.
-func NewCleanTable(w, errw io.Writer) *CleanTable { return &CleanTable{w: w, errw: errw} }
+func NewCleanTable(w, errw io.Writer) *CleanTable { return &CleanTable{w: w, errw: errw, os: env.Host} }
 
-// Hello writes nothing.
-func (t *CleanTable) Hello(Hello) {}
+// Hello writes nothing. It keeps the system of the line for the name of the bin.
+func (t *CleanTable) Hello(h Hello) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if h.OS != "" {
+		t.os = env.OS(h.OS)
+	}
+}
 
 // CleanItem keeps the line for the table.
 func (t *CleanTable) CleanItem(c CleanLine) {
@@ -124,14 +131,14 @@ func (t *CleanTable) CleanDone(d CleanDone) {
 		if len(c.BlockedBy) > 0 {
 			why += " (" + strings.Join(c.BlockedBy, ", ") + ")"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", c.Result, HumanSize(c.Size), c.Group, c.Rule, env.Short(c.Path), why)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", c.Result, HumanSize(c.Size), c.Group, c.Rule, env.StyleOf(t.os).Short(c.Path), why)
 	}
 	tw.Flush()
 	if d.DryRun {
-		fmt.Fprintf(t.w, "\nDry run: nothing was changed. Would move %d items (%s) to the Recycle Bin. Kept: %d items.\n",
-			d.WouldClean, HumanSize(d.BytesWouldClean), d.Kept)
+		fmt.Fprintf(t.w, "\nDry run: nothing was changed. Would move %d items (%s) to the %s. Kept: %d items.\n",
+			d.WouldClean, HumanSize(d.BytesWouldClean), BinName(t.os), d.Kept)
 	} else {
-		fmt.Fprintf(t.w, "\nMoved %d items (%s) to the Recycle Bin. Kept: %d items.\n", d.Cleaned, HumanSize(d.BytesCleaned), d.Kept)
+		fmt.Fprintf(t.w, "\nMoved %d items (%s) to the %s. Kept: %d items.\n", d.Cleaned, HumanSize(d.BytesCleaned), BinName(t.os), d.Kept)
 	}
 	if d.Stopped {
 		fmt.Fprintln(t.w, "The run stopped after an error. The items after it were not processed.")

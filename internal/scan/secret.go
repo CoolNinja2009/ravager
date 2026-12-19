@@ -10,6 +10,8 @@ var secretExact = []string{
 	".ssh", ".gnupg", ".aws", ".azure", ".kube",
 	// password stores
 	"wallet.dat", "wallets", "bitcoin", "ethereum",
+	// keychains, key rings and password stores of macOS and Linux
+	"keychains", "keyrings", "kwalletd", ".password-store", ".pki", ".netrc",
 	// browser profile data that is not a cache
 	"local storage", "indexeddb",
 }

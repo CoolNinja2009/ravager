@@ -21,6 +21,9 @@ func runCmd(t *testing.T, e env.Env, args ...string) (int, string, string) {
 
 func fakeProfile(t *testing.T) *env.Fake {
 	t.Helper()
+	if env.Host != env.Windows {
+		t.Skip("this test needs a Windows profile; step P9 ports it to the other systems")
+	}
 	f := env.NewFake(t.TempDir())
 	for _, k := range []env.Known{env.Home, env.AppData, env.LocalAppData, env.Documents} {
 		if err := os.MkdirAll(f.Folder(k), 0o755); err != nil {
@@ -63,6 +66,10 @@ func TestVersionAndRules(t *testing.T) {
 		if err := json.Unmarshal([]byte(l), &m); err != nil || m["v"] != float64(1) || m["type"] == nil {
 			t.Fatalf("bad line %s", l)
 		}
+	}
+	code, o, _ = runCmd(t, f, "version", "--json")
+	if code != 0 || !strings.Contains(o, `"type":"hello"`) || !strings.Contains(o, `"os":"`+string(env.Host)+`"`) {
+		t.Fatalf("version --json: %d %q", code, o)
 	}
 	if code, o, _ = runCmd(t, f, "rules"); code != 0 || !strings.Contains(o, "nvidia-shader-cache") || !strings.Contains(o, "dotnet-project") {
 		t.Fatalf("rules text: %q", o)

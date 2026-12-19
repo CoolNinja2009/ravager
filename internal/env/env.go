@@ -108,7 +108,7 @@ func (*Real) LookPath(name string) (string, error) { return exec.LookPath(name) 
 func (*Real) LastAccessRecorded() bool { return realLastAccess() }
 
 // FixedDrives asks the system for the fixed drives.
-func (*Real) FixedDrives() []string { return realFixedDrives() }
+func (r *Real) FixedDrives() []string { return realFixedDrives(*r.lay()) }
 
 // OS returns the system of the program.
 func (*Real) OS() OS { return Host }

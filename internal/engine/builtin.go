@@ -19,9 +19,6 @@ import (
 // detDownloads marks an entry of Downloads. It can become a stale item or an old installer.
 const detDownloads = "downloads"
 
-// orphanPlaces are the known folders whose direct sub folders the orphan detector looks at.
-var orphanPlaces = []env.Known{env.AppData, env.LocalAppData, env.LocalLow}
-
 // lastUsed gives last_used: the newest of the base time (the newest write, and for Downloads the creation time)
 // and the access time that counts. An access time counts only when the system records it and it is not on a bulk
 // day of the tree (scan/bulk.go) or on a day of extra. A bulk reader is not a use. The reasons are last_access
@@ -122,8 +119,7 @@ func (e *Engine) exactDir(dir string) ([]scan.Entry, error) {
 func (r *run) scanBuiltins() []string {
 	var items []item
 	if r.wants("orphan") {
-		for _, k := range orphanPlaces {
-			dir := r.e.Env.Folder(k)
+		for _, dir := range r.e.Env.Folders(env.SetOrphan) {
 			if dir == "" {
 				continue
 			}
@@ -210,8 +206,8 @@ func (r *run) builtinItem(path string) (item, bool) {
 	if !st.Dir {
 		return item{}, false
 	}
-	for _, k := range orphanPlaces {
-		if p := r.e.Env.Folder(k); p != "" && parent == env.Key(p) {
+	for _, p := range r.e.Env.Folders(env.SetOrphan) {
+		if p != "" && parent == env.Key(p) {
 			return item{path: path, origin: protect.FromRule, det: detect.OrphanID}, true
 		}
 	}

@@ -105,3 +105,39 @@ func unescapeOctal(s string) string {
 }
 
 func isOctal(c byte) bool { return c >= '0' && c <= '7' }
+
+// FixedMountPoints chooses the mount points that count as fixed drives on Linux. The source of a mount point
+// must be a block device (/dev/...), and its file system type must not be squashfs. A mount point at or below a
+// folder of the set system (for example /boot and /boot/efi) is left out, but "/" always stays. A mount point
+// that comes twice stays one time. It is a pure function: the real environment gives it the text of
+// /proc/self/mountinfo and its layout.
+func FixedMountPoints(mounts []Mount, l Layout) []string {
+	st := StyleOf(Linux)
+	system := l.Set(SetSystem)
+	var out []string
+	seen := map[string]bool{}
+	for _, m := range mounts {
+		if !strings.HasPrefix(m.Source, "/dev/") || m.FSType == "squashfs" || m.Point == "" {
+			continue
+		}
+		k := st.Key(m.Point)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		if !st.IsRoot(m.Point) {
+			below := false
+			for _, s := range system {
+				if st.Within(m.Point, s) {
+					below = true
+					break
+				}
+			}
+			if below {
+				continue
+			}
+		}
+		out = append(out, m.Point)
+	}
+	return out
+}

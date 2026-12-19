@@ -181,6 +181,21 @@ func (b *layoutBuilder) absVar(name, def string) string {
 	return def
 }
 
+// dirVar gives a variable that names a base folder (a cache, config, data, state or temporary folder). The value
+// is not valid when it is relative, when it is the root, when it is the home folder, or when it holds the home
+// folder. The orphan detector reads the direct sub folders of these folders, so it must never read the sub
+// folders of the home folder as app folders. Then the default applies.
+func (b *layoutBuilder) dirVar(name, def, home string) string {
+	v := b.absVar(name, "")
+	if v == "" || b.st.IsRoot(v) {
+		return def
+	}
+	if home != "" && b.st.Within(home, v) {
+		return def
+	}
+	return v
+}
+
 // windowsLayout gives the same folders as version 1: the answer of the system, else the variables.
 func windowsLayout(in Inputs) Layout {
 	b := newBuilder(Windows, in)
@@ -248,7 +263,7 @@ func darwinLayout(in Inputs) Layout {
 	f[Cache] = b.under(lib, "Caches")
 	f[Config] = b.under(lib, "Preferences")
 	f[Data] = b.under(lib, "Application Support")
-	f[Temp] = b.absVar("TMPDIR", b.sys("/tmp"))
+	f[Temp] = b.dirVar("TMPDIR", b.sys("/tmp"), home)
 	f[DataDir] = b.under(f[Data], "Ravager")
 
 	b.add(SetRoots, home, lib, f[Cache], f[Data], f[Config], b.under(lib, "Logs"), b.under(lib, "Developer"),
@@ -284,11 +299,11 @@ func linuxLayout(in Inputs) Layout {
 	home := b.home()
 	f := b.l.Folders
 	f[Home] = home
-	f[Cache] = b.absVar("XDG_CACHE_HOME", b.under(home, ".cache"))
-	f[Config] = b.absVar("XDG_CONFIG_HOME", b.under(home, ".config"))
-	f[Data] = b.absVar("XDG_DATA_HOME", b.under(home, ".local/share"))
-	f[State] = b.absVar("XDG_STATE_HOME", b.under(home, ".local/state"))
-	f[Temp] = b.absVar("TMPDIR", b.sys("/tmp"))
+	f[Cache] = b.dirVar("XDG_CACHE_HOME", b.under(home, ".cache"), home)
+	f[Config] = b.dirVar("XDG_CONFIG_HOME", b.under(home, ".config"), home)
+	f[Data] = b.dirVar("XDG_DATA_HOME", b.under(home, ".local/share"), home)
+	f[State] = b.dirVar("XDG_STATE_HOME", b.under(home, ".local/state"), home)
+	f[Temp] = b.dirVar("TMPDIR", b.sys("/tmp"), home)
 	f[DataDir] = b.under(f[Data], "ravager")
 
 	dirs := ParseUserDirs(in.UserDirs, home)
@@ -315,6 +330,11 @@ func linuxLayout(in Inputs) Layout {
 	b.add(SetSystem, b.under(local, "bin"), b.under(local, "lib"), b.under(f[Data], "flatpak"),
 		b.under(f[Data], "Trash"))
 	b.add(SetAllowed, b.sys("/var/tmp"))
+	// Some systems have the home folder below /var/home (and /home is a link to it). /var is a system folder,
+	// so the home folder is an exception.
+	if home != "" && b.st.Strictly(home, b.sys("/var/home")) {
+		b.add(SetAllowed, home)
+	}
 	b.add(SetPrivate, b.under(f[Data], "keyrings"), b.under(f[Data], "kwalletd"), b.under(f[Data], "containers"),
 		b.under(home, ".pki"), b.under(home, ".mozilla"), b.under(home, ".thunderbird"))
 	for _, n := range linuxUserWork {

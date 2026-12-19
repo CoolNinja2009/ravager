@@ -32,7 +32,8 @@ type Dir struct {
 
 // Decision is the answer of Visit.
 type Decision struct {
-	// Skip lists names of sub folders that the walker must not enter. The names are in lower case.
+	// Skip lists names of sub folders that the walker must not enter. The keys have the form of env.NameKey:
+	// lower case on Windows and macOS, and as they are on Linux. They are names of rules and detectors.
 	Skip map[string]bool
 	// Child goes to the Dir.Inherit of all sub folders.
 	Child any
@@ -40,8 +41,13 @@ type Decision struct {
 
 // Config tells the walker what to do.
 type Config struct {
-	Workers   int
-	SkipNames []string // names of folders that the walker never enters (for example ".git")
+	Workers int
+	// SkipNames are protective names of folders that the walker never enters (for example ".git"). The case is
+	// not important on any system (env.MatchFold). A name can have the wildcards * and ?.
+	SkipNames []string
+	// Complete makes the walker enter the folders of NeverEnter too. A measure of a candidate sets it, so the
+	// tree is complete: the size and the checks for secrets must see all that a clean moves.
+	Complete bool
 	// Visit runs for each folder, on a worker. It can be nil.
 	Visit func(d *Dir) Decision
 	// OnSkip runs when the walker does not read something. It can be nil.
@@ -140,11 +146,14 @@ func Walk(ctx context.Context, roots []string, cfg Config) error {
 	if n <= 0 {
 		n = min(runtime.NumCPU(), 16)
 	}
-	skipNames := map[string]bool{}
+	w := &walker{cfg: cfg, skipExact: map[string]bool{}, q: newQueue()}
 	for _, s := range cfg.SkipNames {
-		skipNames[strings.ToLower(s)] = true
+		if env.HasWild(s) {
+			w.skipWild = append(w.skipWild, s)
+		} else {
+			w.skipExact[strings.ToLower(s)] = true
+		}
 	}
-	w := &walker{cfg: cfg, skipNames: skipNames, q: newQueue()}
 	for _, r := range roots {
 		r = env.Short(r)
 		e, err := Stat(r)
@@ -185,8 +194,44 @@ func Walk(ctx context.Context, roots []string, cfg Config) error {
 
 type walker struct {
 	cfg       Config
-	skipNames map[string]bool
+	skipExact map[string]bool // protective names without a wildcard, in lower case
+	skipWild  []string        // protective names with a wildcard
 	q         *queue
+}
+
+// NeverEnter tells if the walker never enters a folder with this name, on any system: the trash folders (.Trash,
+// .Trashes and .Trash-<number>), lost+found, $Recycle.Bin and System Volume Information. The case is not
+// important.
+func NeverEnter(name string) bool {
+	low := strings.ToLower(name)
+	switch low {
+	case ".trash", ".trashes", "lost+found", "$recycle.bin", "system volume information":
+		return true
+	}
+	n, ok := strings.CutPrefix(low, ".trash-")
+	if !ok || n == "" {
+		return false
+	}
+	for _, c := range n {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// skips tells if the walker must not enter the sub folder with this name. The protective names ignore the case
+// on each system.
+func (w *walker) skips(name string) bool {
+	if w.skipExact[strings.ToLower(name)] {
+		return true
+	}
+	for _, p := range w.skipWild {
+		if env.MatchFold(p, name) {
+			return true
+		}
+	}
+	return !w.cfg.Complete && NeverEnter(name)
 }
 
 func errWhy(err error) string {
@@ -251,8 +296,7 @@ func (w *walker) process(j job) {
 		if !e.Dir || e.Reparse || e.Err != nil {
 			continue
 		}
-		low := strings.ToLower(e.Name)
-		if w.skipNames[low] || dec.Skip[low] {
+		if w.skips(e.Name) || dec.Skip[env.NameKey(e.Name)] {
 			continue
 		}
 		w.q.push(job{path: env.Join(j.path, e.Name), inherit: dec.Child})
@@ -264,6 +308,7 @@ func (w *walker) process(j job) {
 func Measure(ctx context.Context, path string, cfg Config) (Rec, error) {
 	var mu sync.Mutex
 	var total Rec
+	cfg.Complete = true
 	inner := cfg.Visit
 	cfg.Visit = func(d *Dir) Decision {
 		mu.Lock()

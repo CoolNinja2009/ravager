@@ -3,7 +3,6 @@
 package protect
 
 import (
-	"path/filepath"
 	"strings"
 
 	"ravager/internal/env"
@@ -48,10 +47,15 @@ type Content struct {
 	Secrets int64 // the number of files and folders with a secret name in the tree
 }
 
-// Guard checks paths against the Protected list of DESIGN.md section 3.
+// Guard checks paths against the Protected list of DESIGN.md section 3 and section 13.9. It takes its folders
+// from the folder sets of the environment and its path style from the system of the environment, so a test on
+// one host can make a guard for another system.
 type Guard struct {
+	st       env.Style
 	exact    []string // keys of folders that are Protected themselves
 	trees    []string // keys of folders that are Protected with all that they hold
+	allowed  []string // keys of exceptions inside a tree: the rule "system" does not protect them
+	private  []string // keys of folders with private data, Protected with all that they hold
 	userWork []string // keys of the folders of user work
 	own      string
 	// reviewOnly has keys of folders that can be offered only as review.
@@ -60,27 +64,25 @@ type Guard struct {
 
 // New makes the guard for an environment.
 func New(e env.Env) *Guard {
-	g := &Guard{}
-	add := func(dst *[]string, k env.Known) {
-		if p := e.Folder(k); p != "" {
-			*dst = append(*dst, env.Key(p))
+	st := env.StyleOf(e.OS())
+	g := &Guard{st: st}
+	keys := func(s env.Set) []string {
+		var out []string
+		for _, p := range e.Folders(s) {
+			if p != "" {
+				out = append(out, st.Key(p))
+			}
 		}
+		return out
 	}
-	for _, k := range []env.Known{env.Home, env.AppData, env.LocalAppData, env.ProgramData, env.Downloads, env.LocalLow} {
-		add(&g.exact, k)
-	}
-	for _, k := range []env.Known{env.SystemRoot, env.ProgramFiles, env.ProgramFilesX86} {
-		add(&g.trees, k)
-	}
-	for _, k := range env.UserWork {
-		add(&g.userWork, k)
-	}
+	g.exact = keys(env.SetRoots)
+	g.trees = keys(env.SetSystem)
+	g.allowed = keys(env.SetAllowed)
+	g.private = keys(env.SetPrivate)
+	g.userWork = keys(env.SetUserWork)
+	g.reviewOnly = keys(env.SetReviewOnly)
 	if p := e.Folder(env.DataDir); p != "" {
-		g.own = env.Key(p)
-	}
-	// The virtual environments of Poetry are inside its cache folder.
-	if p := e.Folder(env.LocalAppData); p != "" {
-		g.reviewOnly = append(g.reviewOnly, env.Key(p+`\pypoetry\Cache\virtualenvs`))
+		g.own = st.Key(p)
 	}
 	return g
 }
@@ -96,6 +98,12 @@ var aiStateNames = []string{"config.toml", "auth.lock", "cap_sid", ".sandbox-sec
 var aiFiles = []string{"claude.md", "agents.md", "gemini.md", ".claude.json", "settings.json", "settings.local.json",
 	".credentials.json", "credentials.json", "auth.json"}
 
+// vmFolderSuffixes end the name of a folder that holds a virtual machine (vm_disk).
+var vmFolderSuffixes = []string{".vmwarevm", ".pvm", ".utm", ".sparsebundle", ".sparseimage"}
+
+// libraryFolderSuffixes end the name of a library of the user (user_work).
+var libraryFolderSuffixes = []string{".photoslibrary", ".musiclibrary", ".tvlibrary", ".imovielibrary", ".fcpbundle"}
+
 func matchAny(patterns []string, name string) bool {
 	for _, p := range patterns {
 		if env.MatchFold(p, name) {
@@ -105,15 +113,47 @@ func matchAny(patterns []string, name string) bool {
 	return false
 }
 
-// ReviewOnly tells if a path is at or below a folder that can be offered only as review.
-func (g *Guard) ReviewOnly(path string) bool {
-	k := env.Key(path)
-	for _, r := range g.reviewOnly {
-		if k == r || env.Strictly(k, r) {
+// hasSuffix tells if a lower case name ends with one of the lower case suffixes.
+func hasSuffix(name string, suffixes []string) bool {
+	for _, s := range suffixes {
+		if strings.HasSuffix(name, s) {
 			return true
 		}
 	}
 	return false
+}
+
+// isTrashName tells if a lower case name is a trash folder: .trash, .trashes, .trash-<number> or $recycle.bin.
+func isTrashName(name string) bool {
+	switch name {
+	case ".trash", ".trashes", "$recycle.bin":
+		return true
+	}
+	n, ok := strings.CutPrefix(name, ".trash-")
+	if !ok || n == "" {
+		return false
+	}
+	for _, c := range n {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// within tells if the key k is at or below one of the keys.
+func (g *Guard) within(k string, keys []string) bool {
+	for _, r := range keys {
+		if g.st.Within(k, r) {
+			return true
+		}
+	}
+	return false
+}
+
+// ReviewOnly tells if a path is at or below a folder that can be offered only as review.
+func (g *Guard) ReviewOnly(path string) bool {
+	return g.within(g.st.Key(path), g.reviewOnly)
 }
 
 // Check tells if a path is Protected.
@@ -121,8 +161,9 @@ func (g *Guard) Check(path string, o Origin, c Content) Result {
 	if o != FromRule && o != FromProject {
 		return Result{true, WhyBadOrigin}
 	}
-	k := env.Key(path)
-	if isDriveRoot(k) {
+	st := g.st
+	k := st.Key(path)
+	if st.IsRoot(k) {
 		return Result{true, WhyRoot}
 	}
 	for _, r := range g.exact {
@@ -130,45 +171,48 @@ func (g *Guard) Check(path string, o Origin, c Content) Result {
 			return Result{true, WhyRoot}
 		}
 	}
-	for _, r := range g.trees {
-		if k == r || env.Strictly(k, r) {
-			return Result{true, WhySystem}
-		}
+	// A folder of the set allowed (for example /var/tmp) is an exception inside a system folder. The other rules
+	// still apply to it.
+	if !g.within(k, g.allowed) && g.within(k, g.trees) {
+		return Result{true, WhySystem}
 	}
-	if g.own != "" && (k == g.own || env.Strictly(k, g.own)) {
+	if g.within(k, g.private) {
+		return Result{true, WhySecret}
+	}
+	if g.own != "" && st.Within(k, g.own) {
 		return Result{true, WhyOwnData}
 	}
 	for _, r := range g.userWork {
 		if k == r {
 			return Result{true, WhyUserWork}
 		}
-		if env.Strictly(k, r) && o != FromProject {
+		if st.Strictly(k, r) && o != FromProject {
 			return Result{true, WhyUserWork}
 		}
 	}
 	// A folder that holds a Protected folder is Protected too, so a parent is never offered.
-	for _, group := range [][]string{g.exact, g.trees, g.userWork} {
+	for _, group := range [][]string{g.exact, g.trees, g.private, g.userWork} {
 		for _, r := range group {
-			if env.Strictly(r, k) {
+			if st.Strictly(r, k) {
 				return Result{true, WhyContains}
 			}
 		}
 	}
-	if g.own != "" && env.Strictly(g.own, k) {
+	if g.own != "" && st.Strictly(g.own, k) {
 		return Result{true, WhyContains}
 	}
 	for _, r := range g.reviewOnly {
-		if env.Strictly(r, k) {
+		if st.Strictly(r, k) {
 			return Result{true, WhyContains}
 		}
 	}
-	if why := checkNames(lowerAll(env.Segments(k))); why != "" {
+	if why := checkNames(lowerAll(st.Segments(k))); why != "" {
 		return Result{true, why}
 	}
 	if o == FromRule && c.Secrets > 0 {
 		return Result{true, WhySecretIn}
 	}
-	if c.VMDisks > 0 || scan.IsVMDiskName(filepath.Base(k)) {
+	if c.VMDisks > 0 || scan.IsVMDiskName(st.Base(k)) {
 		return Result{true, WhyVMDisk}
 	}
 	return Result{}
@@ -185,6 +229,12 @@ func checkNames(segs []string) string {
 			return WhySecret
 		case matchAny(gameSaveNames, s):
 			return WhyGameSave
+		case isTrashName(s):
+			return WhySystem
+		case hasSuffix(s, vmFolderSuffixes):
+			return WhyVMDisk
+		case hasSuffix(s, libraryFolderSuffixes):
+			return WhyUserWork
 		}
 		if aiAt < 0 && matchAny(aiRoots, s) {
 			aiAt = i
@@ -210,11 +260,6 @@ func checkNames(segs []string) string {
 		}
 	}
 	return ""
-}
-
-func isDriveRoot(key string) bool {
-	vol := filepath.VolumeName(key)
-	return vol != "" && (key == vol || key == vol+`\`)
 }
 
 func lowerAll(in []string) []string {

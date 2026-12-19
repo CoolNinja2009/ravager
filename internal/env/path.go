@@ -30,12 +30,7 @@ func Long(p string) string {
 
 // Short removes the prefix \\?\ from a path. Use it for all output. On macOS and Linux it returns the path
 // unchanged.
-func Short(p string) string {
-	if Host != Windows {
-		return p
-	}
-	return shortWin(p)
-}
+func Short(p string) string { return host.Short(p) }
 
 // shortWin removes the prefix \\?\ on each host. The style of windows uses it.
 func shortWin(p string) string {
@@ -50,6 +45,9 @@ func shortWin(p string) string {
 
 // Key gives the form of a path that programs compare, in the style of the host (Style.Key).
 func Key(p string) string { return host.Key(p) }
+
+// NameKey gives the form of one name that code compares, in the style of the host (Style.NameKey).
+func NameKey(name string) string { return host.NameKey(name) }
 
 // Join joins a folder and a name with the separator of the host. It does not clean the result.
 func Join(dir, name string) string { return host.Join(dir, name) }

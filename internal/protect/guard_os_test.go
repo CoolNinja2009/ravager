@@ -1,0 +1,199 @@
+package protect
+
+import (
+	"testing"
+
+	"ravager/internal/env"
+)
+
+// The tests in this file make a guard for a fake profile of Linux or macOS. They run on each host.
+
+type osCase struct {
+	name   string
+	path   string
+	origin Origin
+	want   string // empty means not Protected
+}
+
+func runCases(t *testing.T, g *Guard, cases []osCase) {
+	t.Helper()
+	for _, c := range cases {
+		r := g.Check(c.path, c.origin, Content{})
+		if r.Why != c.want || r.Protected != (c.want != "") {
+			t.Errorf("%s: %s -> %+v, want %q", c.name, c.path, r, c.want)
+		}
+	}
+}
+
+func TestGuardLinux(t *testing.T) {
+	f := env.NewFakeOS(env.Linux, "")
+	g := New(f)
+	h := f.Folder(env.Home)
+	if h != "/home/u" {
+		t.Fatalf("home = %q", h)
+	}
+	runCases(t, g, []osCase{
+		{"root", "/", FromRule, WhyRoot},
+		{"home", h, FromRule, WhyRoot},
+		{"cache", h + "/.cache", FromRule, WhyRoot},
+		{"config", h + "/.config", FromRule, WhyRoot},
+		{"data", h + "/.local/share", FromRule, WhyRoot},
+		{"tmp", "/tmp", FromRule, WhyRoot},
+		{"cache entry", h + "/.cache/pip", FromRule, ""},
+		{"app data entry", h + "/.local/share/App", FromRule, ""},
+		{"usr", "/usr/lib/x", FromRule, WhySystem},
+		{"etc", "/etc", FromRule, WhySystem},
+		{"var", "/var/log/x", FromRule, WhySystem},
+		{"var tmp entry", "/var/tmp/x", FromRule, ""},
+		{"var tmp", "/var/tmp", FromRule, WhyRoot},
+		{"home parent", "/home", FromRule, WhyContains},
+		{"usr is case sensitive", "/USR/x", FromRule, ""},
+		{"local bin", h + "/.local/bin/x", FromRule, WhySystem},
+		{"flatpak", h + "/.local/share/flatpak/app", FromRule, WhySystem},
+		{"documents", h + "/Documents/x", FromRule, WhyUserWork},
+		{"documents, project", h + "/Documents/x", FromProject, ""},
+		{"documents, project, itself", h + "/Documents", FromProject, WhyUserWork},
+		{"project folder in documents, rule", h + "/Documents/p/node_modules", FromRule, WhyUserWork},
+		{"ssh", h + "/.ssh", FromRule, WhySecret},
+		{"ssh, other case", h + "/.SSH", FromRule, WhySecret},
+		{"ssh in project", h + "/src/p/.ssh", FromProject, WhySecret},
+		{"keyrings", h + "/.local/share/keyrings/x", FromRule, WhySecret},
+		{"keyrings by name", h + "/x/Keyrings/y", FromRule, WhySecret},
+		{"keychains by name", h + "/Library/Keychains/x", FromRule, WhySecret},
+		{"kwalletd", h + "/.local/share/kwalletd/x", FromRule, WhySecret},
+		{"password store", h + "/.password-store/x", FromRule, WhySecret},
+		{"pki", h + "/.pki/nssdb", FromRule, WhySecret},
+		{"netrc", h + "/.netrc", FromRule, WhySecret},
+		{"mozilla", h + "/.mozilla/firefox/p", FromRule, WhySecret},
+		{"trash", h + "/.local/share/Trash/files/x", FromRule, WhySystem},
+		{"trash name", h + "/.Trash/x", FromRule, WhySystem},
+		{"trash name, other case", h + "/x/.trash/y", FromRule, WhySystem},
+		{"trash of a volume", "/mnt/data/.Trash-1000/files/x", FromRule, WhySystem},
+		{"trash of a volume, no number", "/mnt/data/.Trash-abc/x", FromRule, ""},
+		{"trashes", "/mnt/data/.Trashes/501/x", FromRule, WhySystem},
+		{"recycle bin name", "/mnt/win/$Recycle.Bin/x", FromRule, WhySystem},
+		{"git", h + "/src/p/.git", FromProject, WhyGit},
+		{"git inside", h + "/src/p/.git/objects", FromProject, WhyGit},
+		{"claude root", h + "/.claude", FromRule, WhyAIConfig},
+		{"claude memory", h + "/.claude/projects/p/memory", FromRule, WhyAIConfig},
+		{"claude sessions", h + "/.claude/projects/p", FromRule, ""},
+		{"vm folder", h + "/x/Disk.utm", FromRule, WhyVMDisk},
+		{"vm folder content", h + "/x/Disk.utm/Data/a.img", FromProject, WhyVMDisk},
+		{"vmware", h + "/vm/a.vmwarevm", FromRule, WhyVMDisk},
+		{"parallels", h + "/vm/a.PVM", FromRule, WhyVMDisk},
+		{"sparsebundle", h + "/x/a.sparsebundle", FromRule, WhyVMDisk},
+		{"sparseimage", h + "/x/a.sparseimage", FromRule, WhyVMDisk},
+		{"vm disk file", h + "/vm/a.vdi", FromRule, WhyVMDisk},
+		{"photos library", h + "/Pictures/Photos Library.photoslibrary", FromRule, WhyUserWork},
+		{"photos library elsewhere", h + "/x/Photos Library.photoslibrary", FromRule, WhyUserWork},
+		{"photos library, project", h + "/x/Photos Library.photoslibrary/p", FromProject, WhyUserWork},
+		{"music library", h + "/x/a.musiclibrary", FromRule, WhyUserWork},
+		{"tv library", h + "/x/a.tvlibrary", FromRule, WhyUserWork},
+		{"imovie library", h + "/x/a.imovielibrary", FromRule, WhyUserWork},
+		{"fcp bundle", h + "/x/a.fcpbundle", FromRule, WhyUserWork},
+		{"own data", h + "/.local/share/ravager/rules.d", FromRule, WhyOwnData},
+		{"review only parent", h + "/.cache/pypoetry", FromRule, WhyContains},
+		{"review only itself", h + "/.cache/pypoetry/virtualenvs", FromRule, ""},
+		{"windows path is a name on linux", `C:\Users\u\.ssh`, FromRule, ""},
+	})
+	if !g.ReviewOnly(h+"/.cache/pypoetry/virtualenvs/p") || g.ReviewOnly(h+"/.cache/pypoetry") {
+		t.Error("ReviewOnly of Linux")
+	}
+}
+
+func TestGuardLinuxHomeBelowVarHome(t *testing.T) {
+	f := env.NewFakeOS(env.Linux, "/fx")
+	f.Vars["HOME"] = "/fx/var/home/u"
+	l := env.LayoutFor(env.Linux, env.Inputs{Getenv: f.Getenv, UserDirs: f.UserDirs, Root: "/fx"})
+	f.KnownFolders, f.Sets, f.RuleVars = l.Folders, l.Sets, l.Vars
+	g := New(f)
+	h := "/fx/var/home/u"
+	runCases(t, g, []osCase{
+		{"home", h, FromRule, WhyRoot},
+		{"cache", h + "/.cache", FromRule, WhyRoot},
+		{"cache entry", h + "/.cache/pip", FromRule, ""},
+		{"documents", h + "/Documents/x", FromRule, WhyUserWork},
+		{"var", "/fx/var/log", FromRule, WhySystem},
+		{"var home", "/fx/var/home", FromRule, WhySystem},
+		{"other home", "/fx/var/home/v/x", FromRule, WhySystem},
+		{"ssh", h + "/.ssh", FromRule, WhySecret},
+	})
+}
+
+func TestGuardDarwin(t *testing.T) {
+	f := env.NewFakeOS(env.Darwin, "")
+	g := New(f)
+	h := f.Folder(env.Home)
+	tmp := f.Folder(env.Temp)
+	if h != "/Users/u" || tmp != "/private/var/folders/zz/T" {
+		t.Fatalf("home %q, temp %q", h, tmp)
+	}
+	runCases(t, g, []osCase{
+		{"root", "/", FromRule, WhyRoot},
+		{"home", h, FromRule, WhyRoot},
+		{"library", h + "/Library", FromRule, WhyRoot},
+		{"caches", h + "/Library/Caches", FromRule, WhyRoot},
+		{"application support", h + "/Library/Application Support", FromRule, WhyRoot},
+		{"logs", h + "/Library/Logs", FromRule, WhyRoot},
+		{"cache entry", h + "/Library/Caches/pip", FromRule, ""},
+		{"system", "/System/Library/x", FromRule, WhySystem},
+		{"applications", "/Applications/App.app", FromRule, WhySystem},
+		{"usr", "/usr/local/x", FromRule, WhySystem},
+		{"private", "/private/var/db/x", FromRule, WhySystem},
+		{"temp", tmp, FromRule, WhyRoot},
+		{"temp entry", tmp + "/x", FromRule, ""},
+		{"private tmp", "/private/tmp", FromRule, WhyRoot},
+		{"private tmp entry", "/private/tmp/x", FromRule, ""},
+		{"users", "/Users", FromRule, WhyContains},
+		{"case", "/users/U/library/caches", FromRule, WhyRoot},
+		{"case of a system folder", "/system/x", FromRule, WhySystem},
+		{"documents", h + "/Documents/x", FromRule, WhyUserWork},
+		{"documents, project", h + "/Documents/x", FromProject, ""},
+		{"movies", h + "/Movies/x", FromRule, WhyUserWork},
+		{"ssh", h + "/.ssh", FromRule, WhySecret},
+		{"ssh, other case", h + "/.SSH", FromRule, WhySecret},
+		{"keychains", h + "/Library/Keychains/x", FromRule, WhySecret},
+		{"mail", h + "/Library/Mail/V10", FromRule, WhySecret},
+		{"cloud storage", h + "/Library/CloudStorage/x", FromRule, WhySecret},
+		{"mobile sync", h + "/Library/Application Support/MobileSync/Backup", FromRule, WhySecret},
+		{"keyrings by name", h + "/x/keyrings/y", FromRule, WhySecret},
+		{"trash", h + "/.Trash/x", FromRule, WhySystem},
+		{"trash of a volume", "/Volumes/D/.Trashes/501/x", FromRule, WhySystem},
+		{"trash of a volume, number", "/Volumes/D/.Trash-501/x", FromRule, WhySystem},
+		{"git", h + "/src/p/.git", FromProject, WhyGit},
+		{"ai root", h + "/.codex", FromRule, WhyAIConfig},
+		{"ai state", h + "/.codex/memories_1.sqlite", FromRule, WhyAIConfig},
+		{"utm", h + "/x/Disk.utm", FromRule, WhyVMDisk},
+		{"photos library", h + "/Pictures/Photos Library.photoslibrary", FromRule, WhyUserWork},
+		{"photos library elsewhere", h + "/x/Photos Library.photoslibrary/resources", FromRule, WhyUserWork},
+		{"fcp", h + "/x/a.fcpbundle", FromProject, WhyUserWork},
+		{"own data", h + "/Library/Application Support/Ravager/x", FromRule, WhyOwnData},
+		{"review only parent", h + "/Library/Caches/pypoetry", FromRule, WhyContains},
+	})
+}
+
+// A path of Windows still gives the same answers when the guard is made on another host.
+func TestGuardWindowsFake(t *testing.T) {
+	f := env.NewFakeOS(env.Windows, `C:\fx`)
+	g := New(f)
+	h := f.Folder(env.Home)
+	runCases(t, g, []osCase{
+		{"drive root", `C:\`, FromRule, WhyRoot},
+		{"home", h, FromRule, WhyRoot},
+		{"windows", `C:\fx\Windows\x`, FromRule, WhySystem},
+		{"recycle bin", `D:\$Recycle.Bin\S-1\x`, FromRule, WhySystem},
+		{"system volume", `D:\x\y`, FromRule, ""},
+		{"documents", h + `\Documents\x`, FromRule, WhyUserWork},
+		{"ssh", h + `\.SSH`, FromRule, WhySecret},
+		{"case", `c:\FX\users\U\documents`, FromRule, WhyUserWork},
+	})
+}
+
+func TestTrashNames(t *testing.T) {
+	for n, want := range map[string]bool{".trash": true, ".trashes": true, ".trash-0": true, ".trash-1000": true,
+		"$recycle.bin": true, ".trash-": false, ".trash-1a": false, ".trash1": false, "trash": false, ".trashx": false} {
+		if isTrashName(n) != want {
+			t.Errorf("isTrashName(%q) = %v", n, !want)
+		}
+	}
+}

@@ -7,7 +7,7 @@ import (
 )
 
 func TestCheck(t *testing.T) {
-	f := env.NewFake(`C:\fx`)
+	f := env.NewFakeOS(env.Windows, `C:\fx`)
 	g := New(f)
 	h := f.Folder(env.Home)
 	cases := []struct {
@@ -61,7 +61,7 @@ func TestCheck(t *testing.T) {
 }
 
 func TestVMDiskContent(t *testing.T) {
-	f := env.NewFake(`C:\fx`)
+	f := env.NewFakeOS(env.Windows, `C:\fx`)
 	g := New(f)
 	p := f.Folder(env.Home) + `\source\p\target`
 	if g.Check(p, FromProject, Content{}).Protected {
@@ -73,14 +73,14 @@ func TestVMDiskContent(t *testing.T) {
 }
 
 func TestBadOrigin(t *testing.T) {
-	g := New(env.NewFake(`C:\fx`))
+	g := New(env.NewFakeOS(env.Windows, `C:\fx`))
 	if !g.Check(`C:\x\y`, Origin(9), Content{}).Protected {
 		t.Fatal("an unknown origin must be Protected")
 	}
 }
 
 func TestSecretContentOnlyForRules(t *testing.T) {
-	g := New(env.NewFake(`C:\fx`))
+	g := New(env.NewFakeOS(env.Windows, `C:\fx`))
 	p := `C:\fx\Users\u\AppData\Local\App\Cache`
 	if r := g.Check(p, FromRule, Content{Secrets: 1}); !r.Protected || r.Why != "contains_secret" {
 		t.Fatalf("rule: %+v", r)
@@ -95,7 +95,7 @@ func TestSecretContentOnlyForRules(t *testing.T) {
 }
 
 func TestKeyFileNamesAndAIState(t *testing.T) {
-	f := env.NewFake(`C:\fx`)
+	f := env.NewFakeOS(env.Windows, `C:\fx`)
 	g := New(f)
 	h := f.Folder(env.Home)
 	cases := []struct {
@@ -134,7 +134,7 @@ func TestKeyFileNamesAndAIState(t *testing.T) {
 }
 
 func TestReviewOnly(t *testing.T) {
-	f := env.NewFake(`C:\fx`)
+	f := env.NewFakeOS(env.Windows, `C:\fx`)
 	g := New(f)
 	la := f.Folder(env.LocalAppData)
 	v := la + `\pypoetry\Cache\virtualenvs`
