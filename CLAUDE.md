@@ -16,8 +16,8 @@ the design of the three systems.
   git, because it contains personal folder names.
 - Never empty the Recycle Bin or a Trash folder of the owner. Never add a plain rename (`os.Rename`) to
   `internal/recycle`: the only rename is `recycle.RenameNoReplace`, which never replaces an entry.
-- The code of macOS and Linux did not run on a real system (`DESIGN.md` section 13.13). Do not say that it is
-  tested. Say what ran and what did not.
+- The code of macOS and Linux ran only on two x86_64 virtual machines (`DESIGN.md` section 13.13). Say what ran
+  and what did not. Run the tests there after each change of a `_darwin.go`, `_linux.go` or `_unix.go` file.
 
 ## Build and test
 

@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -28,11 +29,22 @@ var (
 func New(e env.Env) *Trash {
 	if testing.Testing() {
 		f, ok := e.(*env.Fake)
-		if !ok || !env.StyleOf(env.Host).Strictly(f.Folder(env.Home), os.TempDir()) {
+		if !ok || !inTemp(f.Folder(env.Home)) {
 			panic("trash: a test must use a fake environment with its home folder in the temporary folder")
 		}
 	}
 	return newTrash(realFS{}, e, uint32(os.Getuid()))
+}
+
+// inTemp tells if a path is strictly inside the temporary folder of the system, as it is or with its links
+// resolved (on macOS the temporary folder is below the link /var, and a fixture uses the resolved path).
+func inTemp(p string) bool {
+	st := env.StyleOf(env.Host)
+	if st.Strictly(p, os.TempDir()) {
+		return true
+	}
+	r, err := filepath.EvalSymlinks(os.TempDir())
+	return err == nil && st.Strictly(p, r)
 }
 
 // realFS has the real file operations of the Trash.

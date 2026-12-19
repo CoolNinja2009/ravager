@@ -1411,31 +1411,38 @@ P4 can run at the same time. P5 needs P3 and P4. P6, P7 and P8 need P2. P9 is la
 
 ### 13.13 What is tested, and what is not (2026-12-19)
 
-The development PC has Windows 11. It has no WSL, no Docker and no virtual machine, and no Mac is available.
-Thus, for macOS and Linux:
+The development PC has Windows 11. The owner has two virtual machines on it: macOS 26.7 (Intel, VMware) and
+Arch Linux (kernel 7.3, VirtualBox). They have no Go. The test programs are built on Windows
+(`GOOS=darwin` or `GOOS=linux`, `GOARCH=amd64`, `go test -c` for each package), copied with the source tree to the
+machine, and run in their package folders.
 
-- **Checked on this PC:** the code compiles and passes `go vet` for both systems and both processors. The pure
-  logic runs in the tests on Windows.
-- **Not run on a real system:** each file with the suffix `_darwin.go`, `_linux.go` or `_unix.go`, and each test
-  with these suffixes. This is the exact reader, the mount point check, the access time rules, the final path,
-  the move to the Trash and its checks, the process list, the readers of the installed apps, the fixture, and
-  the commands `scan`, `explain`, `rules` and `clean` as a whole. For the Trash (step P7): the real file
-  operations (`internal/recycle/trash/ops_unix.go`, `ops_linux.go`, `ops_darwin.go`), the rename of Linux and
-  macOS (`internal/recycle/rename_linux.go`, `rename_darwin.go`, `fsops_unix.go`; the rule "no flag, no rename"
-  runs on Windows in `rename_test.go`), `cmd/ravager/bin_unix.go`, and the tests
-  `trash_unix_test.go`, `trash_linux_test.go`, `trash_darwin_test.go` and `recycle/fold_unix_test.go`. The logic
-  of the Trash (`trash.go`) runs on Windows with a fake file system.
-- **Not confirmed on a real system:** each path of macOS and Linux in the rule pack. Each has a primary source,
-  but no person looked at the folder on a real PC (there are no `test:` checks for these systems).
-
-Until a real run exists, treat macOS and Linux as not tested. The first run on each system must be the tests
-(`go test ./...`), then `scan` (read-only), then `clean` on a fixture folder only.
+- **Run on macOS 26.7 and Arch Linux (2026-12-19):** all tests of all packages pass, with no skip that says
+  "Windows only" in a ported test. This includes the exact reader, the mount points, the final path, the readers
+  of the installed apps and the processes, the fixture, and the real Trash (`TestRealTrashLinux`,
+  `TestRealTrashDarwin`, `TestCleanRealTrash`: a clean of fixture items with the real file operations of the
+  Trash; the trash folder is in the fake home folder of the fixture, never the Trash of the user).
+- **Run as commands on the real profile of each machine:** `rules`, `scan` (read-only) and `explain`. They give
+  42 active rules on Linux and 46 on macOS, and the found items are build folders and caches. `clean` did not
+  run on a real profile (the safety rules permit `clean` on a fixture only, and the command has no fixture
+  mode): the clean path ran in `TestCleanRealTrash`.
+- **Faults that the first run found and that are corrected:** on macOS the data volume has the device number of
+  the system volume (one APFS volume group), so the device rule did not see its mount point: `statfs` now marks
+  it (`markMountRoot`, `stat_darwin.go`). Several tests had paths or names of Windows, or did not expect the
+  link `/var` of macOS above the temporary folder.
+- **Not run:** Linux on arm64 and macOS on Apple silicon (the machines are x86_64; the arm64 code is checked by
+  `crosscheck` only); other distributions and file systems than ext4 (Arch) and APFS; a second volume with its
+  own Trash; Full Disk Access refusals of macOS (the sshd of the macOS machine can read `~/.Trash`). On the
+  Arch machine the engine tests run one test at a time: VirtualBox falls back to its slow mode (NEM) while the
+  hypervisor of Windows is on, and the machine stalls under the whole package.
+- **Not confirmed on a real system:** most paths of macOS and Linux in the rule pack. Each has a primary source.
+  The scans found items of the rules `thumbnails` and `mesa-shader-cache` (Linux); the other folders did not
+  exist on the machines.
 
 ### 13.14 Open items of the three systems
 
 | # | Item |
 |---|---|
-| 1 | No run on a real macOS or Linux system (section 13.13). The owner decides how: a PC, a virtual machine, WSL, or GitHub Actions |
+| 1 | Done: the tests and the read-only commands ran on a macOS VM and an Arch Linux VM (section 13.13). Not done: Apple silicon, arm64 Linux, other distributions |
 | 2 | macOS "Put Back" does not work for the items that Ravager moves. An option that uses the Finder is not built |
 | 3 | Clones (APFS) and reflinks (Btrfs, XFS) make `size` larger than the space that comes back |
 | 4 | macOS volumes that are case-sensitive are treated as not case-sensitive. A path that differs only in the Unicode form is another key |
@@ -1450,7 +1457,7 @@ Until a real run exists, treat macOS and Linux as not tested. The first run on e
 | 13 | macOS: Ravager cannot switch off the download of online-only files for its process (`setiopolicy_np` is not in `golang.org/x/sys`). The protection is that it never enters an online-only folder and never enters the cloud folders |
 | 14 | A fact of the research notes with the status NC is used only in a protective list (Protected, `private`, `no_walk`, skip names), where a wrong path can only protect more. It is never the path of a rule |
 | 15 | The owner must decide: are old backups of an iPhone (`~/Library/Application Support/MobileSync`) `protected` or `review`? Now they are Protected (set `private`) |
-| 16 | macOS: a firmlink (for example `/Users`) gives the device of the data volume, so a walk of `/` sees it as a mount point and does not enter it (step P6). No scan of Ravager starts at `/` now |
+| 16 | macOS (measured on 26.7): `/`, `/Users` and `/System/Volumes/Data` have the same device number (one APFS volume group), so the device rule does not see the mount point of the data volume. `statfs` marks a folder that is the mount point of its volume (`markMountRoot`). A walk of `/` thus does not enter `/System/Volumes/Data`, and it does enter `/Users` (a firmlink, not a mount point). No scan of Ravager starts at `/` now |
 | 17 | macOS: the format of `com.apple.lastuseddate#PS` (16 bytes, seconds and nanoseconds) has no source in the research note (fact 15 says "do not use it"). Step P6 reads it as the design says. A value with another length or a time in the future is ignored |
 | 18 | Linux: a Btrfs subvolume has another device number than its mount point, so an item in a subvolume that is not the home trash file system finds no trash folder of `$topdir` (the device of `$topdir` differs): it is kept (`no_recycle_bin`). On overlayfs a file can have another device number than its folder: it is kept too |
 | 19 | The list of network file system types of Linux (`trash.LocalType`) is a list of known names. A network type that is not in the list counts as local; the move is then still one rename, or it fails |

@@ -13,10 +13,9 @@ uninstalled apps, and large items that nobody used for a long time. It gives a r
 - Conqueror (the file manager) builds a UI over it.
 
 **Status of the three systems.** Windows is the system of the development PC: all tests run there, also with the
-real Recycle Bin. The code of macOS and Linux compiles and passes `go vet`, and its logic runs in the tests on
-Windows, but **no code of macOS or Linux ran on a real system yet**. Treat these two systems as not tested. The
-first run on such a system must be `go test ./...`, then `scan` (it only reads), then `clean` on a test folder
-only. `DESIGN.md` section 13.13 has the full list.
+real Recycle Bin. On macOS 26.7 (Intel) and Arch Linux (x86_64), in virtual machines, all tests pass, also a
+clean of test items with the real Trash code, and `rules`, `scan` and `explain` work on the real profile. Apple
+silicon, arm64 Linux and other distributions are not tested yet. `DESIGN.md` section 13.13 has the full list.
 
 Rules: the program has a rule pack inside it (`internal/rules/pack`). A rule has paths for each system
 (`windows`, `darwin`, `linux`, or `unix` for the last two). Each rule and each project detector has a `source`: a
