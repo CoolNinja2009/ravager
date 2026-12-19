@@ -1,7 +1,7 @@
 # Download caches of package managers and compilers. The tool downloads or builds the data again.
 # A rule with packages: true holds packages of other people. The content check for secret names does not run for it.
 # A review rule is a cache that is large to get again, or that holds data that the user made.
-version: 2026.12.5
+version: 2026.12.6
 rules:
   - id: npm-cache
     app: npm
@@ -79,6 +79,7 @@ rules:
         - '%HOME%/.nuget/packages'
     running:
       windows: [dotnet.exe, devenv.exe, MSBuild.exe]
+      unix: [dotnet, MSBuild, msbuild]
     packages: true
     source:
       windows: https://learn.microsoft.com/en-us/nuget/consume-packages/managing-the-global-packages-and-cache-folders
@@ -109,6 +110,7 @@ rules:
         - '%HOME%/.local/share/NuGet/plugins-cache'
     running:
       windows: [dotnet.exe, devenv.exe, MSBuild.exe]
+      unix: [dotnet, MSBuild, msbuild]
     source:
       windows: https://learn.microsoft.com/en-us/nuget/consume-packages/managing-the-global-packages-and-cache-folders
       unix: https://learn.microsoft.com/en-us/nuget/consume-packages/managing-the-global-packages-and-cache-folders
@@ -172,6 +174,7 @@ rules:
         - '%HOME%/.cargo/registry/src'
     running:
       windows: [cargo.exe, rustc.exe]
+      unix: [cargo, rustc]
     packages: true
     source:
       windows: https://doc.rust-lang.org/cargo/guide/cargo-home.html
@@ -189,6 +192,7 @@ rules:
         - '%HOME%/.cargo/git/checkouts'
     running:
       windows: [cargo.exe, rustc.exe]
+      unix: [cargo, rustc]
     packages: true
     source:
       windows: https://doc.rust-lang.org/cargo/guide/cargo-home.html
@@ -206,6 +210,7 @@ rules:
         - '%HOME%/.cargo/registry/cache'
     running:
       windows: [cargo.exe, rustc.exe]
+      unix: [cargo, rustc]
     packages: true
     source:
       windows: https://doc.rust-lang.org/cargo/guide/cargo-home.html
@@ -223,6 +228,7 @@ rules:
         - '%HOME%/.cargo/registry/index'
     running:
       windows: [cargo.exe, rustc.exe]
+      unix: [cargo, rustc]
     source:
       windows: https://doc.rust-lang.org/cargo/guide/cargo-home.html
       unix: https://doc.rust-lang.org/cargo/guide/cargo-home.html
@@ -239,6 +245,7 @@ rules:
         - '%HOME%/.cargo/git/db'
     running:
       windows: [cargo.exe, rustc.exe]
+      unix: [cargo, rustc]
     packages: true
     source:
       windows: https://doc.rust-lang.org/cargo/guide/cargo-home.html
@@ -417,6 +424,8 @@ rules:
         - '%HOME%/Library/Caches/Mozilla.sccache'
       linux:
         - '%HOME%/.cache/sccache'
+    running:
+      unix: [sccache]
     source:
       darwin: https://github.com/mozilla/sccache/blob/main/docs/Local.md
       linux: https://raw.githubusercontent.com/mozilla/sccache/main/docs/Local.md
@@ -443,6 +452,8 @@ rules:
     paths:
       darwin:
         - '%HOME%/Library/Caches/Homebrew'
+    running:
+      darwin: [brew]
     source:
       darwin: https://docs.brew.sh/Manpage
     note: Homebrew downloads the files again when it needs them. The command brew cleanup is the official way to clean this folder.
@@ -454,6 +465,8 @@ rules:
     paths:
       darwin:
         - '%HOME%/Library/Logs/Homebrew'
+    running:
+      darwin: [brew]
     source:
       darwin: https://docs.brew.sh/Manpage
     note: Logs of Homebrew. Nothing makes old logs again.
@@ -465,6 +478,8 @@ rules:
     paths:
       darwin:
         - '%HOME%/Library/Caches/CocoaPods'
+    running:
+      darwin: [pod]
     source:
       darwin: https://raw.githubusercontent.com/CocoaPods/CocoaPods/master/lib/cocoapods/config.rb
     note: CocoaPods downloads the pods again when a project needs them.
@@ -476,6 +491,8 @@ rules:
     paths:
       darwin:
         - '%HOME%/Library/Caches/org.carthage.CarthageKit'
+    running:
+      darwin: [carthage]
     source:
       darwin: https://raw.githubusercontent.com/Carthage/Carthage/master/Source/CarthageKit/Constants.swift
     note: Carthage downloads and builds the dependencies again when a project needs them.
@@ -487,6 +504,8 @@ rules:
     paths:
       darwin:
         - '%HOME%/Library/Developer/Xcode/DerivedData'
+    running:
+      darwin: [Xcode, xcodebuild]
     source:
       darwin: https://help.apple.com/xcode/mac/current/en.lproj/deva52afe8a4.html
     note: Xcode builds these files again from your source files. The next build is slow. Close Xcode first.

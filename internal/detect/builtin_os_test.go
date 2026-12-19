@@ -88,12 +88,14 @@ func TestInstallerExtensionsOfEachSystem(t *testing.T) {
 		{env.Darwin, "a.zip", false},
 		{env.Linux, "a.deb", true},
 		{env.Linux, "a.rpm", true},
-		{env.Linux, "a.AppImage", true},
-		{env.Linux, "a.appimage", true},
-		{env.Linux, "a.APPIMAGE", true},
-		{env.Linux, "a.flatpak", true},
-		{env.Linux, "a.flatpakref", true},
-		{env.Linux, "a.snap", true},
+		{env.Linux, "a.DEB", true},
+		// An AppImage file is the app itself. A Flatpak or a snap file is not an installer of this list.
+		{env.Linux, "a.AppImage", false},
+		{env.Linux, "a.appimage", false},
+		{env.Linux, "a.APPIMAGE", false},
+		{env.Linux, "a.flatpak", false},
+		{env.Linux, "a.flatpakref", false},
+		{env.Linux, "a.snap", false},
 		{env.Linux, "a.exe", false},
 		{env.Linux, "a.dmg", false},
 		{env.Linux, "a.tar.gz", false},
@@ -159,8 +161,7 @@ func TestBuiltinPlacesOfEachSystem(t *testing.T) {
 		{env.Linux, OrphanID, "%XDG_CONFIG_HOME%/*  %XDG_DATA_HOME%/*  %XDG_CACHE_HOME%/*  %XDG_STATE_HOME%/*  " +
 			"%HOME%/.var/app/*  %HOME%/snap/*"},
 		{env.Linux, StaleID, "Downloads/*"},
-		{env.Linux, InstallerID, "Downloads/*.deb  Downloads/*.rpm  Downloads/*.AppImage  Downloads/*.flatpak  " +
-			"Downloads/*.flatpakref  Downloads/*.snap"},
+		{env.Linux, InstallerID, "Downloads/*.deb  Downloads/*.rpm"},
 	}
 	for _, c := range cases {
 		if got := places(c.os, c.id); got != c.want {

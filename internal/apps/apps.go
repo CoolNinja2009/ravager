@@ -29,6 +29,9 @@ type Sources struct {
 	Uninstall []Uninstall
 	// PackageKeys are the key names of the Store package repository (full package names).
 	PackageKeys []string
+	// Roots are the folders and the data of macOS and Linux (unix.go). It is nil on Windows and in a test that
+	// needs no evidence from the disk.
+	Roots *Roots
 }
 
 // item is one evidence name.
@@ -42,6 +45,10 @@ type Evidence struct {
 	names []item
 	words []item // the words of DisplayName and Publisher
 	seen  map[string]bool
+	// main counts the names of the main sources of macOS and Linux (app folders, package lists, desktop
+	// entries). failed is true when such a source could not be read in full.
+	main   int
+	failed bool
 }
 
 // MinContain is the length that the shorter name needs for a match by containment.
@@ -167,10 +174,24 @@ func Build(s Sources, e env.Env, procs []string) *Evidence {
 			}
 		}
 	}
+	if s.Roots != nil {
+		fillUnix(ev, s.Roots)
+	}
 	for _, p := range procs {
 		ev.Add(strings.TrimSuffix(strings.TrimSuffix(p, ".exe"), ".EXE"))
 	}
 	return ev
+}
+
+// Reliable tells if the evidence is good enough to say that an app is not installed. On Windows it is always
+// true (the registry and the program folders are the sources, and a test can give none). On macOS and Linux
+// it is true only when a main source gave names and no main source failed. An empty or a failed list must
+// never make more orphans (DESIGN.md section 13.8: when in doubt, the app counts as installed).
+func Reliable(os env.OS, ev *Evidence) bool {
+	if os == env.Windows {
+		return true
+	}
+	return ev != nil && ev.main > 0 && !ev.failed
 }
 
 func programsDir(e env.Env) string {

@@ -140,7 +140,9 @@ func IsSystemFolderFor(os env.OS, name string) bool {
 // The extensions of installers. The names are in lower case.
 var installerExt = []string{".exe", ".msi", ".msix", ".msixbundle", ".appx"}
 var darwinInstallerExt = []string{".dmg", ".pkg"}
-var linuxInstallerExt = []string{".deb", ".rpm", ".appimage", ".flatpak", ".flatpakref", ".snap"}
+
+// An AppImage file is the app itself, so it is not an installer (DESIGN.md section 13.8).
+var linuxInstallerExt = []string{".deb", ".rpm"}
 
 func installerExtFor(os env.OS) []string {
 	switch os {
@@ -269,14 +271,6 @@ func BuiltinsFor(os env.OS, t Thresholds) []Builtin {
 	}
 	for _, e := range installerExtFor(os) {
 		installer = append(installer, place("Downloads", "*"+e))
-	}
-	if os == env.Linux {
-		// The extension AppImage has a capital A and a capital I in the usual file name.
-		for i, p := range installer {
-			if strings.HasSuffix(p, "*.appimage") {
-				installer[i] = strings.TrimSuffix(p, "*.appimage") + "*.AppImage"
-			}
-		}
 	}
 	return []Builtin{
 		{ID: OrphanID, Category: "orphan", Places: orphan,

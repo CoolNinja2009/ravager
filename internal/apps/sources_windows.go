@@ -3,6 +3,8 @@
 package apps
 
 import (
+	"ravager/internal/env"
+
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -19,7 +21,7 @@ const packageRepo = `Software\Classes\Local Settings\Software\Microsoft\Windows\
 
 // ReadSources reads the Uninstall keys and the Store package repository of the registry (read-only). A key that
 // cannot be read gives nothing.
-func ReadSources() Sources {
+func ReadSources(env.Env) Sources {
 	var s Sources
 	for _, uk := range uninstallKeys {
 		k, err := registry.OpenKey(uk.root, uk.path, registry.ENUMERATE_SUB_KEYS|registry.QUERY_VALUE)

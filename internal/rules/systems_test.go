@@ -354,7 +354,7 @@ func TestEmbeddedPackLoadsOnEachSystem(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", os, err)
 		}
-		if p.Version != "2026.12.5" || len(p.Projects) < 20 {
+		if p.Version != "2026.12.6" || len(p.Projects) < 20 {
 			t.Errorf("%s: version %s projects %d", os, p.Version, len(p.Projects))
 		}
 		counts[os] = len(p.Rules)
