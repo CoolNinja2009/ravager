@@ -70,5 +70,14 @@ check, `PathLimit`) in `internal/recycle/shell`, the Trash of Linux and macOS in
 `trash.go` without a build tag, the real file operations in `ops_*.go`), and the fake bin of the tests in
 `internal/recycle/fakebin`. The fixture maker is `tools/mkfixture` (seeds in `fixture/seeds.go`, the times of the
 seeds in `fixtime`). The help text of the commands is in `cmd/ravager/help.go`. The one rename that never replaces an entry is `recycle.RenameNoReplace` (`rename.go`).
-The fold for long paths (the plan, the fold, the undo and `Unfold`) is in `internal/recycle/fold.go`. Tests with the real
+The fold for long paths (the plan, the fold, the undo and `Unfold`) is in `internal/recycle/fold.go`.
+The models (`DESIGN.md` section 9.6) are in `internal/rank`: `tokens.go` (the tokenizer, the same as
+`train/tokens.py`), `nn.go` (RVNN1), `gb.go` (RVGB1, the Saabas contributions), `model.go` (the features, the
+embedded files `model/*.rvnn`, `model/*.rvgb`, the Ranker), `path.go`. The gates and the network detector are
+in `internal/engine/models.go`, the skip list of the network in `internal/detect/builtin.go`
+(`IsNetworkSkipFor`). The training is in `train/` (Python; `train/README.md`). It writes the model files and
+`internal/rank/testdata/parity.json`; after a new training, run `go test ./internal/rank` (the parity test).
+`tools/namedump` writes the names of a read-only scan to `train/data/`. Never put `train/data/` in git: it has
+the folder names of the owner. The tests that do not set `Engine.Ranker` use the fixed table ("models":"none");
+the tests of `cmd/ravager` set `RAVAGER_MODELS=none`. Tests with the real
 Recycle Bin need `RAVAGER_REAL_BIN=1` and use fixture items only. Never empty the Recycle Bin.

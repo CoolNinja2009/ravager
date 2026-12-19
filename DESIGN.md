@@ -101,8 +101,11 @@ internal/apps/      The installed apps (Uninstall registry keys, Store packages)
                     and one level below, and the processes. `Evidence.Match` is the match of section 5a.
                     The sources of macOS and Linux are in section 13.8.
 internal/protect/   The Protected check. The last gate before the output.
-internal/rank/      Features, the neural network, the tree model, the reason text. Models are embedded.
-                    (Now: only the fixed score table of section 9 and the text of a candidate.)
+internal/rank/      Features, the neural network, the tree model, the reason text. Models are embedded
+                    (rank/model/names.rvnn and trees.rvgb, section 9.6). tokens.go is the tokenizer, nn.go the
+                    reader and the inference of RVNN1, gb.go the reader, the evaluator and the Saabas
+                    contributions of RVGB1, model.go the features and the Ranker, path.go the path segments,
+                    table.go the fixed table and the text. engine/models.go applies the gates of section 9.3.
 internal/feedback/  The Keep and Clean decisions of the user, and the exclusion list.
 internal/recycle/   The move to the Recycle Bin or the Trash. The only package that changes the disk.
                     recycle.Mover has the barriers before and after the move around a Bin (an interface).
@@ -114,6 +117,7 @@ internal/recycle/   The move to the Recycle Bin or the Trash. The only package t
                     of a folder in recycle/fsops_*.go.
 internal/out/       The JSON lines writer and the text writer.
 train/              Python: the label generator, the training, the export of the models. Not shipped.
+                    tools/namedump writes the names of a real scan (read only) to train/data/ (not in git).
 testdata/, tools/   Fixtures and the fixture maker (`tools/mkfixture`, the library is `tools/mkfixture/fixture`).
 internal/archtest/  The tests of the rules below (no os.Remove outside recycle, no env access outside env, only
                     cmd/ravager imports recycle/shell and recycle/trash, no non-test code imports
@@ -694,8 +698,10 @@ Two scores for each candidate, each from 0 to 1:
 - `score_safe`: the removal does no damage (the item is regenerable, or nothing uses it).
 - `score_want`: this user wants to remove it (size, age, and the earlier decisions of the user).
 
-Before the models exist, the scores come from a fixed table: a `safe` rule gives 0.95, a `review` item 0.5,
-and `score_want` rises with the size and the age. The output then says `"models":"none"`.
+Without the models, the scores come from a fixed table: a `safe` rule gives 0.95, a `review` item 0.5, and
+`score_want` rises with the size and the age. The output then says `"models":"none"`. This is the case when
+`Engine.Ranker` is nil (all tests that do not set a ranker) and when the variable `RAVAGER_MODELS` is `none`.
+Section 9.6 tells what step 6 built.
 
 ### 9.1 The neural network (names)
 
@@ -762,6 +768,96 @@ each rule, app, category and parent folder. The counts are inputs of the tree mo
 change with no new training. `keep-always` adds the path to the exclusion list. An excluded path is never a
 candidate.
 
+### 9.6 As built (step 6, 2026-12-19)
+
+**Training (`train/`, Python, PyTorch on the GPU, LightGBM).** `python train/train.py` makes the labels, trains
+the two models, writes `internal/rank/model/names.rvnn`, `internal/rank/model/trees.rvgb`,
+`internal/rank/testdata/parity.json` and the report `train/data/report.txt`. It stops with exit code 2 when the
+target of 9.4 fails. The files are: `tokens.py` (the tokenizer), `labels.py` (the label generator), `nn.py`
+(the network), `gb.py` (the tree features and the trees), `export.py` (the two file formats) and `train.py`.
+
+**Data.** All in `train/data/` (not in git; it has the folder names of the owner):
+
+- `dump-*.jsonl`: the scans of `tools/namedump` (read only) of the PC of the owner (Windows: the profile and the
+  program folders, 80,924 folders), the Arch VM (11,291) and the macOS VM (12,337). Each line is a folder: the
+  path, a sample of at most 32 file names, the counts, the size, the newest write, the extension groups, and
+  the rule, the detector, the Protected code and the app folder that cover it.
+- `synthetic/*.jsonl`: 813 folders that Haiku agents wrote from short prompts (one class for each file). A
+  network that saw only real folders checks each line, and the report gives the agreement for each class. The
+  disagreements were mostly gaps of the real data, so all lines stay, with a weight of 3.
+- `owner_decisions.tsv`: the decisions of the owner in a cleanup session (path patterns and classes).
+
+**Labels.** The class comes from the rule category (for some rules from a table in `labels.py`: model
+folders are `model_data`, Claude debug folders are `log`), the project detectors (`build`), the Protected code
+(`user_work`, `config`, `app_binary` for the system), the app install folders (`app_binary`), the names of
+the app data folders (`Cache`, `Logs`, `Crashpad`, `Local Storage`), and the decisions of the owner. A folder
+is `user_work` from the project search only when it is in the home folder and not in an app area (`AppData`,
+`Library`, `/usr`, `/opt` and so on), and when no segment is a generated folder (`node_modules`, `build`,
+`.dist-info`, a dot folder). Hard cases: 2,500 real `user_work` folders with code, documents or media get a
+copy under a trap name (`cache`, `logs`, `tmp`, `build`, `dist`) with the same class and app. The split is by
+app (CRC-32 of the app key: 10 % test, 10 % validation, 80 % train).
+
+**Tokenizer (`rank/tokens.go`, `train/tokens.py`, the same output).** The lower case of each rune (U+0130
+stays). A GUID (8-4-4-4-12 hex) becomes U+E001. A run of hex characters of 8 or more with a digit and a letter
+becomes U+E000. A run of 4 or more digits becomes `#`. The name is cut to 64 runes. The trigrams are made over
+U+E002 + name + U+E002 as UTF-8 bytes, and FNV-1a 32 modulo 4,096 gives the bucket. The extension is the text
+after the last dot (none when the dot is first or last, or when it has more than 10 runes). `Rec.Sample` of the
+scanner keeps the 32 file names with the smallest FNV-1a 64 hash, so the sample does not change with the order
+of the listing. The path segments are `~` and the names below home, or the volume and the names.
+
+**Network (`RVNN1`, 172.6 KB).** As in 9.1: the path vector is the weighted mean of the last 6 segments (the
+weights are a softmax of a learned number for each position, over the segments that exist). The embedding is
+8-bit with a scale for each row. Training: AdamW, 30 epochs, class weights, at most 150 examples for each app,
+label smoothing, 60 % of the file names dropped in 30 % of the batches, and an extra loss when a `user_work`
+example gets a removable probability over 0.5.
+
+**Trees (`RVGB1`, 451.2 KB).** Two models: `safe` (58 trees, binary, Platt calibration on the validation part)
+and `want` (148 trees). The 27 inputs (`rank.FeatureNames`): the 9 class probabilities, log size, log files,
+log mean file size, days from the newest write (−1 when not known), the depth, the 9 shares of the extension
+groups, and the flags rule, regenerable, detector and "the source is safe". The probabilities of the training
+rows come from 4 networks that did not see the row (out of fold). Each example gives a row without flags and a
+row with the flags of its source. Some rows of safe sources get the probabilities of a `user_work` folder with
+the label 0, so the trees learn to doubt. The target of `want` is the fixed table of section 9 for removable
+classes and 0.2 of it for other classes: the real target comes from the feedback of step 7. Not built yet:
+days from the last use, the git inputs, "owner app installed" and "runs", the category and the feedback counts.
+
+**Results on the test part (the 8-bit file).**
+
+| | |
+|---|---|
+| Accuracy, balanced accuracy | 0.801, 0.837 |
+| Target of 9.4 | 966 `user_work` examples, 0 at 0.9 or more (highest 0.880; Windows 0.686, macOS 0.496, Linux 0.880) |
+| Recall of cache, build, log | 0.350, 1.000, 0.958 (the missed caches are mostly Cargo and Go caches in the test apps) |
+| `score_safe` | log loss 0.057, accuracy 0.981 |
+| `model_doubt` on safe sources | 22 of 445 rows, all from rules with `packages: true`; 0 of 14 without them |
+
+**Gates (`engine/models.go`).**
+
+1. `Engine.Ranker` gives the scores of each candidate of a rule, a project detector or a built-in detector. The
+   reasons get the three inputs that moved `score_safe` most, as `model:<input>:+` or `model:<input>:-`.
+2. A `safe` item with `score_safe` less than 0.5 becomes `review` with the reason `model_doubt`. A rule with
+   `packages: true` (the packages of other people: Cargo sources, npm, pip) is not checked, because source code
+   is normal there.
+3. The network detector (id `network`, category `unknown`, always `review`) reads the folders one and two
+   levels below the orphan places (SetOrphan). It skips the folders that a rule names (above, at or below),
+   the published project folders, and the folders of its skip list (`detect.IsNetworkSkipFor`: app containers,
+   installer caches, the folders of the system, the Trash, the keyrings). A folder is a candidate when the
+   class cache, build, log or temp has a probability of 0.9 or more, first from the fast walk and then from the
+   exact measure. A folder two levels below goes first; its parent is a candidate only when none of its sub
+   folders is. `explain` and `clean` find the same item (`networkItem`).
+4. The Protected check runs last, as for all candidates.
+
+`engine/models_test.go` checks that a model that says "safe" for each folder makes no item safe that was not
+safe without it, that no Protected item becomes a candidate, that `model_doubt` works, and that the network
+finds a new cache folder. `rank/parity_test.go` checks the tokens, the shape features, the probabilities
+(largest difference 3e-7), the tree inputs, the scores and the contributions against the 200 examples of
+Python.
+
+**A read-only scan of the PC of the owner (2026-12-19).** 12 seconds, 1,499 candidates. No `model_doubt`. The
+network found 73 folders (2.9 GB), for example the shader caches of NVIDIA and AMD, `Code/CachedData` and
+many `logs` and `Crashpad` folders. A first run also found `Package Cache`, the app container of Notepad and
+`Microsoft/TokenBroker`; the skip list now removes them.
+
 ## 10. Tests
 
 - The fixture maker `tools/mkfixture` (Go) makes a fake profile and fake projects in a temporary folder: seeded
@@ -813,7 +909,7 @@ candidate.
 | P7 | Part 7: the Trash of Linux and macOS (`internal/recycle/trash`), the barriers, the mover without a hold link, `bin_path` for the Trash (the field exists since step 5b), the bans of `archtest` | hard. Done (2026-12-19; the code of macOS and Linux did not run on a real system: section 13.13) |
 | P8 | Part 8: the installed apps and the processes of macOS and Linux, the orphan places of each system | normal. Done (2026-12-19; the code of macOS and Linux did not run on a real system: section 13.13) |
 | P9 | Part 9: the fixture maker and the tests of each system, the cross-build check, the workflow file, the documents | normal. Done (2026-12-19; the tests of macOS and Linux did not run: section 13.13) |
-| 6 | `train/`: the label generator, the network, the trees, the export. Go inference and the parity test | hard |
+| 6 | `train/`: the label generator, the network, the trees, the export. Go inference and the parity test | hard. Done (2026-12-19; section 9.6) |
 | 7 | `feedback`, the exclusion list, the feedback inputs | normal |
 | 8 | Conqueror: `clean.c` and `ui_clean.c` (in the Conqueror repository) | normal |
 

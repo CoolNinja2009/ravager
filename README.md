@@ -48,6 +48,16 @@ file (`kind: "file"`). `explain` tells why a folder is not an orphan (for exampl
 Linux, `orphan` and `old-installer` find nothing when Ravager cannot read a complete list of the installed apps
 (`no_evidence`).
 
+Models: two small models in the program give `score_safe` and `score_want` (`DESIGN.md` section 9). A network
+reads the names of the folder and of a sample of its files, and gives a class (cache, build, log, temp, user
+work and so on). Trees join the class with the size, the age and the source, and give the scores. The three
+inputs that moved `score_safe` most are in `reasons` (`model:p_cache:+`). A model never makes an item `safe`: a
+`safe` item with `score_safe` less than 0.5 becomes `review` (`model_doubt`). The detector `network` (category
+`unknown`, always review) finds folders one and two levels below the orphan places that no rule knows and that
+the network sees as a cache, build output, logs or temporary files with a probability of 0.9 or more. Set
+`RAVAGER_MODELS=none` to use the fixed table of scores and no network detector. The models run on the CPU in
+microseconds, with no library. `train/` has the training (Python, PyTorch and LightGBM); see `train/README.md`.
+
 Clean: `clean --from <file>` moves the items of a file (the output of `scan --json`, or lines with `id` and
 `path`) to the bin of the system. Only `safe` items move; `--review` also moves `review` items. Immediately before
 each move, clean checks the item again (the Protected check, the rule and the group, the processes that run,
