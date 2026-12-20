@@ -16,7 +16,7 @@ func TestHelpTextOfEachSystem(t *testing.T) {
 		e := env.NewFakeOS(os, "/fake")
 		for _, cmd := range []string{"scan", "clean", "unfold", "feedback"} {
 			var o, er bytes.Buffer
-			if code := run(context.Background(), []string{cmd, "--help"}, &o, &er, e); code != 0 {
+			if code := run(context.Background(), []string{cmd, "--help"}, nil, &o, &er, e); code != 0 {
 				t.Fatalf("%s %s: code %d %s", os, cmd, code, er.String())
 			}
 			text := o.String()
@@ -45,7 +45,7 @@ func TestHelpTextOfEachSystem(t *testing.T) {
 		}
 		// The help of the Windows text names the Recycle Bin and the fold.
 		var o, er bytes.Buffer
-		run(context.Background(), []string{"clean", "--help"}, &o, &er, e)
+		run(context.Background(), []string{"clean", "--help"}, nil, &o, &er, e)
 		if has := strings.Contains(o.String(), "Recycle Bin"); has != (os == env.Windows) {
 			t.Errorf("%s clean: Recycle Bin text is %v", os, has)
 		}

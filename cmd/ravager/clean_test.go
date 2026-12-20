@@ -1,11 +1,15 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"ravager/internal/env"
 	"ravager/internal/recycle"
@@ -191,5 +195,185 @@ func TestScanOutAndEncodings(t *testing.T) {
 	}
 	if len(bin.Moved()) != 0 {
 		t.Fatal("a test moved an item")
+	}
+}
+
+// twoItemList scans a profile with a safe folder and a review item and gives the clean list of both.
+func twoItemList(t *testing.T, f *env.Fake) string {
+	t.Helper()
+	safeFolder(t, f)
+	_, _, reviewID := hostRules(f)
+	dumps := rulePath(t, f, reviewID)
+	os.MkdirAll(dumps, 0o755)
+	os.WriteFile(filepath.Join(dumps, "x.dmp"), make([]byte, 100), 0o644)
+	old := f.Clock.AddDate(-1, 0, 0)
+	os.Chtimes(filepath.Join(dumps, "x.dmp"), old, old)
+	code, scanOut, _ := runCmd(t, f, "scan", "--json")
+	if code != 0 {
+		t.Fatalf("scan: %d %s", code, scanOut)
+	}
+	list := filepath.Join(t.TempDir(), "scan.jsonl")
+	os.WriteFile(list, []byte(scanOut), 0o644)
+	return list
+}
+
+// slowFirstWrite is a writer that waits at its first write. The first line of clean is the hello line, and clean
+// writes it before the first item: the wait gives the stdin reader the time to cancel the run before item 1.
+type slowFirstWrite struct {
+	bytes.Buffer
+	once sync.Once
+}
+
+func (w *slowFirstWrite) Write(p []byte) (int, error) {
+	w.once.Do(func() { time.Sleep(300 * time.Millisecond) })
+	return w.Buffer.Write(p)
+}
+
+// moveThenClose is a bin that runs a function after each move of the inner bin.
+type moveThenClose struct {
+	recycle.Bin
+	after func()
+}
+
+func (m moveThenClose) Move(path string) (recycle.Receipt, error) {
+	r, err := m.Bin.Move(path)
+	if err == nil {
+		m.after()
+	}
+	return r, err
+}
+
+// cancelledLines counts the clean lines that are kept with the why code cancelled.
+func cancelledLines(t *testing.T, o string) int {
+	t.Helper()
+	n := 0
+	for _, l := range strings.Split(strings.TrimSpace(o), "\n") {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(l), &m); err != nil {
+			t.Fatalf("bad line %q", l)
+		}
+		if m["type"] == "clean" && m["result"] == "kept" && m["why"] == "cancelled" {
+			n++
+		}
+	}
+	return n
+}
+
+func lastLine(t *testing.T, o string) map[string]any {
+	t.Helper()
+	ls := strings.Split(strings.TrimSpace(o), "\n")
+	var m map[string]any
+	if err := json.Unmarshal([]byte(ls[len(ls)-1]), &m); err != nil {
+		t.Fatalf("bad line %q", ls[len(ls)-1])
+	}
+	return m
+}
+
+func TestCleanStdinCancelClosedBeforeRun(t *testing.T) {
+	f := fakeProfile(t)
+	bin := useFakeBin(t)
+	list := twoItemList(t, f)
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pr.Close()
+	pw.Close()
+	var o slowFirstWrite
+	var er bytes.Buffer
+	code := run(context.Background(), []string{"clean", "--from", list, "--review", "--json", "--stdin-cancel"}, pr, &o, &er, f)
+	if code != 3 || len(bin.Moved()) != 0 {
+		t.Fatalf("code %d moved %v %s %s", code, bin.Moved(), o.String(), er.String())
+	}
+	if d := lastLine(t, o.String()); d["type"] != "done" || d["stopped"] != true || d["kept"] != float64(2) {
+		t.Fatalf("last line %v", d)
+	}
+	// Each item of the file gets a line.
+	if n := cancelledLines(t, o.String()); n != 2 {
+		t.Fatalf("%d cancelled lines: %s", n, o.String())
+	}
+}
+
+func TestCleanStdinCancelClosesDuringRun(t *testing.T) {
+	f := fakeProfile(t)
+	inner := useFakeBin(t)
+	list := twoItemList(t, f)
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pr.Close()
+	old := newBin
+	// After the first move, the host closes the pipe. The wait gives the reader the time to cancel the run before
+	// the next item. The item in work has finished at that time.
+	newBin = func(env.Env) recycle.Bin {
+		return moveThenClose{inner, func() { pw.Close(); time.Sleep(300 * time.Millisecond) }}
+	}
+	t.Cleanup(func() { newBin = old })
+	var o, er bytes.Buffer
+	code := run(context.Background(), []string{"clean", "--from", list, "--review", "--json", "--stdin-cancel"}, pr, &o, &er, f)
+	if code != 3 || len(inner.Moved()) != 1 {
+		t.Fatalf("code %d moved %v %s %s", code, inner.Moved(), o.String(), er.String())
+	}
+	if d := lastLine(t, o.String()); d["type"] != "done" || d["stopped"] != true || d["cleaned"] != float64(1) {
+		t.Fatalf("last line %v", d)
+	}
+	if n := cancelledLines(t, o.String()); n != 1 {
+		t.Fatalf("%d cancelled lines: %s", n, o.String())
+	}
+}
+
+func TestCleanStdinCancelOpenPipeEndsNormally(t *testing.T) {
+	f := fakeProfile(t)
+	bin := useFakeBin(t)
+	list := twoItemList(t, f)
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The pipe stays open to the end of the test, so the read in the reader goroutine never returns.
+	defer pr.Close()
+	defer pw.Close()
+	res := make(chan int, 1)
+	var o, er bytes.Buffer
+	go func() {
+		res <- run(context.Background(), []string{"clean", "--from", list, "--review", "--json", "--stdin-cancel"}, pr, &o, &er, f)
+	}()
+	select {
+	case code := <-res:
+		if code != 0 || len(bin.Moved()) != 2 {
+			t.Fatalf("code %d moved %v %s %s", code, bin.Moved(), o.String(), er.String())
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("run did not return")
+	}
+}
+
+func TestCleanWithoutStdinCancelDoesNotReadStdin(t *testing.T) {
+	f := fakeProfile(t)
+	useFakeBin(t)
+	list := twoItemList(t, f)
+	var o, er bytes.Buffer
+	// noStdin fails the test at the first Read. Give the run time to read if it would.
+	code := run(context.Background(), []string{"clean", "--from", list, "--review", "--dry-run"}, noStdin{t}, &o, &er, f)
+	time.Sleep(50 * time.Millisecond)
+	if code != 0 {
+		t.Fatalf("code %d %s %s", code, o.String(), er.String())
+	}
+	// The option is refused for other commands.
+	if code, _, _ := runCmd(t, f, "scan", "--stdin-cancel"); code != 1 {
+		t.Fatalf("scan: code %d", code)
+	}
+}
+
+func TestCleanStdinCancelDryRun(t *testing.T) {
+	f := fakeProfile(t)
+	useFakeBin(t)
+	list := twoItemList(t, f)
+	var o slowFirstWrite
+	var er bytes.Buffer
+	code := run(context.Background(), []string{"clean", "--from", list, "--review", "--dry-run", "--json", "--stdin-cancel"}, strings.NewReader(""), &o, &er, f)
+	if d := lastLine(t, o.String()); code != 3 || d["type"] != "done" || d["stopped"] != true || d["dry_run"] != true {
+		t.Fatalf("code %d %s %s", code, o.String(), er.String())
 	}
 }

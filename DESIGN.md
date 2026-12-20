@@ -489,6 +489,16 @@ version 1):
   ```
 - Exit codes of clean: `0` all items moved (or would move), `1` wrong usage or a bad file (nothing moved), `2`
   success but some items were kept, `3` failure (an `error` line, a cancel, or the output cannot be written).
+- A cancel (Ctrl+C, or the end of standard input with `--stdin-cancel`): the item in work is completed with all
+  its checks. Each item that remains gets a `kept` line with `why` `cancelled` (with the values of the file and
+  `size` 0). Then the `done` line with `stopped: true`, and exit code 3.
+- `--stdin-cancel` is for a program that starts Ravager with pipes and has no console for Ctrl+C (Conqueror).
+  `clean` reads standard input and ignores the bytes. The end of standard input, or a read error, cancels the
+  run as Ctrl+C does. Without the option, Ravager does not read standard input. A run that ends normally does not
+  wait for standard input.
+- `bin_path` on Windows has the form `<volume root>\$Recycle.Bin\<SID>\$R<name>`, with no `\\?\` prefix (the
+  output removes it from each path). The volume root is a drive (`C:\`), or the folder of a volume that is
+  mounted in a folder. When Windows does not tell the path, the line has no `bin_path`.
 
 `unfold <folder> --json` writes a `hello` line, one `part` line for each part of the manifest (in the order of
 the work, which is the opposite order of the fold), and a `done` line:
@@ -542,6 +552,11 @@ Commands:
   one path on each line.
 - Exit codes of `feedback`: `0` done, `1` wrong usage (also `forget` of a path that is not on the list: nothing is
   written), `3` the file cannot be read or written (for example it is a link or a folder).
+- The variable `RAVAGER_DATA_DIR` replaces the data folder (`feedback.jsonl` and `rules.d`) on each system when
+  its value is an absolute path. Conqueror sets it in portable mode and in its test runs. A value that is not
+  absolute stops each command except `unfold` with exit code 1 (with `--json`, an `error` line with `why`
+  `bad_data_dir`): Ravager never uses the default folder instead. An empty value means that it is not set. The
+  folder stays Protected (`own_data`), and all checks of the feedback file stay.
 - `scan`, `explain` and `clean` read `feedback.jsonl`. `scan` and `explain` warn on `stderr` when they cannot read it.
   `clean` stops with exit code `3` before it moves anything, because the file can hold an exclusion.
 
@@ -711,8 +726,10 @@ not documented, and Explorer may not be able to restore or remove such an item);
 Ravager in the place of the bin (the decision of version 1 is: always the Recycle Bin); (c) a move of each deep
 part to a short temporary path, then to the bin (the bin would have many items with wrong original paths).
 
-In Conqueror, the host does the removal through its own transfer engine, and uses `explain` for the checks of
-steps 1 to 4.
+In Conqueror (step 8), Ravager does the move: Conqueror starts `ravager clean --from <file> --json
+--stdin-cancel` as a child process with pipes. Conqueror makes its Undo record from `bin_path`, and runs
+`ravager unfold <folder>` after the Undo of an item that has `folded`. Conqueror never kills a clean during a
+move: to stop the run, it closes the standard input of Ravager (section 7).
 
 ## 9. The hybrid ranker
 

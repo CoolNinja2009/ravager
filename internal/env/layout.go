@@ -1,6 +1,7 @@
 package env
 
 import (
+	"fmt"
 	"strings"
 )
 
@@ -181,6 +182,23 @@ func (b *layoutBuilder) absVar(name, def string) string {
 	return def
 }
 
+// DataDirVar is the variable that replaces the data folder of Ravager (feedback.jsonl and rules.d).
+const DataDirVar = "RAVAGER_DATA_DIR"
+
+// dataDir gives the data folder: the value of RAVAGER_DATA_DIR when it is an absolute path (cleaned), else the
+// default. A value that is not absolute is an error for the commands (CheckDataDirVar), not a fall back.
+func (b *layoutBuilder) dataDir(def string) string { return b.absVar(DataDirVar, def) }
+
+// CheckDataDirVar gives an error when RAVAGER_DATA_DIR is set but is not an absolute path for the path style of
+// the system of the environment. An empty value means that the variable is not set.
+func CheckDataDirVar(e Env) error {
+	v := e.Getenv(DataDirVar)
+	if v == "" || StyleOf(e.OS()).IsAbs(v) {
+		return nil
+	}
+	return fmt.Errorf("%s is %q. It must be an absolute path. Ravager does not use the default data folder instead", DataDirVar, v)
+}
+
 // dirVar gives a variable that names a base folder (a cache, config, data, state or temporary folder). The value
 // is not valid when it is relative, when it is the root, when it is the home folder, or when it holds the home
 // folder. The orphan detector reads the direct sub folders of these folders, so it must never read the sub
@@ -233,7 +251,7 @@ func windowsLayout(in Inputs) Layout {
 		}
 		f[k] = v
 	}
-	f[DataDir] = join(f[LocalAppData], "Ravager")
+	f[DataDir] = b.dataDir(join(f[LocalAppData], "Ravager"))
 
 	b.add(SetRoots, f[Home], f[AppData], f[LocalAppData], f[ProgramData], f[Downloads], f[LocalLow])
 	b.add(SetSystem, f[SystemRoot], f[ProgramFiles], f[ProgramFilesX86])
@@ -264,7 +282,7 @@ func darwinLayout(in Inputs) Layout {
 	f[Config] = b.under(lib, "Preferences")
 	f[Data] = b.under(lib, "Application Support")
 	f[Temp] = b.dirVar("TMPDIR", b.sys("/tmp"), home)
-	f[DataDir] = b.under(f[Data], "Ravager")
+	f[DataDir] = b.dataDir(b.under(f[Data], "Ravager"))
 
 	b.add(SetRoots, home, lib, f[Cache], f[Data], f[Config], b.under(lib, "Logs"), b.under(lib, "Developer"),
 		b.under(lib, "Containers"), b.under(lib, "Group Containers"), b.under(lib, "Saved Application State"),
@@ -323,7 +341,7 @@ func linuxLayout(in Inputs) Layout {
 	f[Data] = b.dirVar("XDG_DATA_HOME", b.under(home, ".local/share"), home)
 	f[State] = b.dirVar("XDG_STATE_HOME", b.under(home, ".local/state"), home)
 	f[Temp] = b.dirVar("TMPDIR", b.sys("/tmp"), home)
-	f[DataDir] = b.under(f[Data], "ravager")
+	f[DataDir] = b.dataDir(b.under(f[Data], "ravager"))
 
 	dirs := ParseUserDirs(in.UserDirs, home)
 	f[Desktop] = dirs["XDG_DESKTOP_DIR"]

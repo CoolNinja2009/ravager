@@ -41,7 +41,7 @@ in the review group.
 Exit codes: 0 success, 1 wrong usage, 2 success but some folders were not read, 3 failure.
 `
 
-const cleanHelpWindows = `Usage: ravager clean --from <file> [--dry-run] [--review] [--json]
+const cleanHelpWindows = `Usage: ravager clean --from <file> [--dry-run] [--review] [--json] [--stdin-cancel]
 
 Move the items of a file to the Recycle Bin. Ravager never deletes permanently.
 
@@ -67,8 +67,16 @@ Options:
   --dry-run          Do all the checks, but move nothing. Nothing on the disk changes.
   --review           Also move items of the group review. Without it, only safe items move.
   --json             Write one JSON object on each line (format version 1).
+  --stdin-cancel     Ravager stops the run as for Ctrl+C when standard input closes (or cannot be read). For a
+                     program that starts Ravager with pipes. The item in work is finished first. Each
+                     item that remains is kept with the why code cancelled. Exit code 3. Valid with
+                     --dry-run too. Without this option, Ravager does not read standard input.
   --orphan-days n, --stale-days n, --stale-min-size n
                      The thresholds of the built-in detectors. Use the values of the scan.
+
+
+The variable RAVAGER_DATA_DIR sets the data folder of Ravager (feedback.jsonl and rules.d). It must be an
+absolute path. If it is not, the command stops with exit code 1. An empty value means that it is not set.
 
 Exit codes: 0 all items moved (or would move), 1 wrong usage or a bad file, 2 success but some items were
 kept, 3 failure (the run stopped).
@@ -165,7 +173,7 @@ the Trash of your desktop can restore it.
 	return strings.NewReplacer("{{bin}}", out.BinName(os), "{{put}}", put).Replace(cleanHelpUnix)
 }
 
-const cleanHelpUnix = `Usage: ravager clean --from <file> [--dry-run] [--review] [--json]
+const cleanHelpUnix = `Usage: ravager clean --from <file> [--dry-run] [--review] [--json] [--stdin-cancel]
 
 Move the items of a file to the {{bin}}. Ravager never deletes permanently.
 
@@ -187,8 +195,16 @@ Options:
   --dry-run          Do all the checks, but move nothing. Nothing on the disk changes.
   --review           Also move items of the group review. Without it, only safe items move.
   --json             Write one JSON object on each line (format version 1).
+  --stdin-cancel     Ravager stops the run as for Ctrl+C when standard input closes (or cannot be read). For a
+                     program that starts Ravager with pipes. The item in work is finished first. Each
+                     item that remains is kept with the why code cancelled. Exit code 3. Valid with
+                     --dry-run too. Without this option, Ravager does not read standard input.
   --orphan-days n, --stale-days n, --stale-min-size n
                      The thresholds of the built-in detectors. Use the values of the scan.
+
+
+The variable RAVAGER_DATA_DIR sets the data folder of Ravager (feedback.jsonl and rules.d). It must be an
+absolute path. If it is not, the command stops with exit code 1. An empty value means that it is not set.
 
 Exit codes: 0 all items moved (or would move), 1 wrong usage or a bad file, 2 success but some items were
 kept, 3 failure (the run stopped).
@@ -246,6 +262,9 @@ score, the Protected check or the rules, and it never moves a file to the {{bin}
 
 For keep, clean and keep-always, Ravager also writes the rule, the app, the category and the group of the item
 when the path is a candidate or a rule names it.
+
+The variable RAVAGER_DATA_DIR sets the data folder. It must be an absolute path. If it is not, the command stops
+with exit code 1. An empty value means that it is not set.
 
 Options:
   --json             Write one JSON object on the line: {"v":1,"type":"feedback",...}, or for list one

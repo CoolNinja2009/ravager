@@ -160,3 +160,31 @@ func TestReviewOnly(t *testing.T) {
 		t.Errorf("the folder itself must be offered as review: %+v", r)
 	}
 }
+
+// TestOwnDataFolderFollowsVariable: the folder that RAVAGER_DATA_DIR names is Protected as own_data, for each
+// system. The default folder is no more the own data folder then.
+func TestOwnDataFolderFollowsVariable(t *testing.T) {
+	for _, c := range []struct {
+		os   env.OS
+		root string
+		dir  string
+		sep  string
+	}{
+		{env.Windows, `C:\fx`, `C:\fx\ovr\Rav`, `\`},
+		{env.Darwin, "/fx", "/fx/ovr/rav", "/"},
+		{env.Linux, "/fx", "/fx/ovr/rav", "/"},
+	} {
+		f := env.NewFakeOS(c.os, c.root)
+		def := f.Folder(env.DataDir)
+		f.SetVar(env.DataDirVar, c.dir)
+		g := New(f)
+		for _, p := range []string{c.dir, c.dir + c.sep + "rules.d", c.dir + c.sep + "feedback.jsonl"} {
+			if r := g.Check(p, FromRule, Content{}); r.Why != WhyOwnData || !r.Protected {
+				t.Errorf("%s %s: %+v", c.os, p, r)
+			}
+		}
+		if r := g.Check(def+c.sep+"rules.d", FromRule, Content{}); r.Why == WhyOwnData {
+			t.Errorf("%s: the default folder is still own data", c.os)
+		}
+	}
+}

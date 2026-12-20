@@ -81,7 +81,8 @@ in `internal/engine/models.go`, the skip list of the network in `internal/detect
 The feedback of the user (`DESIGN.md` section 9.5) is in `internal/feedback` (the file `feedback.jsonl`, the
 counts, the exclusion list, the only `O_APPEND`), the exclusion check in `internal/engine/feedback.go` (called at
 the start of `run.evaluate`), the counts for the ranker in `internal/engine/models.go` (`feedbackCounts`), and
-the command in `cmd/ravager/feedback.go`. The 8 feedback inputs of the trees are the last ones of
+the command in `cmd/ravager/feedback.go`. The variable `RAVAGER_DATA_DIR` (`env.DataDirVar`, `layout.go`) replaces
+the data folder; a test sets it with `Fake.SetVar`. `clean --stdin-cancel` (for Conqueror) is in `cmdClean`. The 8 feedback inputs of the trees are the last ones of
 `rank.FeatureNames`; the safe model always gets them as 0. Tests of feedback set a fake `DataDir`: never write to
 the real data folder of the owner. Never put `train/data/` in git: it has
 the folder names of the owner. The tests that do not set `Engine.Ranker` use the fixed table ("models":"none");

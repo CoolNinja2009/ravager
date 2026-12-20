@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,8 +19,16 @@ import (
 func runCmd(t *testing.T, e env.Env, args ...string) (int, string, string) {
 	t.Helper()
 	var o, er bytes.Buffer
-	code := run(context.Background(), args, &o, &er, e)
+	code := run(context.Background(), args, noStdin{t}, &o, &er, e)
 	return code, o.String(), er.String()
+}
+
+// noStdin is a standard input that fails the test when a command reads it.
+type noStdin struct{ t *testing.T }
+
+func (n noStdin) Read([]byte) (int, error) {
+	n.t.Error("the command read standard input")
+	return 0, io.EOF
 }
 
 // fakeProfile makes the fake profile of the host in a temporary folder. The links in the path are resolved,

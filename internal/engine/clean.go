@@ -160,8 +160,13 @@ func (e *Engine) Clean(ctx context.Context, items []CleanItem, m *recycle.Mover,
 	}
 	for i, it := range list {
 		if ctx.Err() != nil {
+			// A cancel (Ctrl+C, or the end of standard input with --stdin-cancel): each item that remains is kept
+			// with the values of the file, so each item of the file gets one line.
 			sum.Stopped = true
-			break
+			sum.Kept++
+			sink.CleanItem(out.CleanLine{ID: it.ID, Path: filepath.Clean(env.Short(it.Path)), Kind: it.Kind,
+				Group: it.Group, Rule: it.Rule, Result: out.ResultKept, Why: WhyCancelled, BlockedBy: []string{}})
+			continue
 		}
 		inside := false
 		for k, other := range list {

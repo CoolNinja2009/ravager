@@ -242,3 +242,44 @@ func TestFeedbackCaseOfExclusion(t *testing.T) {
 		t.Errorf("the case changed the exclusion: %s", o)
 	}
 }
+
+// TestFeedbackDataDirVariable: RAVAGER_DATA_DIR replaces the data folder. A value that is not absolute stops
+// the command with exit code 1, and nothing is written (not in the default folder either).
+func TestFeedbackDataDirVariable(t *testing.T) {
+	f := fakeProfile(t)
+	dir := safeFolder(t, f)
+	def := f.Folder(env.DataDir)
+	over := filepath.Join(t.TempDir(), "elsewhere")
+	f.SetVar(env.DataDirVar, over)
+	if code, _, er := runCmd(t, f, "feedback", "keep", dir); code != 0 {
+		t.Fatalf("code %d %s", code, er)
+	}
+	if _, err := os.Stat(filepath.Join(over, feedback.FileName)); err != nil {
+		t.Fatalf("the file is not in the new folder: %v", err)
+	}
+	if _, err := os.Stat(def); !os.IsNotExist(err) {
+		t.Fatalf("the default folder was used: %v", err)
+	}
+	// A relative value: exit code 1, an error line with --json, no write.
+	f.SetVar(env.DataDirVar, "relative/data")
+	for _, a := range [][]string{{"feedback", "keep", dir}, {"feedback", "list"}, {"scan"}, {"explain", dir}, {"rules"}, {"version"},
+		{"clean", "--from", "x"}} {
+		code, o, er := runCmd(t, f, a...)
+		if code != 1 || !strings.Contains(er, env.DataDirVar) {
+			t.Errorf("%v: code %d %s", a, code, er)
+		}
+		if o != "" {
+			t.Errorf("%v: output %q", a, o)
+		}
+	}
+	code, o, _ := runCmd(t, f, "feedback", "keep", dir, "--json")
+	if code != 1 || !strings.Contains(o, `"type":"error"`) || !strings.Contains(o, "bad_data_dir") {
+		t.Errorf("json: %d %s", code, o)
+	}
+	if _, err := os.Stat(def); !os.IsNotExist(err) {
+		t.Fatalf("a relative value wrote to the default folder: %v", err)
+	}
+	if got := feedbackLines(t, f); len(got) != 0 {
+		t.Fatalf("lines in the default folder: %+v", got)
+	}
+}

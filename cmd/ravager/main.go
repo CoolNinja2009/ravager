@@ -35,7 +35,7 @@ const (
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr, env.NewReal())
+	code := run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr, env.NewReal())
 	stop()
 	os.Exit(code)
 }
@@ -48,7 +48,7 @@ Usage:
   ravager explain <path> [--json] [--orphan-days n] [--stale-days n] [--stale-min-size n]
   ravager rules [--json]
   ravager version [--json]
-  ravager clean --from <file> [--dry-run] [--review] [--json]
+  ravager clean --from <file> [--dry-run] [--review] [--json] [--stdin-cancel]
                [--orphan-days n] [--stale-days n] [--stale-min-size n]
   ravager unfold <folder> [--json]
   ravager feedback <keep|clean|keep-always|forget> <path> [--json]
@@ -62,7 +62,8 @@ Run "ravager <command> --help" for the details of a command.
 var newBin = realBin
 
 // run runs one command and returns the exit code.
-func run(ctx context.Context, args []string, stdout, stderr io.Writer, e env.Env) int {
+// Only clean with --stdin-cancel reads stdin.
+func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, e env.Env) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return exitUsage
@@ -101,6 +102,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, e env.Env
 		fmt.Fprintf(stderr, "ravager %s: %v\n", cmd, err)
 		return exitUsage
 	}
+	if cmd != "unfold" {
+		// Each other command can read or write the data folder.
+		if err := env.CheckDataDirVar(e); err != nil {
+			fmt.Fprintf(stderr, "ravager %s: %v\n", cmd, err)
+			if a.json {
+				out.NewJSON(stdout, nil).CleanError(out.CleanError{Why: "bad_data_dir", Error: err.Error()})
+			}
+			return exitUsage
+		}
+	}
 	pack, err := loadPack(e, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "ravager: %v\n", err)
@@ -114,7 +125,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, e env.Env
 	case "explain":
 		return cmdExplain(ctx, a, e, pack, stdout, stderr)
 	case "clean":
-		return cmdClean(ctx, a, e, pack, stdout, stderr)
+		return cmdClean(ctx, a, e, pack, stdin, stdout, stderr)
 	case "unfold":
 		return cmdUnfold(a, e, pack, stdout, stderr)
 	case "feedback":
@@ -165,18 +176,19 @@ func loadPack(e env.Env, stderr io.Writer) (*rules.Pack, error) {
 }
 
 type args struct {
-	json       bool
-	help       bool
-	categories map[string]bool
-	minSize    int64
-	allDrives  bool
-	limits     detect.Thresholds
-	paths      []string
-	from       string // clean: the file
-	out        string // scan: the file for the JSON lines
-	dryRun     bool   // clean
-	review     bool   // clean
-	scanOnly   bool   // an option of scan only was given (category, min-size, all-drives)
+	json        bool
+	help        bool
+	categories  map[string]bool
+	minSize     int64
+	allDrives   bool
+	limits      detect.Thresholds
+	paths       []string
+	from        string // clean: the file
+	out         string // scan: the file for the JSON lines
+	dryRun      bool   // clean
+	review      bool   // clean
+	stdinCancel bool   // clean: cancel the run when standard input closes
+	scanOnly    bool   // an option of scan only was given (category, min-size, all-drives)
 }
 
 // checkFor refuses the options that the command does not take.
@@ -184,8 +196,8 @@ func (a args) checkFor(cmd string) error {
 	if cmd != "scan" && a.out != "" {
 		return fmt.Errorf("--out is an option of scan")
 	}
-	if cmd != "clean" && (a.from != "" || a.dryRun || a.review) {
-		return fmt.Errorf("--from, --dry-run and --review are options of clean")
+	if cmd != "clean" && (a.from != "" || a.dryRun || a.review || a.stdinCancel) {
+		return fmt.Errorf("--from, --dry-run, --review and --stdin-cancel are options of clean")
 	}
 	if cmd == "feedback" && (a.scanOnly || a.limits != (detect.Thresholds{})) {
 		return fmt.Errorf("feedback takes only an action, a path and --json")
@@ -241,6 +253,8 @@ func parseArgs(in []string) (args, error) {
 			a.dryRun = true
 		case "review":
 			a.review = true
+		case "stdin-cancel":
+			a.stdinCancel = true
 		case "out":
 			v, err := need()
 			if err != nil {
@@ -507,7 +521,7 @@ func cmdScan(ctx context.Context, a args, e env.Env, p *rules.Pack, stdout, stde
 	return exitOK
 }
 
-func cmdClean(ctx context.Context, a args, e env.Env, p *rules.Pack, stdout, stderr io.Writer) int {
+func cmdClean(ctx context.Context, a args, e env.Env, p *rules.Pack, stdin io.Reader, stdout, stderr io.Writer) int {
 	f, err := os.Open(a.from)
 	if err != nil {
 		fmt.Fprintf(stderr, "ravager clean: %v\n", err)
@@ -521,6 +535,14 @@ func cmdClean(ctx context.Context, a args, e env.Env, p *rules.Pack, stdout, std
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if a.stdinCancel {
+		// The end of standard input (or a read error) cancels the same context as Ctrl+C. The goroutine can stay
+		// blocked in Read after the run ends: nothing waits for it.
+		go func() {
+			io.Copy(io.Discard, stdin)
+			cancel()
+		}()
+	}
 	var sink out.CleanSink
 	var j *out.JSON
 	if a.json {

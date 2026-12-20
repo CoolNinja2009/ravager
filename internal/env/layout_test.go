@@ -405,3 +405,62 @@ func contains(list []string, s string) bool {
 	}
 	return false
 }
+
+// dataDirCases are the systems with an absolute value, a relative value and a default of RAVAGER_DATA_DIR.
+var dataDirCases = []struct {
+	os       OS
+	root     string
+	abs      string
+	wantAbs  string
+	relative string
+}{
+	{Windows, `C:\fx`, `D:\Data\..\Rav\`, `D:\Rav`, `rav\data`},
+	{Darwin, "/fx", "/ovr/data/../rav/", "/ovr/rav", "rav/data"},
+	{Linux, "/fx", "/ovr/data/../rav/", "/ovr/rav", "rav/data"},
+}
+
+func TestDataDirVar(t *testing.T) {
+	for _, c := range dataDirCases {
+		t.Run(string(c.os), func(t *testing.T) {
+			f := NewFakeOS(c.os, c.root)
+			def := f.Folder(DataDir)
+			if def == "" {
+				t.Fatal("no default data folder")
+			}
+			if err := CheckDataDirVar(f); err != nil {
+				t.Fatalf("not set: %v", err)
+			}
+			// An absolute value replaces the folder, and the layout cleans it.
+			f.SetVar(DataDirVar, c.abs)
+			if got := f.Folder(DataDir); got != c.wantAbs {
+				t.Errorf("absolute: %q, want %q", got, c.wantAbs)
+			}
+			if err := CheckDataDirVar(f); err != nil {
+				t.Errorf("absolute: %v", err)
+			}
+			// A relative value is an error. The folder stays the default: there is no fall back to use.
+			f.SetVar(DataDirVar, c.relative)
+			if err := CheckDataDirVar(f); err == nil || !strings.Contains(err.Error(), DataDirVar) {
+				t.Errorf("relative: %v", err)
+			}
+			if got := f.Folder(DataDir); got != def {
+				t.Errorf("relative: %q, want the default %q", got, def)
+			}
+			// An empty value is not set.
+			f.SetVar(DataDirVar, "")
+			if err := CheckDataDirVar(f); err != nil || f.Folder(DataDir) != def {
+				t.Errorf("empty: %v %q", err, f.Folder(DataDir))
+			}
+			// LayoutFor gives the same result as the fake.
+			l := LayoutFor(c.os, Inputs{Getenv: func(n string) string {
+				if n == DataDirVar {
+					return c.abs
+				}
+				return ""
+			}})
+			if got := l.Folder(DataDir); got != c.wantAbs {
+				t.Errorf("LayoutFor: %q, want %q", got, c.wantAbs)
+			}
+		})
+	}
+}

@@ -66,7 +66,9 @@ app, category and parent folder, and the trees use the counts: more `clean` deci
 that holds it, is never a candidate (`excluded`, `contains_excluded`), also for `clean`. `ravager feedback forget
 <path>` removes the path from the list, and `ravager feedback list` shows the list. The data folder is
 `%LOCALAPPDATA%\Ravager` on Windows, `~/Library/Application Support/Ravager` on macOS and
-`$XDG_DATA_HOME/ravager` (`~/.local/share/ravager`) on Linux. No data leaves the PC. `clean` writes no feedback.
+`$XDG_DATA_HOME/ravager` (`~/.local/share/ravager`) on Linux. The variable `RAVAGER_DATA_DIR` sets another data
+folder: it must be an absolute path, else the command stops with exit code 1. No data leaves the PC. `clean`
+writes no feedback.
 
 Clean: `clean --from <file>` moves the items of a file (the output of `scan --json`, or lines with `id` and
 `path`) to the bin of the system. Only `safe` items move; `--review` also moves `review` items. Immediately before
@@ -74,6 +76,8 @@ each move, clean checks the item again (the Protected check, the rule and the gr
 links, mount points) and checks the bin of the volume. An item that fails a check stays, and its line tells why.
 After each move, clean checks that the bin has the item, and stops at once if it does not. `--dry-run` does all
 the checks and moves nothing. The line of a moved item has `bin_path` when the bin tells the path of the item.
+Ctrl+C stops the run after the item in work; each item that remains gets a line with `cancelled`. A program that
+starts Ravager with pipes gives `--stdin-cancel`: then Ravager stops the same way when its standard input closes.
 
 - **Windows.** The checks of the bin: a fixed drive, the bin is on, the item fits. An item that does not fit in
   the free part of the bin is kept (`bin_full`), and an item that is larger than the bin is kept

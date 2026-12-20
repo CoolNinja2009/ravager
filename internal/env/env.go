@@ -202,6 +202,16 @@ func NewFakeOS(system OS, root string) *Fake {
 	return f
 }
 
+// SetVar sets a fake variable. The data folder follows RAVAGER_DATA_DIR as the layout tells (the layout of a
+// fake is made before a test can set a variable).
+func (f *Fake) SetVar(name, value string) {
+	f.Vars[strings.ToUpper(name)] = value
+	if strings.EqualFold(name, DataDirVar) {
+		l := LayoutFor(f.System, Inputs{Getenv: f.Getenv, UserDirs: f.UserDirs})
+		f.SetFolder(DataDir, l.Folder(DataDir))
+	}
+}
+
 // SetFolder changes a known folder. The old path in each set and each rule variable changes to the new path
 // too. An empty path removes the folder from the sets.
 func (f *Fake) SetFolder(k Known, p string) {
