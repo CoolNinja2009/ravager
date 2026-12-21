@@ -228,3 +228,136 @@ rules:
     source:
       darwin: https://developer.android.com/studio/command-line/variables
     note: The virtual devices of the Android emulator, with their disk images. Nothing makes the state of a device again. Check each device first. An emulator image is a large download, and the folder can hold the data of the emulator (level extreme).
+  - id: vivaldi-cache
+    app: Vivaldi
+    category: appcache
+    group: review
+    regenerable: true
+    paths:
+      windows:
+        - '%LOCALAPPDATA%\Vivaldi\User Data\*\Cache'
+    proof: [Cache_Data]
+    running:
+      windows: [vivaldi.exe]
+    source:
+      windows: https://chromium.googlesource.com/chromium/src/+/main/docs/user_data_dir.md
+    note: The browser makes the cache again. Pages load slower for a short time. Close the browser first.
+  - id: vivaldi-code-gpu-cache
+    app: Vivaldi
+    category: appcache
+    group: review
+    regenerable: true
+    paths:
+      windows:
+        - '%LOCALAPPDATA%\Vivaldi\User Data\*\Code Cache'
+        - '%LOCALAPPDATA%\Vivaldi\User Data\*\GPUCache'
+    proof: [js, wasm, data_1, index]
+    running:
+      windows: [vivaldi.exe]
+    source:
+      windows: https://chromium.googlesource.com/chromium/src/+/main/docs/user_data_dir.md
+    note: The browser makes the cache again. Pages load slower for a short time. Close the browser first.
+  - id: opera-cache
+    app: Opera
+    category: appcache
+    group: review
+    regenerable: true
+    paths:
+      windows:
+        - '%LOCALAPPDATA%\Opera Software\*\Cache'
+    proof: [Cache_Data]
+    running:
+      windows: [opera.exe]
+    source:
+      windows: https://chromium.googlesource.com/chromium/src/+/main/docs/user_data_dir.md
+    note: The browser makes the cache again. Pages load slower for a short time. Close the browser first. Opera and Opera GX use the Chromium format.
+  - id: opera-code-gpu-cache
+    app: Opera
+    category: appcache
+    group: review
+    regenerable: true
+    paths:
+      windows:
+        - '%LOCALAPPDATA%\Opera Software\*\Code Cache'
+        - '%APPDATA%\Opera Software\*\Code Cache'
+        - '%LOCALAPPDATA%\Opera Software\*\GPUCache'
+        - '%APPDATA%\Opera Software\*\GPUCache'
+    proof: [js, wasm, data_1, index]
+    running:
+      windows: [opera.exe]
+    source:
+      windows: https://chromium.googlesource.com/chromium/src/+/main/docs/user_data_dir.md
+    note: The browser makes the cache again. Pages load slower for a short time. Close the browser first.
+  - id: chromium-service-worker-cache
+    app: Chromium browser
+    category: appcache
+    group: review
+    level: mid
+    regenerable: false
+    paths:
+      windows:
+        - '%LOCALAPPDATA%\Google\Chrome\User Data\*\Service Worker\CacheStorage'
+        - '%LOCALAPPDATA%\Microsoft\Edge\User Data\*\Service Worker\CacheStorage'
+        - '%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\*\Service Worker\CacheStorage'
+        - '%LOCALAPPDATA%\Vivaldi\User Data\*\Service Worker\CacheStorage'
+    running:
+      windows: [chrome.exe, msedge.exe, brave.exe, vivaldi.exe]
+    source:
+      windows: https://chromium.googlesource.com/chromium/src/+/main/docs/user_data_dir.md
+    note: Web sites store files here for offline use. A site gets them again when it loads, but an offline web app can stop until then. Close the browser first. The data can be offline data of a web app (level mid).
+  - id: firefox-cache2
+    app: Firefox
+    category: appcache
+    group: review
+    regenerable: true
+    paths:
+      windows:
+        - '%LOCALAPPDATA%\Mozilla\Firefox\Profiles\*\cache2'
+    proof: [entries]
+    running:
+      windows: [firefox.exe]
+    source:
+      windows: https://support.mozilla.org/en-US/kb/profiles-where-firefox-stores-user-data
+    note: Firefox makes the cache again. Pages load slower for a short time. Close the browser first. The profile folder in AppData\Roaming has the settings and is never named.
+  - id: jetbrains-ide-caches
+    app: JetBrains
+    category: appcache
+    group: review
+    level: mid
+    regenerable: true
+    paths:
+      windows:
+        - '%LOCALAPPDATA%\JetBrains\*\caches'
+        - '%LOCALAPPDATA%\JetBrains\*\index'
+        - '%LOCALAPPDATA%\Google\AndroidStudio*\caches'
+        - '%LOCALAPPDATA%\Google\AndroidStudio*\index'
+    running:
+      windows: [idea64.exe, pycharm64.exe, webstorm64.exe, clion64.exe, goland64.exe, rider64.exe, rubymine64.exe, phpstorm64.exe, datagrip64.exe, studio64.exe, rustrover64.exe]
+    source:
+      windows: https://www.jetbrains.com/help/idea/directories-used-by-the-ide-to-store-settings-caches-plugins-and-logs.html
+    note: The IDE makes the caches and the index again. The IDE builds the index again, which takes minutes (level mid). Close the IDE first.
+  - id: windows-thumbnail-cache
+    app: Windows
+    category: appcache
+    group: review
+    regenerable: true
+    paths:
+      windows:
+        - '%LOCALAPPDATA%\Microsoft\Windows\Explorer'
+    proof: ['thumbcache_*.db']
+    running:
+      windows: [explorer.exe]
+    source:
+      windows: https://learn.microsoft.com/en-us/windows/win32/api/thumbcache/nn-thumbcache-ithumbnailcache
+    note: Windows makes the thumbnails and the icons again when Explorer needs them. Explorer keeps these files open, so the item is always blocked while Explorer runs, and it is review.
+  - id: wininet-cache
+    app: Windows
+    category: appcache
+    group: review
+    regenerable: true
+    paths:
+      windows:
+        - '%LOCALAPPDATA%\Microsoft\Windows\INetCache'
+    source:
+      windows: https://learn.microsoft.com/en-us/windows/win32/wininet/caching
+    note: The cache of web content of Windows and of apps that use WinINet. The apps get the files again. Some apps keep temporary files here while they run.

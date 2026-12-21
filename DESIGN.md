@@ -328,9 +328,9 @@ projects:
   shader and appcache `surface`; pkgcache and leftover `mid`; build `deep`; ai, orphan and stale `extreme`;
   everything else (unknown) `all`. The pack sets `level:` where the default is wrong, and the note says why:
   `python-env`, the package stores (`nuget-global-packages`, `go-module-cache`, `gradle-caches`,
-  `gradle-wrapper-dists`, `gradle-jdks`, `maven-repository`, `bun-cache`, `uv-cache`, `cargo-git-db`),
+  `gradle-wrapper-dists`, `gradle-jdks`, `maven-repository`, `bun-cache`, `uv-cache`, `pnpm-store`, `cargo-git-db`),
   `poetry-virtualenvs` and `android-avd` are `extreme`; compiler caches, `vcpkg-archives`, the browser downloads of
-  Playwright and Puppeteer and `unreal-zen-ddc` are `deep`; `jetbrains-system` and `flatpak-app-cache` are `mid`.
+  Playwright and Puppeteer and `unreal-zen-ddc` are `deep`; `jetbrains-system`, `jetbrains-ide-caches`, `flatpak-app-cache` and `chromium-service-worker-cache` are `mid`.
   The level never changes the group and never makes an item safe. The built-in detectors use the default of
   their category.
 - **Proof for a rule.** A rule can have `proof: [names]` (plain names, wildcards allowed, no paths). One of the names

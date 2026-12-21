@@ -98,3 +98,14 @@ rules:
     source:
       linux: https://download.nvidia.com/XFree86/Linux-x86_64/570.133.07/README/openglenvvariables.html
     note: The driver makes these files again when a program needs them. A program can be slow on its first start. The variable __GL_SHADER_DISK_CACHE_PATH can move this folder.
+  - id: nvidia-compute-cache
+    app: NVIDIA driver
+    category: shader
+    group: safe
+    regenerable: true
+    paths:
+      windows:
+        - '%APPDATA%\NVIDIA\ComputeCache'
+    source:
+      windows: https://developer.nvidia.com/blog/cuda-pro-tip-understand-fat-binaries-jit-caching/
+    note: The driver keeps the compiled CUDA code here (the JIT cache) and makes it again when a program needs it. A program can be slow on its first start.

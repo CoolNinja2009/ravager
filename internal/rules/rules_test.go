@@ -349,8 +349,8 @@ func TestPackagesOnlyInEmbeddedPackAndProofChecks(t *testing.T) {
 			n++
 		}
 	}
-	if n != 12 {
-		t.Errorf("%d rules have packages: true, want 12", n)
+	if n != 16 {
+		t.Errorf("%d rules have packages: true, want 16", n)
 	}
 }
 
@@ -388,7 +388,7 @@ func TestLinksAndRunningAppKeys(t *testing.T) {
 			}
 		}
 	}
-	if strings.Join(links, ",") != "uv-cache,bun-cache,node,python-env" {
+	if strings.Join(links, ",") != "uv-cache,bun-cache,pnpm-store,conda-pkgs,node,python-env" {
 		t.Errorf("links: %v", links)
 	}
 	if strings.Join(apps, ",") != "electron-cache,electron-code-cache,electron-gpu-cache" {

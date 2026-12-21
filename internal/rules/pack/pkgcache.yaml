@@ -71,7 +71,7 @@ rules:
   - id: nuget-global-packages
     app: NuGet
     category: pkgcache
-    group: safe
+    group: review
     level: extreme
     regenerable: true
     paths:
@@ -86,7 +86,7 @@ rules:
     source:
       windows: https://learn.microsoft.com/en-us/nuget/consume-packages/managing-the-global-packages-and-cache-folders
       unix: https://learn.microsoft.com/en-us/nuget/consume-packages/managing-the-global-packages-and-cache-folders
-    note: NuGet downloads the packages again at the next restore. Close Visual Studio first. The folder is a shared store of all packages, so it is large and slow to get again (level extreme).
+    note: NuGet downloads the packages again at the next restore. Close Visual Studio first. An offline build can stop until the packages are downloaded again. The folder is a shared store of all packages, so it is large and slow to get again (level extreme).
   - id: nuget-scratch
     app: NuGet
     category: pkgcache
@@ -524,3 +524,76 @@ rules:
     source:
       darwin: https://help.apple.com/xcode/mac/current/en.lproj/deva52afe8a4.html
     note: Xcode builds these files again from your source files. The next build is slow. Close Xcode first.
+  - id: yarn-cache
+    app: Yarn
+    category: pkgcache
+    group: safe
+    regenerable: true
+    paths:
+      windows:
+        - '%LOCALAPPDATA%\Yarn\Cache'
+        - '%LOCALAPPDATA%\Yarn\Berry\cache'
+    packages: true
+    source:
+      windows: https://classic.yarnpkg.com/en/docs/cli/cache
+    note: Yarn downloads the packages again when a project needs them. A project with Plug'n'Play can read its packages from this cache, so run yarn install again after a clean.
+  - id: pnpm-store
+    app: pnpm
+    category: pkgcache
+    group: safe
+    level: extreme
+    regenerable: true
+    paths:
+      windows:
+        - '%LOCALAPPDATA%\pnpm\store'
+    running:
+      windows: [pnpm.exe, node.exe]
+    packages: true
+    links: true
+    source:
+      windows: https://pnpm.io/cli/store
+    note: pnpm downloads the packages again at the next install. The projects keep their own hard links to the files. The folder is a shared store of all packages, so it is large and slow to get again (level extreme).
+  - id: pnpm-metadata-cache
+    app: pnpm
+    category: pkgcache
+    group: safe
+    regenerable: true
+    paths:
+      windows:
+        - '%LOCALAPPDATA%\pnpm-cache'
+    packages: true
+    source:
+      windows: https://pnpm.io/cli/store
+    note: pnpm gets the metadata of the packages again at the next install.
+  - id: conda-pkgs
+    app: Conda
+    category: pkgcache
+    group: review
+    regenerable: true
+    paths:
+      windows:
+        - '%USERPROFILE%\.conda\pkgs'
+        - '%USERPROFILE%\miniconda3\pkgs'
+        - '%USERPROFILE%\anaconda3\pkgs'
+        - '%USERPROFILE%\miniforge3\pkgs'
+    running:
+      windows: [conda.exe, python.exe]
+    packages: true
+    links: true
+    source:
+      windows: https://docs.conda.io/projects/conda/en/stable/commands/clean.html
+    note: Conda downloads the packages again when an environment needs them. Environments keep hard links to these files. An offline install can stop until the packages are downloaded again. The command conda clean --packages does the same.
+  - id: vscode-cached-vsix
+    app: Visual Studio Code
+    category: pkgcache
+    group: safe
+    regenerable: true
+    paths:
+      windows:
+        - '%APPDATA%\Code\CachedExtensionVSIXs'
+        - '%APPDATA%\Code - Insiders\CachedExtensionVSIXs'
+    running:
+      windows: [Code.exe, Code - Insiders.exe]
+    source:
+      windows: https://github.com/microsoft/vscode/blob/main/src/vs/platform/environment/common/environmentService.ts
+    note: The editor keeps the downloaded extension files here, and downloads them again when it needs them.
