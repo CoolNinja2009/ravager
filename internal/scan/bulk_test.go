@@ -44,3 +44,26 @@ func TestBulkDays(t *testing.T) {
 		}
 	}
 }
+
+func TestTrustedAccess(t *testing.T) {
+	base := time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC)
+	old := base.Add(-72 * time.Hour)
+	cases := []struct {
+		name                    string
+		access, created, change time.Time
+		counts                  bool
+	}{
+		{"a scanner reads a new copy", base.Add(2 * time.Second), base, base, false},
+		{"the change time is the arrival", base.Add(5 * time.Minute), old, base, false},
+		{"a read long after the arrival", base.Add(2 * time.Hour), old, base, true},
+		{"the access time that a copy kept", old, base, base, true},
+		{"no arrival time", base, time.Time{}, time.Time{}, true},
+		{"no access time", time.Time{}, base, base, false},
+	}
+	for _, c := range cases {
+		got := TrustedAccess(c.access, c.created, c.change)
+		if c.counts && !got.Equal(c.access) || !c.counts && !got.IsZero() {
+			t.Errorf("%s: got %v", c.name, got)
+		}
+	}
+}

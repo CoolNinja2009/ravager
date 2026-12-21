@@ -25,6 +25,10 @@ type Entry struct {
 	Access time.Time
 	// Created is the creation time (for a download: the time of the download).
 	Created time.Time
+	// Changed is the time of the last change of the file entry, with its data or its times (the change time of
+	// NTFS). It is the zero time when the reader does not give it. A copy or a change of times sets it, but a
+	// read of the file does not.
+	Changed time.Time
 	// Exact is true when the exact reader (phase 2) made the entry.
 	Exact bool
 	// Mount is true when the entry is the root of another file system (macOS and Linux). The walker does not

@@ -214,6 +214,14 @@ one time with `scan.MeasureExact`. The project search walk keeps the fast reader
   not a bulk day. When all days are bulk days, no access time counts. For an entry directly in Downloads, the tree
   of a file is the set of files directly in Downloads. A folder in Downloads uses its own tree and also ignores the
   bulk days of the top level of Downloads (a small folder cannot show a bulk day itself).
+- **Fresh files** (`scan/bulk.go`, `TrustedAccess`). A scanner of viruses or an indexer also reads a small tree
+  (one or two files) a few seconds after its files arrived, so no bulk day shows. The write time of a copy, an
+  unpacked archive or a fixture is old, and the access time is then "today". A second scan of the same folder
+  would give another `last_used` than the first scan. The arrival of a file is the later one of its creation time
+  and its change time (`Entry.Changed`: the change time of NTFS, which a read does not change; Windows only). An
+  access time from 2 seconds before the arrival to 1 hour after it does not count. An access time before the
+  arrival is the time that a copy kept, so it counts. Only file times count: the access time of a folder is never
+  used, and the scan never opens a file for reading (`FileLinks` opens it for its attributes only).
 - **Reasons.** `last_access` when an access time that counts made `last_used` newer than the write time.
   `bulk_access` when an access time was ignored that would have made `last_used` newer. When the access time
   changes nothing, the candidate has neither reason.

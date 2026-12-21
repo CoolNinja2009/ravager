@@ -95,3 +95,32 @@ func (a AccessDays) UsedAccess(bulk map[int64]bool) (used, newest time.Time) {
 	}
 	return used, newest
 }
+
+// FreshGrace is the time after the arrival of a file in which an access is not a use. A scanner of viruses or
+// an indexer reads a new or changed file (a copy, an unpacked archive, a download, a fixture) a few seconds
+// after it arrived, and sets its last access time. A person does not use the file so soon. The write time of
+// such a file can be old (a copy keeps it), so the access then gives a false "used today", and the next scan
+// gives another last_used than the first scan.
+const FreshGrace = time.Hour
+
+// FreshSlack is the small difference between two clock reads of the file system: the access time of a touch can
+// be a few ticks before the change time that the same touch set.
+const FreshSlack = 2 * time.Second
+
+// TrustedAccess gives the access time that counts as a use. The arrival of a file is the later one of its
+// creation time and its change time (a read does not change the change time). The function gives the zero time
+// (no use known) when the access time is at most FreshGrace after the arrival (or FreshSlack before it). An access
+// time before the arrival is the time that a copy kept, so it counts. Without an arrival time, it counts.
+func TrustedAccess(access, created, changed time.Time) time.Time {
+	arrived := created
+	if changed.After(arrived) {
+		arrived = changed
+	}
+	if access.IsZero() || arrived.IsZero() {
+		return access
+	}
+	if d := access.Sub(arrived); d >= -FreshSlack && d <= FreshGrace {
+		return time.Time{}
+	}
+	return access
+}

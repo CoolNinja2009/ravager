@@ -50,6 +50,7 @@ const (
 	offCreate   = 8
 	offAccess   = 16
 	offWrite    = 24
+	offChange   = 32
 	offEOF      = 40
 	offAlloc    = 48
 	offAttr     = 56
@@ -126,6 +127,7 @@ func listExact(path string) ([]Entry, error) {
 					Mod:     fileTime(binary.LittleEndian.Uint64(rec[offWrite:])),
 					Access:  fileTime(binary.LittleEndian.Uint64(rec[offAccess:])),
 					Created: fileTime(binary.LittleEndian.Uint64(rec[offCreate:])),
+					Changed: fileTime(binary.LittleEndian.Uint64(rec[offChange:])),
 					Exact:   true,
 				}
 				if id := binary.LittleEndian.Uint64(rec[offFileID:]); useIDs && id != ^uint64(0) {

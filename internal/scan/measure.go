@@ -71,10 +71,11 @@ func MeasureExact(ctx context.Context, path string, cfg Config, links bool) (Usa
 			if e.Err != nil || e.Dir || e.Reparse || e.Cloud || e.Mount {
 				continue
 			}
-			if e.Access.After(access) {
-				access = e.Access
+			ac := TrustedAccess(e.Access, e.Created, e.Changed)
+			if ac.After(access) {
+				access = ac
 			}
-			days.Add(e.Access)
+			days.Add(ac)
 			if e.Created.After(created) {
 				created = e.Created
 			}
@@ -153,7 +154,8 @@ func FileUsage(e Entry) Usage {
 	if IsSecretName(e.Name) {
 		u.Rec.Secrets = 1
 	}
-	u.Alloc, u.Access, u.Created = alloc, e.Access, e.Created
-	u.Days.Add(e.Access)
+	ac := TrustedAccess(e.Access, e.Created, e.Changed)
+	u.Alloc, u.Access, u.Created = alloc, ac, e.Created
+	u.Days.Add(ac)
 	return u
 }
