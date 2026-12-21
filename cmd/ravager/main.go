@@ -180,6 +180,7 @@ type args struct {
 	help        bool
 	categories  map[string]bool
 	minSize     int64
+	level       string // scan: the highest clean level
 	allDrives   bool
 	limits      detect.Thresholds
 	paths       []string
@@ -313,6 +314,16 @@ func parseArgs(in []string) (args, error) {
 				}
 				a.categories[c] = true
 			}
+		case "level":
+			a.scanOnly = true
+			v, err := need()
+			if err != nil {
+				return a, err
+			}
+			if rules.LevelRank(v) < 0 {
+				return a, fmt.Errorf("unknown level %q (use surface, mid, deep, extreme or all)", v)
+			}
+			a.level = v
 		case "min-size":
 			a.scanOnly = true
 			v, err := need()
@@ -376,12 +387,12 @@ func cmdRules(a args, p *rules.Pack, w io.Writer) int {
 		j := out.NewJSON(w, nil)
 		j.Line(out.RulesHead{Head: out.NewHead("rules"), Rules: p.Version, RuleCount: len(p.Rules), Detectors: len(p.Projects)})
 		for _, r := range p.Rules {
-			j.Line(out.RuleLine{Head: out.NewHead("rule"), ID: r.ID, App: r.App, Category: r.Category, Group: r.Group,
+			j.Line(out.RuleLine{Head: out.NewHead("rule"), ID: r.ID, App: r.App, Category: r.Category, Group: r.Group, Level: r.EffectiveLevel(),
 				Regenerable: r.Regenerable, Paths: nonNil(r.Paths), Running: nonNil(r.Running), MinAgeDays: r.MinAgeDays, Note: r.Note, Source: r.Source,
 				Links: r.Links, RunningApp: r.RunningApp})
 		}
 		for _, d := range p.Projects {
-			j.Line(out.DetectorLine{Head: out.NewHead("detector"), ID: d.ID, App: d.App, Category: d.Category, Group: d.Group,
+			j.Line(out.DetectorLine{Head: out.NewHead("detector"), ID: d.ID, App: d.App, Category: d.Category, Group: d.Group, Level: d.EffectiveLevel(),
 				Markers: nonNil(d.Marker), Dirs: nonNil(d.Dirs), Deep: nonNil(d.Deep), Proof: d.Proof, Under: d.Under, Note: d.Note, Source: d.Source,
 				Links: d.Links})
 		}
@@ -495,7 +506,7 @@ func cmdScan(ctx context.Context, a args, e env.Env, p *rules.Pack, stdout, stde
 		fmt.Fprintln(stderr, "ravager scan: --all-drives cannot be used with paths")
 		return exitUsage
 	}
-	opts := engine.Options{Categories: a.categories, MinSize: a.minSize, AllDrives: a.allDrives, Limits: a.limits}
+	opts := engine.Options{Categories: a.categories, MinSize: a.minSize, Level: a.level, AllDrives: a.allDrives, Limits: a.limits}
 	for _, s := range a.paths {
 		ap, err := absPath(s)
 		if err != nil {

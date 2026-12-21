@@ -74,6 +74,8 @@ type Options struct {
 	Paths      []string        // absolute paths. Empty: the known locations and the user profile.
 	Categories map[string]bool // empty: all categories
 	MinSize    int64
+	// Level keeps the items of this clean level and of the levels before it. Empty: all items.
+	Level string
 	// AllDrives makes the project search walk each fixed drive too. It is used only when Paths is empty.
 	AllDrives bool
 	// Limits are the thresholds of the built-in detectors. Zero values take the defaults.
@@ -389,6 +391,7 @@ func (r *run) evaluate(it item) result {
 			return res
 		}
 		d.Group, d.Category, d.App, d.Rule, d.Regenerable = rl.Group, rl.Category, rl.App, rl.ID, rl.Regenerable
+		d.Level = rl.EffectiveLevel()
 		d.Reasons = []string{"rule"}
 		if rl.Regenerable {
 			d.Reasons = append(d.Reasons, "regenerable")
@@ -397,6 +400,7 @@ func (r *run) evaluate(it item) result {
 		h := it.hit
 		pj := h.Project
 		d.Group, d.Category, d.App, d.Rule, d.Regenerable = pj.Group, pj.Category, pj.App, pj.ID, true
+		d.Level = pj.EffectiveLevel()
 		d.Reasons = []string{"detector", "regenerable", "project:" + pj.ID}
 		if h.Marker != "" {
 			d.Reasons = append(d.Reasons, "marker:"+h.Marker)
@@ -488,6 +492,8 @@ func (r *run) publish(res result) bool {
 	case d.Size < r.opts.MinSize:
 		return false
 	case len(r.opts.Categories) > 0 && !r.opts.Categories[d.Category]:
+		return false
+	case r.opts.Level != "" && rules.LevelRank(d.Level) > rules.LevelRank(r.opts.Level):
 		return false
 	}
 	k := env.Key(d.Path)

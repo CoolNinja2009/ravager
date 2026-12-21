@@ -42,6 +42,7 @@ rules:
     app: Unreal Engine
     category: appcache
     group: safe
+    level: deep
     regenerable: true
     paths:
       windows:
@@ -51,7 +52,7 @@ rules:
     min_age_days: 7
     source:
       windows: https://dev.epicgames.com/documentation/en-us/unreal-engine/using-derived-data-cache-in-unreal-engine
-    note: The Derived Data Cache of Unreal Engine is disposable. The editor makes it again, but this takes a long time.
+    note: The Derived Data Cache of Unreal Engine is disposable. The editor makes it again, but this takes a long time. The derived data takes long to build again (level deep).
   - id: mesa-shader-cache
     app: Mesa driver
     category: shader

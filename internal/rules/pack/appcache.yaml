@@ -194,6 +194,7 @@ rules:
     app: JetBrains
     category: appcache
     group: review
+    level: mid
     regenerable: true
     paths:
       darwin:
@@ -202,26 +203,28 @@ rules:
         - '%HOME%/.cache/JetBrains/*'
     source:
       unix: https://www.jetbrains.com/help/idea/directories-used-by-the-ide-to-store-settings-caches-plugins-and-logs.html
-    note: Caches of one IDE version. The IDE makes the caches again. Check the folder first, because the IDE can keep other data here.
+    note: Caches of one IDE version. The IDE makes the caches again. Check the folder first, because the IDE can keep other data here. The IDE builds the index again, which takes minutes (level mid).
   - id: flatpak-app-cache
     app: Flatpak app
     category: appcache
     group: review
+    level: mid
     regenerable: false
     paths:
       linux:
         - '%HOME%/.var/app/*/cache'
     source:
       linux: https://docs.flatpak.org/en/latest/sandbox-permissions.html
-    note: The cache folder of a Flatpak app. The app treats it as data that it does not need. Nothing checks the app. Close the app first.
+    note: The cache folder of a Flatpak app. The app treats it as data that it does not need. Nothing checks the app. Close the app first. The data is a cache of an app, but it can be large (level mid).
   - id: android-avd
     app: Android emulator
     category: appcache
     group: review
+    level: extreme
     regenerable: false
     paths:
       darwin:
         - '%HOME%/.android/avd'
     source:
       darwin: https://developer.android.com/studio/command-line/variables
-    note: The virtual devices of the Android emulator, with their disk images. Nothing makes the state of a device again. Check each device first.
+    note: The virtual devices of the Android emulator, with their disk images. Nothing makes the state of a device again. Check each device first. An emulator image is a large download, and the folder can hold the data of the emulator (level extreme).

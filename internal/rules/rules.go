@@ -35,6 +35,9 @@ type Rule struct {
 	Regenerable bool   `yaml:"regenerable"`
 	MinAgeDays  int    `yaml:"min_age_days"`
 	Note        string `yaml:"note"`
+	// Level is the optional clean level (surface, mid, deep, extreme or all). Without it, the category gives
+	// the level (DefaultLevel).
+	Level string `yaml:"level"`
 	// PathSpec, RunningSpec and SourceSpec are the keys paths, running and source as the file has them: for
 	// all systems or for each system (DESIGN.md section 13.5). The loader fills Paths, Running and Source from
 	// them for the system of the environment.
@@ -80,6 +83,8 @@ type Project struct {
 	Group    string     `yaml:"group"`
 	Note     string     `yaml:"note"`
 	Source   string     `yaml:"source"`
+	// Level has the same meaning as in a rule.
+	Level string `yaml:"level"`
 	// Links has the same meaning as in a rule.
 	Links bool `yaml:"links"`
 }
@@ -439,6 +444,9 @@ func (l Loader) checkRule(cx *checkCtx, r *Rule, embedded bool) error {
 	if r.MinAgeDays < 0 {
 		return errors.New("min_age_days is negative")
 	}
+	if err := checkLevel(r.Level); err != nil {
+		return err
+	}
 	if embedded && r.PathSpec.HasPlain {
 		return errors.New("paths of the embedded pack must name the systems (windows, darwin, linux or unix)")
 	}
@@ -562,6 +570,9 @@ func (l Loader) checkProject(cx *checkCtx, d *Project) error {
 	}
 	if !oneOf(d.Category, Categories) {
 		return fmt.Errorf("unknown category %q", d.Category)
+	}
+	if err := checkLevel(d.Level); err != nil {
+		return err
 	}
 	names := append(append(append([]string{}, d.Marker...), d.Dirs...), d.Deep...)
 	if d.Proof != "" {

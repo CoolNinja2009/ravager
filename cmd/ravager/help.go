@@ -12,7 +12,7 @@ import (
 // another name, the folders are not the same, and the fold of long paths exists on Windows only. The text of
 // Windows is the first one of each pair, as in the first version of the program.
 
-const scanHelpWindows = `Usage: ravager scan [paths] [--json] [--out file] [--category c,...] [--min-size n] [--all-drives]
+const scanHelpWindows = `Usage: ravager scan [paths] [--json] [--out file] [--category c,...] [--min-size n] [--level l] [--all-drives]
 
 Find the items that you can get back. Nothing is changed on the disk.
 
@@ -28,6 +28,8 @@ Options:
                      gets nothing.
   --category c,...   Report only these categories (for example shader,build).
   --min-size n       Report only items of at least n bytes (a suffix K, M or G is allowed).
+  --level l          Report only items of this clean level and the levels before it: surface, mid, deep,
+                     extreme, all (default all). The level never changes the group.
   --all-drives       Also look for projects on each fixed drive (not with paths). The search does not
                      enter the Windows folder, the program folders, ProgramData and the Recycle Bin.
   --orphan-days n    An orphan folder must be unused for n days (default 180).
@@ -122,7 +124,7 @@ func scanFolders(os env.OS) (closed, places, installers string) {
 		".deb and .rpm"
 }
 
-const scanHelpUnix = `Usage: ravager scan [paths] [--json] [--out file] [--category c,...] [--min-size n] [--all-drives]
+const scanHelpUnix = `Usage: ravager scan [paths] [--json] [--out file] [--category c,...] [--min-size n] [--level l] [--all-drives]
 
 Find the items that you can get back. Nothing is changed on the disk.
 
@@ -139,6 +141,8 @@ Options:
                      gets nothing.
   --category c,...   Report only these categories (for example pkgcache,build).
   --min-size n       Report only items of at least n bytes (a suffix K, M or G is allowed).
+  --level l          Report only items of this clean level and the levels before it: surface, mid, deep,
+                     extreme, all (default all). The level never changes the group.
   --all-drives       Also look for projects on each local volume (not with paths). The search does not
                      enter the system folders.
   --orphan-days n    An orphan folder must be unused for n days (default 180).

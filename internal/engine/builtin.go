@@ -367,6 +367,7 @@ func (r *run) evaluateBuiltin(it item) result {
 	if it.det != detect.NetworkID && !r.scoreModels(d, it.path, &rec, source{}) {
 		d.ScoreSafe, d.ScoreWant = rank.Scores(d.Group, d.Size, idle)
 	}
+	d.Level = rules.DefaultLevel(d.Category)
 	res.protected = e.admit(it.path, protect.FromRule, &rec)
 	return res
 }
