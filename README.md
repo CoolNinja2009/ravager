@@ -50,10 +50,15 @@ You need [Go](https://go.dev/dl/) 1.26.1 or later.
 ```sh
 git clone https://github.com/CoolNinja2009/ravager.git
 cd ravager
+go run ./tools/getmodels
 go build -o bin/ravager ./cmd/ravager
 ```
 
 On Windows, use `-o bin/ravager.exe`.
+
+`getmodels` gets the two models from [Hugging Face](https://huggingface.co/Cool2009/ravager-models) and checks their
+SHA-256. It downloads only a file that is missing or different. The build puts the models in the program, so
+Ravager itself does not use the network.
 
 ## Use
 
@@ -132,7 +137,8 @@ A change of a document or the license starts no build and no release. The last n
 with each release. For a new first or second number, change `Version` in `internal/engine/engine.go`.
 
 [DESIGN.md](DESIGN.md) has the architecture, the safety rules and the output format.
-[train/README.md](train/README.md) tells how to train the models.
+[train/README.md](train/README.md) tells how to train the models. They are on
+[Hugging Face](https://huggingface.co/Cool2009/ravager-models).
 
 ## License
 

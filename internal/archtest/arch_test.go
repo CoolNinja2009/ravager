@@ -115,6 +115,10 @@ func TestOnlyRecycleChangesTheDisk(t *testing.T) {
 			!strings.HasPrefix(rel, "tools/mkfixture/")
 	}) {
 		n++
+		// A developer tool, not in the program: it writes the model files of this source tree and nothing else.
+		if c == (call{"tools/getmodels/main.go", "os.WriteFile"}) {
+			continue
+		}
 		if banned[c.name] {
 			t.Errorf("%s calls %s: only internal/recycle can delete, move or rename", c.file, c.name)
 		}
@@ -271,6 +275,16 @@ func TestOnlyTheCommandUsesTheRealBin(t *testing.T) {
 	for _, b := range []string{"ravager/internal/recycle/shell", "ravager/internal/recycle/trash"} {
 		if n[b] == 0 {
 			t.Fatalf("no file imports %s: the filter is wrong", b)
+		}
+	}
+}
+
+// TestTheProgramHasNoNetworkCode: only the tools of the developer (tools/getmodels) can use the network.
+func TestTheProgramHasNoNetworkCode(t *testing.T) {
+	for _, im := range imports(t) {
+		inProgram := strings.HasPrefix(im.file, "cmd/") || strings.HasPrefix(im.file, "internal/")
+		if inProgram && (im.name == "net" || im.name == "net/http" || im.name == "net/rpc" || im.name == "crypto/tls") {
+			t.Errorf("%s imports %s: the program has no network code", im.file, im.name)
 		}
 	}
 }

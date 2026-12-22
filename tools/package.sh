@@ -12,6 +12,7 @@ trap 'rm -rf "$work"' EXIT
 # The program contains the Go runtime and these modules, so each archive has their license texts.
 mkdir "$work/licenses"
 go mod download
+go run ./tools/getmodels
 cp LICENSE NOTICE.md README.md "$work/"
 cp docs/usage.md "$work/USAGE.md"
 cp "$(go env GOROOT)/LICENSE" "$work/licenses/go.txt"

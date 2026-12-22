@@ -38,6 +38,13 @@ epochs of the network (30).
 The parity file has only made names: the synthetic folders and 10 edge cases. The Go test
 (`internal/rank/parity_test.go`) must pass after each training.
 
+## Publish new models
+
+1. Upload `names.rvnn` and `trees.rvgb` to https://huggingface.co/Cool2009/ravager-models. Correct the numbers in its
+   model card. Do not upload `train/data/`, because it has the folder names of the owner.
+2. Put the new revision and the SHA-256 of both files in `tools/getmodels/models.json`.
+3. Run `go run ./tools/getmodels --check`.
+
 ## The feedback inputs of the trees (step 7)
 
 The tree models have 8 more inputs at the end of `FEATURES` (`gb.py`): `fb_<key>_keep` and `fb_<key>_clean` for the

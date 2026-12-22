@@ -77,7 +77,8 @@ embedded files `model/*.rvnn`, `model/*.rvgb`, the Ranker), `path.go`. The gates
 in `internal/engine/models.go`, the skip list of the network in `internal/detect/builtin.go`
 (`IsNetworkSkipFor`). The training is in `train/` (Python; `train/README.md`). It writes the model files and
 `internal/rank/testdata/parity.json`; after a new training, run `go test ./internal/rank` (the parity test).
-`tools/namedump` writes the names of a read-only scan to `train/data/`.
+`tools/getmodels` gets the models from Hugging Face (`models.json` has the revision and the SHA-256; the model files
+also stay in git, because `go build` and Conqueror need them). `tools/namedump` writes the names of a read-only scan to `train/data/`.
 The feedback of the user (`DESIGN.md` section 9.5) is in `internal/feedback` (the file `feedback.jsonl`, the
 counts, the exclusion list, the only `O_APPEND`), the exclusion check in `internal/engine/feedback.go` (called at
 the start of `run.evaluate`), the counts for the ranker in `internal/engine/models.go` (`feedbackCounts`), and
