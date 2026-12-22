@@ -1587,8 +1587,9 @@ All changes are compatible additions to format version 1.
   folder of macOS is below the link `/var`, and the exact reader refuses a link in a path). The orphan tests on
   these systems make one installed app folder, so the evidence is reliable. The help text of `scan`, `clean`
   and `unfold` is in `cmd/ravager/help.go`, with one text for Windows and one for macOS and Linux.
-- **A workflow file** (`.github/workflows/test.yml`) runs build, vet and the tests on Windows, macOS and Linux
-  runners. It works only when the owner puts the repository on GitHub. The repository has no remote now.
+- **A workflow file** (`.github/workflows/ci.yml`) runs the format check, build, vet and the tests on Windows, macOS
+  and Linux runners, and `crosscheck`. `release.yml` makes the release archives from a version tag. `codeql.yml`
+  and `vulncheck.yml` look for security faults.
 
 ### 13.12 The sequence
 

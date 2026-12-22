@@ -45,7 +45,7 @@ Notes:
 
 ### 1.2 Can Ravager use the rule data?
 
-Ravager has no license yet. It can be closed or permissive. The answers are conservative.
+Ravager had no license on the date of this note. Since 2026-12-22 it has the MIT License. The answers are conservative.
 
 | Source | (a) Bundle the data as it is | (b) Convert it into the Ravager format and ship it | (c) Read it only as an idea source |
 |---|---|---|---|

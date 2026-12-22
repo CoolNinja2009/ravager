@@ -1,146 +1,121 @@
 # Ravager
 
-Ravager is a command-line tool for Windows, macOS and Linux that finds disk space that you can get back: build
-output of projects, shader caches, caches of apps and package managers, old data of AI tools, folders of
-uninstalled apps, and large items that nobody used for a long time. It gives a reason for each item.
+[![CI](https://github.com/CoolNinja2009/ravager/actions/workflows/ci.yml/badge.svg)](https://github.com/CoolNinja2009/ravager/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/CoolNinja2009/ravager/actions/workflows/codeql.yml/badge.svg)](https://github.com/CoolNinja2009/ravager/actions/workflows/codeql.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-- One program file. No installer, no service, no network access.
-- It reads names, sizes and dates only. It never reads the contents of your files.
-- It never deletes permanently. `clean` moves items to the Recycle Bin (Windows) or the Trash (macOS and Linux),
-  and only the items that you list.
-- It never follows a junction or a symbolic link, and it never enters another file system that is mounted in a
-  folder.
-- Conqueror (the file manager) builds a UI over it.
+Ravager is a command-line tool that finds disk space that you can get back. It works on Windows, macOS and Linux,
+and it gives a reason for each item.
 
-**Status of the three systems.** Windows is the system of the development PC: all tests run there, also with the
-real Recycle Bin. On macOS 26.7 (Intel) and Arch Linux (x86_64), in virtual machines, all tests pass, also a
-clean of test items with the real Trash code, and `rules`, `scan` and `explain` work on the real profile. Apple
-silicon, arm64 Linux and other distributions are not tested yet. `DESIGN.md` section 13.13 has the full list.
+It finds:
 
-Rules: the program has a rule pack inside it (`internal/rules/pack`). A rule has paths for each system
-(`windows`, `darwin`, `linux`, or `unix` for the last two). Each rule and each project detector has a `source`: a
-URL of a primary source, or a check on a real PC (`docs/checks.md`). The rules of macOS and Linux have URL sources
-only: no person looked at these folders on a real PC. Run `ravager rules` to see the rules of your system. `scan`
-writes a table with one line for each project. `scan --json` writes one line for each candidate, with the field
-`project` for a candidate from a project detector. The licenses of the data that Ravager took are in `NOTICE.md`.
+- build output of projects, for example `node_modules`, `target` and `build`
+- caches of package managers, apps, browsers and graphics drivers
+- old data of AI tools
+- folders that an uninstalled app left
+- old installers, and large downloads that nobody used for a long time
 
-Sizes: `size` is the space on the disk that a clean gives back. A file with two names in the folder counts one
-time. For package stores, `shared` has the bytes of files that a hard link in another folder keeps. `blocked_by`
-names the processes that run now and use the item (the table shows them in the column `BLOCKED BY`).
-`last_used` uses the last access time when the system records it for the volume. On APFS, Btrfs and XFS a file
-can share its data with a copy (a clone), and then `size` is larger than the space that comes back.
+Ravager is in development. Make a dry run before each clean.
 
-Scope: without paths, `scan` searches for projects in the home folder (the user profile folder on Windows) and in
-the folders Desktop, Documents, Pictures, Music and Videos when they are outside it. It does not enter the
-folders of apps and of the system (for example `AppData` on Windows, `~/Library` on macOS, `~/.cache`,
-`~/.config` and `~/.local` on Linux); the rules name the items in these folders. `scan --all-drives` also searches
-each fixed drive: the fixed drives of Windows, the volumes below `/Volumes` on macOS, and the mount points of
-block devices on Linux.
+## Safety
 
-Built-in detectors (always the review group): `orphan` finds folders of apps that no installed app matches and
-that nobody used for 180 days (`--orphan-days`). The places are AppData, LocalAppData and LocalLow on Windows,
-`~/Library/Application Support`, `~/Library/Caches`, `~/Library/Logs` and `~/Library/Saved Application State` on
-macOS, and the XDG folders (config, data, cache, state), `~/.var/app` and `~/snap` on Linux. `stale` finds files
-and folders in Downloads of 100 MiB or more that nobody used for 180 days (`--stale-days`, `--stale-min-size`).
-`old-installer` (category `leftover`) finds installers in Downloads of apps that are installed (`.exe`, `.msi`,
-`.msix`, `.msixbundle`, `.appx` on Windows; `.dmg`, `.pkg` on macOS; `.deb`, `.rpm` on Linux). A candidate can be a
-file (`kind: "file"`). `explain` tells why a folder is not an orphan (for example `app_installed`). On macOS and
-Linux, `orphan` and `old-installer` find nothing when Ravager cannot read a complete list of the installed apps
-(`no_evidence`).
+- **No permanent delete.** `clean` moves items to the Recycle Bin or the Trash. Ravager never empties it.
+- **You select the items.** `clean` moves only the items in the list that you give it, and only `safe` items
+  unless you add `--review`.
+- **A second check.** Immediately before each move, Ravager checks the item again: the rule, the programs that
+  run, and the bin.
+- **No links.** Ravager never follows a junction or a symbolic link.
+- **Private.** Ravager reads names, sizes and dates, not the contents of your files. It has no network code.
 
-Models: two small models in the program give `score_safe` and `score_want` (`DESIGN.md` section 9). A network
-reads the names of the folder and of a sample of its files, and gives a class (cache, build, log, temp, user
-work and so on). Trees join the class with the size, the age and the source, and give the scores. The three
-inputs that moved `score_safe` most are in `reasons` (`model:p_cache:+`). A model never makes an item `safe`: a
-`safe` item with `score_safe` less than 0.5 becomes `review` (`model_doubt`). The detector `network` (category
-`unknown`, always review) finds folders one and two levels below the orphan places that no rule knows and that
-the network sees as a cache, build output, logs or temporary files with a probability of 0.9 or more. Set
-`RAVAGER_MODELS=none` to use the fixed table of scores and no network detector. The models run on the CPU in
-microseconds, with no library. `train/` has the training (Python, PyTorch and LightGBM); see `train/README.md`.
+## Build
 
-Feedback: `ravager feedback keep <path>` and `ravager feedback clean <path>` record your decision about one item
-in `feedback.jsonl` in the data folder of Ravager. From these lines Ravager counts the decisions for each rule,
-app, category and parent folder, and the trees use the counts: more `clean` decisions raise `score_want`, more
-`keep` decisions lower it (reason `feedback`). Feedback never changes `score_safe` and never makes an item `safe`.
-`ravager feedback keep-always <path>` puts the path on the exclusion list: the path, and each item inside it or
-that holds it, is never a candidate (`excluded`, `contains_excluded`), also for `clean`. `ravager feedback forget
-<path>` removes the path from the list, and `ravager feedback list` shows the list. The data folder is
-`%LOCALAPPDATA%\Ravager` on Windows, `~/Library/Application Support/Ravager` on macOS and
-`$XDG_DATA_HOME/ravager` (`~/.local/share/ravager`) on Linux. The variable `RAVAGER_DATA_DIR` sets another data
-folder: it must be an absolute path, else the command stops with exit code 1. No data leaves the PC. `clean`
-writes no feedback.
-
-Clean: `clean --from <file>` moves the items of a file (the output of `scan --json`, or lines with `id` and
-`path`) to the bin of the system. Only `safe` items move; `--review` also moves `review` items. Immediately before
-each move, clean checks the item again (the Protected check, the rule and the group, the processes that run,
-links, mount points) and checks the bin of the volume. An item that fails a check stays, and its line tells why.
-After each move, clean checks that the bin has the item, and stops at once if it does not. `--dry-run` does all
-the checks and moves nothing. The line of a moved item has `bin_path` when the bin tells the path of the item.
-Ctrl+C stops the run after the item in work; each item that remains gets a line with `cancelled`. A program that
-starts Ravager with pipes gives `--stdin-cancel`: then Ravager stops the same way when its standard input closes.
-
-- **Windows.** The checks of the bin: a fixed drive, the bin is on, the item fits. An item that does not fit in
-  the free part of the bin is kept (`bin_full`), and an item that is larger than the bin is kept
-  (`too_large_for_bin`). Then empty the Recycle Bin and run `clean` again. A folder with 100,000 files takes about
-  25 seconds to move.
-- **Linux.** The Trash of the FreeDesktop.org specification: `$XDG_DATA_HOME/Trash` for the file system of the
-  home folder, else `.Trash/<uid>` or `.Trash-<uid>` at the top of the file system of the item. The file manager
-  shows the item and can restore it.
-- **macOS.** `~/.Trash` for the volume of the home folder, else `.Trashes/<uid>` on the volume of the item. The
-  Finder shows the item, but its command "Put Back" does not work for these items: move the item back by hand.
-  macOS can refuse the access of a terminal to the Trash. Then the item is kept, and the line tells you to give
-  the terminal Full Disk Access.
-- **macOS and Linux.** A move is one rename on the same file system. Ravager never copies an item to the Trash of
-  another file system and then deletes the original. When a volume has no usable trash folder, when it is a
-  network file system, or when its file system cannot rename without a replace, the item is kept
-  (`no_recycle_bin`, `not_fixed_drive`, `move_failed`).
-
-A clean does not free disk space by itself: the items are in the bin. You get the space back when you empty the
-Recycle Bin or the Trash. Ravager never empties it.
-
-Long paths (Windows only): the Recycle Bin of Windows cannot take a folder when the full path of a file in it has
-more than 259 characters (deep `node_modules` folders, the npm cache). Then clean folds the folder before the
-move: it renames the parts with long paths into the folder `.ravager-long` in the item, with a manifest of their
-original places. Nothing is copied and nothing is deleted. The line of the item has `folded` (the number of
-parts). If the move does not succeed, clean puts the parts back. If you restore a folded folder from the Recycle
-Bin, it comes back folded. Then run `ravager unfold <folder>`: it puts each part back and removes
-`.ravager-long`. It never replaces a file or a folder that exists. If a part stays (the output tells its path),
-make its place free and run unfold again.
-
-`scan --out <file>` writes the JSON lines to a new file as UTF-8 (it never writes over a file). `clean --from` also
-reads UTF-16 with a BOM, so `scan --json > file` in Windows PowerShell 5.1 works too.
-
-Status: in development. See `DESIGN.md`.
-
-Windows:
-
-```powershell
-go build -o bin/ravager.exe ./cmd/ravager
-bin\ravager.exe scan
-bin\ravager.exe scan --json
-bin\ravager.exe scan --all-drives
-bin\ravager.exe scan --category orphan,stale,leftover
-bin\ravager.exe scan --out scan.jsonl
-bin\ravager.exe clean --from scan.jsonl --dry-run
-bin\ravager.exe clean --from scan.jsonl
-bin\ravager.exe unfold C:\Users\me\AppData\Local\npm-cache\_cacache
-```
-
-macOS and Linux:
+You need [Go](https://go.dev/dl/) 1.26.1 or later. Ravager is one program file with no installer.
 
 ```sh
+git clone https://github.com/CoolNinja2009/ravager.git
+cd ravager
 go build -o bin/ravager ./cmd/ravager
-bin/ravager scan
-bin/ravager scan --out scan.jsonl
-bin/ravager clean --from scan.jsonl --dry-run
-bin/ravager clean --from scan.jsonl
 ```
 
-You can build the program of another system on each PC (no cgo): for example `GOOS=linux GOARCH=arm64 go build
--o bin/ravager ./cmd/ravager`.
+On Windows, use `-o bin/ravager.exe`.
 
-Tests: `go test ./...` never uses the real Recycle Bin or the real Trash of the user. The tests that move small
-fixture items (folders named `ravager-fixture-*`) to the real bin of Windows run only with `RAVAGER_REAL_BIN=1`.
-`go run ./tools/crosscheck` builds and vets the code and the tests for Windows, macOS and Linux (`amd64` and
-`arm64`); run it before each commit. `.github/workflows/test.yml` runs the tests on the three systems when the
-repository is on GitHub (it has no remote now).
+## Use
+
+1. Scan. This step only reads.
+
+   ```sh
+   ravager scan --out scan.jsonl
+   ```
+
+2. Open `scan.jsonl` and remove the lines of the items that you want to keep.
+3. Make a dry run. It does all the checks and moves nothing.
+
+   ```sh
+   ravager clean --from scan.jsonl --dry-run
+   ```
+
+4. Clean.
+
+   ```sh
+   ravager clean --from scan.jsonl
+   ```
+
+5. Empty the Recycle Bin or the Trash to get the space back.
+
+| Command | Job |
+|---|---|
+| `ravager scan [paths]` | Finds the items. Without paths, it searches your home folder and the known cache folders |
+| `ravager explain <path>` | Tells why an item is a candidate, or why it is not |
+| `ravager clean --from <file>` | Moves the items of a scan to the Recycle Bin or the Trash |
+| `ravager feedback keep-always <path>` | Puts a path on the list of items that Ravager never offers |
+| `ravager unfold <folder>` | Repairs a restored folder that had very long paths (Windows) |
+| `ravager rules` | Shows the rules for your system |
+
+`ravager <command> --help` shows all options. [docs/usage.md](docs/usage.md) has the details.
+Most commands accept `--json`, so another program can use Ravager.
+
+## Groups
+
+| Group | Meaning |
+|---|---|
+| `safe` | A rule or a project detector knows the item, and an app or a build can make it again |
+| `review` | Look at the item before you clean it |
+
+Two small models in the program sort the items and help to explain them. They run on your CPU. A model can move an
+item from `safe` to `review`, but it can never make an item `safe`.
+
+## Status of the systems
+
+| System | Status |
+|---|---|
+| Windows 11 (x64) | The development system. The tests also ran with the real Recycle Bin |
+| macOS 26 (Intel), Arch Linux (x64) | Tested in virtual machines |
+| Other versions, distributions and processors | The code builds. CI runs the tests on the GitHub runners only |
+
+On macOS, the "Put Back" command of the Finder does not work for these items. Move an item back by hand.
+
+## Development
+
+```sh
+go vet ./...
+go test ./...
+go run ./tools/crosscheck
+```
+
+The tests use fake profiles and a fake bin. They do not touch your files. `crosscheck` builds and vets the code for
+the three systems.
+
+| Workflow | Job |
+|---|---|
+| `ci.yml` | Format, module checks, build, vet, tests on the three systems, race detector |
+| `codeql.yml` | Security analysis of the code |
+| `vulncheck.yml` | Known faults in Go and in the dependencies |
+| `release.yml` | A tag `v<version>` makes a release with archives for six targets, checksums and a build attestation |
+
+[DESIGN.md](DESIGN.md) has the architecture, the safety rules and the output format.
+[train/README.md](train/README.md) tells how to train the models.
+
+## License
+
+Ravager has the [MIT License](LICENSE). [NOTICE.md](NOTICE.md) has the notice for the project data from
+[kondo](https://github.com/tbillington/kondo).

@@ -63,7 +63,7 @@ pipeline). The exact reader and the measure of phase 2 are in `internal/scan/exa
 `final_darwin.go`. Their decisions (mount points, online-only, creation and access time) are pure code in
 `internal/scan/stat.go`, which the tests on Windows run. `docs/research.md` has the sources of the rules and
 the licenses of other tools. `docs/checks.md` has the checks that a rule can name as `source: test:<id>`; the same ids are in
-`internal/rules/pack/checks.txt`. `NOTICE.md` has the notice of kondo. The list of secret names is in `internal/scan/secret.go`.
+`internal/rules/pack/checks.txt`. `LICENSE` has the MIT License of Ravager, and `NOTICE.md` has the notice of kondo. `docs/usage.md` has the details of the commands. The workflows are in `.github/workflows`: `ci.yml`, `codeql.yml`, `vulncheck.yml` and `release.yml` (a tag `v<engine.Version>` makes a release; a manual run makes the archives only). The list of secret names is in `internal/scan/secret.go`.
 The clean pipeline (the file reader and the checks before each move) is in `internal/engine/clean.go`. The
 barriers of the bin are in `internal/recycle/recycle.go`, the real bin (IFileOperation, the progress sink, the `$I`
 check, `PathLimit`) in `internal/recycle/shell`, the Trash of Linux and macOS in `internal/recycle/trash` (the logic in
