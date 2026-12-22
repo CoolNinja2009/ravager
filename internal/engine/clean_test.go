@@ -116,7 +116,8 @@ func listing(t *testing.T, root string) []string {
 		if err != nil {
 			return err
 		}
-		fi, err := d.Info()
+		// Lstat, not d.Info: NTFS updates the dates in the list of a folder late, so d.Info can give an old date.
+		fi, err := os.Lstat(p)
 		if err != nil {
 			return err
 		}
