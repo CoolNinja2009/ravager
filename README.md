@@ -27,9 +27,25 @@ Ravager is in development. Make a dry run before each clean.
 - **No links.** Ravager never follows a junction or a symbolic link.
 - **Private.** Ravager reads names, sizes and dates, not the contents of your files. It has no network code.
 
+## Install
+
+Ravager is one program file with no installer.
+
+1. Download the archive for your system from the [latest release](https://github.com/CoolNinja2009/ravager/releases/latest).
+   `amd64` is for Intel and AMD processors. `arm64` is for Apple silicon and other ARM processors.
+2. Extract the archive.
+3. Run `ravager` in a terminal, or add its folder to your `PATH`.
+
+The programs have no code signature, so Windows or macOS can show a warning at the first start. `SHA256SUMS` has the
+checksums. To check that GitHub built an archive from this code, use the [GitHub CLI](https://cli.github.com):
+
+```sh
+gh attestation verify <archive> --repo CoolNinja2009/ravager
+```
+
 ## Build
 
-You need [Go](https://go.dev/dl/) 1.26.1 or later. Ravager is one program file with no installer.
+You need [Go](https://go.dev/dl/) 1.26.1 or later.
 
 ```sh
 git clone https://github.com/CoolNinja2009/ravager.git
@@ -110,7 +126,10 @@ the three systems.
 | `ci.yml` | Format, module checks, build, vet, tests on the three systems, race detector |
 | `codeql.yml` | Security analysis of the code |
 | `vulncheck.yml` | Known faults in Go and in the dependencies |
-| `release.yml` | A tag `v<version>` makes a release with archives for six targets, checksums and a build attestation |
+| `release.yml` | Publishes a release after each push to `main` that changes the program: archives for six targets, checksums and a build attestation |
+
+A change of a document or the license starts no build and no release. The last number of the version goes up by 1
+with each release. For a new first or second number, change `Version` in `internal/engine/engine.go`.
 
 [DESIGN.md](DESIGN.md) has the architecture, the safety rules and the output format.
 [train/README.md](train/README.md) tells how to train the models.
