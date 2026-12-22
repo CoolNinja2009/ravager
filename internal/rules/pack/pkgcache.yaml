@@ -39,6 +39,7 @@ rules:
     app: uv
     category: pkgcache
     group: safe
+    level: extreme
     regenerable: true
     paths:
       windows:
@@ -52,7 +53,7 @@ rules:
     source:
       windows: https://docs.astral.sh/uv/concepts/cache/
       unix: https://docs.astral.sh/uv/concepts/cache/
-    note: uv downloads the packages again when a project needs them.
+    note: uv downloads the packages again when a project needs them. The folder is a shared store that environments link to, so it is large and slow to get again (level extreme).
   - id: nuget-v3-cache
     app: NuGet
     category: pkgcache
@@ -70,7 +71,8 @@ rules:
   - id: nuget-global-packages
     app: NuGet
     category: pkgcache
-    group: safe
+    group: review
+    level: extreme
     regenerable: true
     paths:
       windows:
@@ -84,7 +86,7 @@ rules:
     source:
       windows: https://learn.microsoft.com/en-us/nuget/consume-packages/managing-the-global-packages-and-cache-folders
       unix: https://learn.microsoft.com/en-us/nuget/consume-packages/managing-the-global-packages-and-cache-folders
-    note: NuGet downloads the packages again at the next restore. Close Visual Studio first.
+    note: NuGet downloads the packages again at the next restore. Close Visual Studio first. An offline build can stop until the packages are downloaded again. The folder is a shared store of all packages, so it is large and slow to get again (level extreme).
   - id: nuget-scratch
     app: NuGet
     category: pkgcache
@@ -135,6 +137,7 @@ rules:
     app: Go
     category: pkgcache
     group: review
+    level: extreme
     regenerable: true
     paths:
       windows:
@@ -145,11 +148,12 @@ rules:
     source:
       windows: https://pkg.go.dev/cmd/go
       unix: https://pkg.go.dev/cmd/go
-    note: Downloaded modules. The files are read-only, so a plain delete can fail. Use the command go clean -modcache.
+    note: Downloaded modules. The files are read-only, so a plain delete can fail. Use the command go clean -modcache. The folder is a shared store of all modules, so it is large and slow to get again (level extreme).
   - id: bun-cache
     app: Bun
     category: pkgcache
     group: safe
+    level: extreme
     regenerable: true
     paths:
       windows:
@@ -161,7 +165,7 @@ rules:
     source:
       windows: https://bun.sh/docs/install/cache
       unix: https://bun.sh/docs/install/cache
-    note: Bun downloads the packages again when a project needs them.
+    note: Bun downloads the packages again when a project needs them. The folder is a shared store that projects link to, so it is large and slow to get again (level extreme).
   - id: cargo-registry-src
     app: Cargo
     category: pkgcache
@@ -237,6 +241,7 @@ rules:
     app: Cargo
     category: pkgcache
     group: review
+    level: extreme
     regenerable: true
     paths:
       windows:
@@ -250,11 +255,12 @@ rules:
     source:
       windows: https://doc.rust-lang.org/cargo/guide/cargo-home.html
       unix: https://doc.rust-lang.org/cargo/guide/cargo-home.html
-    note: Git databases of dependencies. Cargo fetches them again, but this needs the network.
+    note: Git databases of dependencies. Cargo fetches them again, but this needs the network. The folder is the only copy of the git dependencies that Cargo gets again by a full clone (level extreme).
   - id: gradle-caches
     app: Gradle
     category: pkgcache
     group: safe
+    level: extreme
     regenerable: true
     paths:
       windows:
@@ -265,11 +271,12 @@ rules:
     source:
       windows: https://docs.gradle.org/current/userguide/directory_layout.html
       unix: https://docs.gradle.org/current/userguide/directory_layout.html
-    note: Gradle downloads and builds this data again. The first build is slow. A Gradle daemon can hold the files, so run gradle --stop first.
+    note: Gradle downloads and builds this data again. The first build is slow. A Gradle daemon can hold the files, so run gradle --stop first. The folder is a shared store of all dependencies and build caches, so it is large and slow to get again (level extreme).
   - id: gradle-wrapper-dists
     app: Gradle
     category: pkgcache
     group: review
+    level: extreme
     regenerable: true
     paths:
       windows:
@@ -279,7 +286,7 @@ rules:
     source:
       windows: https://docs.gradle.org/current/userguide/directory_layout.html
       unix: https://docs.gradle.org/current/userguide/directory_layout.html
-    note: Downloaded Gradle distributions. They are large. Gradle removes the ones that it no longer uses.
+    note: Downloaded Gradle distributions. They are large. Gradle removes the ones that it no longer uses. Each Gradle version is a large download (level extreme).
   - id: gradle-daemon
     app: Gradle
     category: pkgcache
@@ -298,6 +305,7 @@ rules:
     app: Gradle
     category: pkgcache
     group: review
+    level: extreme
     regenerable: true
     paths:
       windows:
@@ -307,11 +315,12 @@ rules:
     source:
       windows: https://docs.gradle.org/current/userguide/directory_layout.html
       darwin: https://docs.gradle.org/current/userguide/directory_layout.html
-    note: JDKs that the toolchains of Gradle downloaded. Gradle downloads them again.
+    note: JDKs that the toolchains of Gradle downloaded. Gradle downloads them again. Each JDK is a large download (level extreme).
   - id: maven-repository
     app: Maven
     category: pkgcache
     group: review
+    level: extreme
     regenerable: false
     paths:
       windows:
@@ -322,11 +331,12 @@ rules:
     source:
       windows: https://maven.apache.org/settings.html
       unix: https://maven.apache.org/settings.html
-    note: The local repository of Maven. It holds artifacts that mvn install made, and nothing makes these again.
+    note: The local repository of Maven. It holds artifacts that mvn install made, and nothing makes these again. The folder is a shared store of all dependencies, so it is large and slow to get again (level extreme).
   - id: playwright-browsers
     app: Playwright
     category: pkgcache
     group: safe
+    level: deep
     regenerable: true
     paths:
       windows:
@@ -338,11 +348,12 @@ rules:
     source:
       windows: https://playwright.dev/docs/browsers
       unix: https://playwright.dev/docs/browsers
-    note: Browsers that Playwright downloaded. It downloads them again. The files are large.
+    note: Browsers that Playwright downloaded. It downloads them again. The files are large. Each browser is a large download (level deep).
   - id: puppeteer-browsers
     app: Puppeteer
     category: pkgcache
     group: safe
+    level: deep
     regenerable: true
     paths:
       windows:
@@ -352,11 +363,12 @@ rules:
     source:
       windows: https://pptr.dev/guides/configuration
       unix: https://pptr.dev/guides/configuration
-    note: Browsers that Puppeteer downloaded. It downloads them again. The files are large.
+    note: Browsers that Puppeteer downloaded. It downloads them again. The files are large. Each browser is a large download (level deep).
   - id: vcpkg-archives
     app: vcpkg
     category: pkgcache
     group: review
+    level: deep
     regenerable: true
     paths:
       windows:
@@ -364,11 +376,12 @@ rules:
         - '%APPDATA%\vcpkg\archives'
     source:
       windows: https://learn.microsoft.com/en-us/vcpkg/users/binarycaching
-    note: The binary cache of vcpkg. A rebuild from source takes a long time.
+    note: The binary cache of vcpkg. A rebuild from source takes a long time. The binary archives take long to build again (level deep).
   - id: ccache
     app: ccache
     category: pkgcache
     group: safe
+    level: deep
     regenerable: true
     paths:
       windows:
@@ -383,11 +396,12 @@ rules:
     source:
       windows: https://ccache.dev/manual/latest.html
       unix: https://ccache.dev/manual/latest.html
-    note: ccache builds the objects again. The next build is slow.
+    note: ccache builds the objects again. The next build is slow. The compiler cache takes long to build again (level deep).
   - id: poetry-virtualenvs
     app: Poetry
     category: pkgcache
     group: review
+    level: extreme
     regenerable: false
     paths:
       windows:
@@ -399,7 +413,7 @@ rules:
     source:
       windows: https://python-poetry.org/docs/configuration/
       unix: https://python-poetry.org/docs/configuration/
-    note: The virtual environments of projects. They are in the cache folder of Poetry. Offer this folder only as review. Poetry can make them again from poetry.lock, but this takes time.
+    note: The virtual environments of projects. They are in the cache folder of Poetry. Offer this folder only as review. Poetry can make them again from poetry.lock, but this takes time. A virtual environment is heavy to make again (level extreme).
   - id: jetbrains-logs
     app: JetBrains
     category: leftover
@@ -418,6 +432,7 @@ rules:
     app: sccache
     category: pkgcache
     group: safe
+    level: deep
     regenerable: true
     paths:
       darwin:
@@ -429,7 +444,7 @@ rules:
     source:
       darwin: https://github.com/mozilla/sccache/blob/main/docs/Local.md
       linux: https://raw.githubusercontent.com/mozilla/sccache/main/docs/Local.md
-    note: sccache builds the objects again. The next build is slow.
+    note: sccache builds the objects again. The next build is slow. The compiler cache takes long to build again (level deep).
   - id: electron-download-cache
     app: Electron
     category: pkgcache
@@ -509,3 +524,76 @@ rules:
     source:
       darwin: https://help.apple.com/xcode/mac/current/en.lproj/deva52afe8a4.html
     note: Xcode builds these files again from your source files. The next build is slow. Close Xcode first.
+  - id: yarn-cache
+    app: Yarn
+    category: pkgcache
+    group: safe
+    regenerable: true
+    paths:
+      windows:
+        - '%LOCALAPPDATA%\Yarn\Cache'
+        - '%LOCALAPPDATA%\Yarn\Berry\cache'
+    packages: true
+    source:
+      windows: https://classic.yarnpkg.com/en/docs/cli/cache
+    note: Yarn downloads the packages again when a project needs them. A project with Plug'n'Play can read its packages from this cache, so run yarn install again after a clean.
+  - id: pnpm-store
+    app: pnpm
+    category: pkgcache
+    group: safe
+    level: extreme
+    regenerable: true
+    paths:
+      windows:
+        - '%LOCALAPPDATA%\pnpm\store'
+    running:
+      windows: [pnpm.exe, node.exe]
+    packages: true
+    links: true
+    source:
+      windows: https://pnpm.io/cli/store
+    note: pnpm downloads the packages again at the next install. The projects keep their own hard links to the files. The folder is a shared store of all packages, so it is large and slow to get again (level extreme).
+  - id: pnpm-metadata-cache
+    app: pnpm
+    category: pkgcache
+    group: safe
+    regenerable: true
+    paths:
+      windows:
+        - '%LOCALAPPDATA%\pnpm-cache'
+    packages: true
+    source:
+      windows: https://pnpm.io/cli/store
+    note: pnpm gets the metadata of the packages again at the next install.
+  - id: conda-pkgs
+    app: Conda
+    category: pkgcache
+    group: review
+    regenerable: true
+    paths:
+      windows:
+        - '%USERPROFILE%\.conda\pkgs'
+        - '%USERPROFILE%\miniconda3\pkgs'
+        - '%USERPROFILE%\anaconda3\pkgs'
+        - '%USERPROFILE%\miniforge3\pkgs'
+    running:
+      windows: [conda.exe, python.exe]
+    packages: true
+    links: true
+    source:
+      windows: https://docs.conda.io/projects/conda/en/stable/commands/clean.html
+    note: Conda downloads the packages again when an environment needs them. Environments keep hard links to these files. An offline install can stop until the packages are downloaded again. The command conda clean --packages does the same.
+  - id: vscode-cached-vsix
+    app: Visual Studio Code
+    category: pkgcache
+    group: safe
+    regenerable: true
+    paths:
+      windows:
+        - '%APPDATA%\Code\CachedExtensionVSIXs'
+        - '%APPDATA%\Code - Insiders\CachedExtensionVSIXs'
+    running:
+      windows: [Code.exe, Code - Insiders.exe]
+    source:
+      windows: https://github.com/microsoft/vscode/blob/main/src/vs/platform/environment/common/environmentService.ts
+    note: The editor keeps the downloaded extension files here, and downloads them again when it needs them.

@@ -34,9 +34,15 @@ func (r *run) scanProjects(matched map[string]bool) {
 	home := e.Env.Folder(env.Home)
 	if defaultMode {
 		roots = r.projectRoots()
-		if len(roots) == 0 {
-			return
-		}
+	} else {
+		// A path of the user can be inside an installed app (Program Files, %LOCALAPPDATA%, which holds apps
+		// such as app-1.2.3\resources\app) or inside a tool folder of the home (.vscode\extensions). The node_modules, bin and __pycache__ folders there are
+		// part of the app, not build output: the project search does not read such a path.
+		noWalk := append(append([]string{}, e.Env.Folders(env.SetApps)...), e.Env.Folders(env.SetNoWalk)...)
+		roots = withoutAppRoots(env.StyleOf(e.Env.OS()), roots, noWalk, home)
+	}
+	if len(roots) == 0 {
+		return
 	}
 	// Folders that the walk does not enter: the keys of the parents, with the lower case names.
 	specials := map[string]map[string]bool{}
@@ -67,12 +73,15 @@ func (r *run) scanProjects(matched map[string]bool) {
 		}
 		addSpecial(p)
 	}
-	if defaultMode {
-		// Installed apps have node_modules too. Do not read the folders of the set no_walk: the data folders of
-		// apps, the program folders and the system folders (--all-drives can reach them).
-		for _, p := range e.Env.Folders(env.SetNoWalk) {
-			addSpecial(p)
-		}
+	// The folders of installed apps, in each mode: a path of the user can hold one (C:\ holds Program Files).
+	for _, p := range e.Env.Folders(env.SetApps) {
+		addSpecial(p)
+	}
+	// Installed apps have node_modules too. Do not read the folders of the set no_walk: the data folders of
+	// apps, the program folders and the system folders. In each mode: a path of the user (C:\, the home) or
+	// --all-drives can reach them.
+	for _, p := range e.Env.Folders(env.SetNoWalk) {
+		addSpecial(p)
 	}
 	homeKey := env.Key(home)
 
@@ -110,7 +119,7 @@ func (r *run) scanProjects(matched map[string]bool) {
 				dec.Skip[n] = true
 			}
 		}
-		if defaultMode && k == homeKey {
+		if k == homeKey { // the tool folders of the home (.vscode, .cargo, scoop): in each mode
 			if dec.Skip == nil {
 				dec.Skip = map[string]bool{}
 			}
@@ -150,6 +159,37 @@ func (r *run) scanProjects(matched map[string]bool) {
 	}
 	close(work)
 	wg.Wait()
+}
+
+// withoutAppRoots removes the roots that are inside a folder of the list apps (the folders of installed apps and the
+// set no_walk), or inside a folder of the home
+// whose name starts with a dot (.vscode, .cursor, .local) or is scoop.
+func withoutAppRoots(st env.Style, roots, apps []string, home string) []string {
+	var keep []string
+	for _, root := range roots {
+		inApp := false
+		for _, a := range apps {
+			if a != "" && st.Within(root, a) {
+				inApp = true
+				break
+			}
+		}
+		if !inApp && home != "" && st.Strictly(root, home) {
+			rel := st.Key(root)[len(st.Key(home)):]
+			rel = strings.TrimLeft(rel, st.Sep())
+			first := rel
+			if i := strings.Index(rel, st.Sep()); i >= 0 {
+				first = rel[:i]
+			}
+			if strings.HasPrefix(first, ".") || strings.EqualFold(first, "scoop") {
+				inApp = true
+			}
+		}
+		if !inApp {
+			keep = append(keep, root)
+		}
+	}
+	return keep
 }
 
 // hasAllowedBelow tells if a folder of the list allowed is strictly below the folder dir.

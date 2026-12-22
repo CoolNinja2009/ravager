@@ -286,6 +286,10 @@ func (e *Engine) cleanOne(ctx context.Context, it CleanItem, inside bool, m *rec
 	if err != nil {
 		return keep(recycle.WhyOf(err), err)
 	}
+	// The rights: the dry run and the clean give the same answer, and the clean starts no move that must fail.
+	if recycle.NeedsAdmin(path) {
+		return keep(recycle.WhyNeedsAdmin, nil)
+	}
 	if o.DryRun {
 		line.Result, line.Folded = out.ResultWouldClean, plan.Folded
 		return line, nil

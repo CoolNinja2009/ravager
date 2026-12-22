@@ -25,3 +25,15 @@ rules:
     source:
       windows: https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-gettemppath2w
     note: A folder in the temporary folder that nobody wrote to for 7 days. A program that is not open can still need it. Rules match folders only, so no loose file is listed.
+  - id: wer-report-queue
+    app: Windows
+    category: leftover
+    group: review
+    regenerable: false
+    paths:
+      windows:
+        - '%LOCALAPPDATA%\Microsoft\Windows\WER\ReportArchive'
+        - '%LOCALAPPDATA%\Microsoft\Windows\WER\ReportQueue'
+    source:
+      windows: https://learn.microsoft.com/en-us/windows/win32/wer/windows-error-reporting
+    note: Windows Error Reporting keeps the reports of crashes of programs here. Only a developer reads them. Nothing makes them again.

@@ -214,6 +214,14 @@ one time with `scan.MeasureExact`. The project search walk keeps the fast reader
   not a bulk day. When all days are bulk days, no access time counts. For an entry directly in Downloads, the tree
   of a file is the set of files directly in Downloads. A folder in Downloads uses its own tree and also ignores the
   bulk days of the top level of Downloads (a small folder cannot show a bulk day itself).
+- **Fresh files** (`scan/bulk.go`, `TrustedAccess`). A scanner of viruses or an indexer also reads a small tree
+  (one or two files) a few seconds after its files arrived, so no bulk day shows. The write time of a copy, an
+  unpacked archive or a fixture is old, and the access time is then "today". A second scan of the same folder
+  would give another `last_used` than the first scan. The arrival of a file is the later one of its creation time
+  and its change time (`Entry.Changed`: the change time of NTFS, which a read does not change; Windows only). An
+  access time from 2 seconds before the arrival to 1 hour after it does not count. An access time before the
+  arrival is the time that a copy kept, so it counts. Only file times count: the access time of a folder is never
+  used, and the scan never opens a file for reading (`FileLinks` opens it for its attributes only).
 - **Reasons.** `last_access` when an access time that counts made `last_used` newer than the write time.
   `bulk_access` when an access time was ignored that would have made `last_used` newer. When the access time
   changes nothing, the candidate has neither reason.
@@ -312,6 +320,19 @@ projects:
     category: build
 ```
 
+- **Level.** A rule or a detector can have `level:` with one of `surface`, `mid`, `deep`, `extreme` or `all` (in
+  this order). The level tells how much the user must want to clean to include the item: `surface` is a cache that
+  an app makes again by itself, `mid` is a download cache or a leftover, `deep` is build output and project
+  dependencies, `extreme` is a heavy item (a virtual environment, a global package store, an AI tool folder) and
+  `all` is the rest. An unknown value is a load error. Without the key, the category gives the level:
+  shader and appcache `surface`; pkgcache and leftover `mid`; build `deep`; ai, orphan and stale `extreme`;
+  everything else (unknown) `all`. The pack sets `level:` where the default is wrong, and the note says why:
+  `python-env`, the package stores (`nuget-global-packages`, `go-module-cache`, `gradle-caches`,
+  `gradle-wrapper-dists`, `gradle-jdks`, `maven-repository`, `bun-cache`, `uv-cache`, `pnpm-store`, `cargo-git-db`),
+  `poetry-virtualenvs` and `android-avd` are `extreme`; compiler caches, `vcpkg-archives`, the browser downloads of
+  Playwright and Puppeteer and `unreal-zen-ddc` are `deep`; `jetbrains-system`, `jetbrains-ide-caches`, `flatpak-app-cache` and `chromium-service-worker-cache` are `mid`.
+  The level never changes the group and never makes an item safe. The built-in detectors use the default of
+  their category.
 - **Proof for a rule.** A rule can have `proof: [names]` (plain names, wildcards allowed, no paths). One of the names
   must be directly in the matched folder, or the folder is not a candidate (`explain` says `no_proof`). The
   Electron and browser rules use it, because a folder called `Cache` can belong to an app that is not a Chromium
@@ -393,6 +414,11 @@ error. The format has the version number `"v":1`. A change that breaks a reader 
 
 - `id` is stable for one path: "c" and the first 12 hex digits of the SHA-256 of the normalised path (lower case,
   no `\\?\` prefix). A host uses it in `clean --from`. Paths in the output never have the prefix `\\?\`.
+- `level` is the lowest clean level that includes the item: `surface`, `mid`, `deep`, `extreme` or `all` (section 6,
+  "Level"). Each `rule` and `detector` line of `rules --json` has the field too. `scan --level <name>` writes only
+  the candidates whose level is the given level or a level before it (the order is surface, mid, deep, extreme,
+  all). Without the option, scan writes all candidates. The `done` line counts only the candidates that scan wrote.
+  The level never changes `group`. This is a compatible addition, so the format stays version 1.
 - `project` is optional. A candidate from a project detector has the project folder in it (the folder with the
   marker). Candidates from a rule have no `project`. This is a compatible addition, so the format stays version 1.
 - The table for people has one line for each project: the project folder, the number of folders, the total size
@@ -685,6 +711,9 @@ does not document. Thus Ravager makes the paths short before the move, with rena
   code of the move. When the undo fails, the run stops (`after_check`). The manifest stays, so `unfold` can
   finish the work. When a rename of the fold fails, the fold is undone in the same way, and the item is kept
   (`in_use` for a sharing, lock or access error of Windows, else `move_failed`).
+- **Rights.** Before the move, and in a dry run, Ravager asks Windows for the right to move the item (`DELETE` on the
+  item, or `FILE_DELETE_CHILD` on its parent folder). When both are denied, the item is kept with the why
+  `needs_admin`. A host program can then start the same `clean --from` as an administrator of the same user account.
 - **The restore.** An item that the user restores from the Recycle Bin comes back folded. `ravager unfold
   <folder>` (`recycle.Unfold`) reads the manifest, puts each part back at its original place in the opposite
   order, removes the manifest and `.ravager-long` when they hold nothing else, and sets the times back. The

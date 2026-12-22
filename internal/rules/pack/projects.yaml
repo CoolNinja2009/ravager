@@ -58,12 +58,13 @@ projects:
   - id: python-env
     app: Python
     marker: [pyproject.toml, requirements.txt]
-    dirs: [.venv, __pypackages__]
+    dirs: [.venv, venv, __pypackages__]
     category: build
     group: review
+    level: extreme
     links: true
     source: https://raw.githubusercontent.com/tbillington/kondo/master/kondo-lib/src/lib.rs
-    note: An environment can hold packages that no file of the project lists.
+    note: An environment can hold packages that no file of the project lists. A virtual environment is heavy to make again (level extreme).
   - id: gradle
     app: Gradle
     marker: [build.gradle, build.gradle.kts]

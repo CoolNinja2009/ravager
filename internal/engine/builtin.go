@@ -54,7 +54,7 @@ func (r *run) downloadsBulk() map[int64]bool {
 			entries, _ := r.e.exactDir(dl)
 			for _, en := range entries {
 				if en.Err == nil && !en.Dir && !en.Reparse && !en.Cloud {
-					days.Add(en.Access)
+					days.Add(scan.TrustedAccess(en.Access, en.Created, en.Changed))
 				}
 			}
 		}
@@ -367,6 +367,7 @@ func (r *run) evaluateBuiltin(it item) result {
 	if it.det != detect.NetworkID && !r.scoreModels(d, it.path, &rec, source{}) {
 		d.ScoreSafe, d.ScoreWant = rank.Scores(d.Group, d.Size, idle)
 	}
+	d.Level = rules.DefaultLevel(d.Category)
 	res.protected = e.admit(it.path, protect.FromRule, &rec)
 	return res
 }

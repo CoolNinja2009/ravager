@@ -45,13 +45,15 @@ type Progress struct {
 
 // Detail has the fields of an item. A candidate line and an explain line use it.
 type Detail struct {
-	ID          string   `json:"id"`
-	Path        string   `json:"path"`
-	Kind        string   `json:"kind"`
-	Size        int64    `json:"size"`
-	Files       int64    `json:"files"`
-	Group       string   `json:"group"`
-	Category    string   `json:"category"`
+	ID       string `json:"id"`
+	Path     string `json:"path"`
+	Kind     string `json:"kind"`
+	Size     int64  `json:"size"`
+	Files    int64  `json:"files"`
+	Group    string `json:"group"`
+	Category string `json:"category"`
+	// Level is the lowest clean level that includes the item (DESIGN.md section 6).
+	Level       string   `json:"level"`
 	App         string   `json:"app"`
 	Rule        string   `json:"rule"`
 	Regenerable bool     `json:"regenerable"`
@@ -125,6 +127,7 @@ type RuleLine struct {
 	App         string   `json:"app"`
 	Category    string   `json:"category"`
 	Group       string   `json:"group"`
+	Level       string   `json:"level"`
 	Regenerable bool     `json:"regenerable"`
 	Paths       []string `json:"paths"`
 	Running     []string `json:"running"`
@@ -142,6 +145,7 @@ type DetectorLine struct {
 	App      string   `json:"app"`
 	Category string   `json:"category"`
 	Group    string   `json:"group"`
+	Level    string   `json:"level"`
 	Markers  []string `json:"markers"`
 	Dirs     []string `json:"dirs"`
 	Deep     []string `json:"deep"`
