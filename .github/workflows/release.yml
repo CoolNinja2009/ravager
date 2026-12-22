@@ -1,21 +1,69 @@
-# A tag such as v0.1.0 tests the code, builds the archives and publishes a GitHub release. The tag must agree with
-# engine.Version. A manual run makes the archives only, and publishes nothing.
+# Publishes a release by itself after each push to main that changes the program. The last number of the version
+# goes up by 1 each time (tools/next-version.sh). For a new first or second number, change engine.Version.
+# A manual run with "publish" also makes a release. Without "publish" it makes the archives only.
 name: Release
 
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+    # Only files that are in the program. A change of a document, a test or a workflow makes no release.
+    paths:
+      - "cmd/**"
+      - "internal/**"
+      - "go.mod"
+      - "go.sum"
+      - "!**/*.md"
+      - "!**/*_test.go"
+      - "!**/testdata/**"
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a release
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+# One run at a time, so two runs cannot take the same version.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
+  version:
+    name: Select the version
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+      publish: ${{ steps.next.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: next
+        env:
+          WANTED: ${{ github.event_name == 'push' || inputs.publish }}
+        run: |
+          base=$(sed -n 's/^var Version = "\(.*\)"$/\1/p' internal/engine/engine.go)
+          tags=$(git ls-remote --tags origin)
+          version=$(bash tools/next-version.sh "$base" <<< "$tags")
+          publish=$WANTED
+          if [ "$GITHUB_REF" != refs/heads/main ]; then publish=false; fi
+          if grep -q "^$GITHUB_SHA.refs/tags/v" <<< "$tags"; then
+            echo "::notice::This commit has a release already."
+            publish=false
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "Version $version, publish: $publish" >> "$GITHUB_STEP_SUMMARY"
+
   test:
     name: Test (${{ matrix.os }})
+    needs: version
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
+      fail-fast: false
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
     steps:
@@ -28,35 +76,35 @@ jobs:
 
   build:
     name: Build the archives
+    needs: version
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version: "1.26.x"
           check-latest: true
-      - name: Check the version
-        run: |
-          version=$(go run ./cmd/ravager version | awk 'NR == 1 { print $2 }')
-          test -n "$version"
-          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::The tag is $GITHUB_REF_NAME, but engine.Version is $version."
-            exit 1
-          fi
-          echo "VERSION=$version" >> "$GITHUB_ENV"
       - name: Build
         run: bash tools/package.sh "$VERSION"
+      - name: The program shows the version
+        run: |
+          tar -xzf "dist/ravager-$VERSION-linux-amd64.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/ravager-$VERSION-linux-amd64/ravager" version > version.txt
+          cat version.txt
+          grep -qx "ravager $VERSION" version.txt
       - uses: actions/upload-artifact@v7
         with:
-          name: ravager-${{ env.VERSION }}
+          name: ravager-${{ needs.version.outputs.version }}
           path: dist/*
           if-no-files-found: error
 
   publish:
     name: Publish
-    if: github.ref_type == 'tag'
-    needs: [test, build]
+    needs: [version, test, build]
+    if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -68,12 +116,16 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: Check the archives
+        working-directory: dist
+        run: sha256sum -c SHA256SUMS
       - uses: actions/attest-build-provenance@v4
         with:
           subject-path: dist/*
-      - name: Create the release
+      - name: Make the tag and the release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: >
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY"
-          --verify-tag --generate-notes --title "Ravager $GITHUB_REF_NAME"
+          gh release create "v$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA"
+          --title "Ravager v$VERSION" --generate-notes

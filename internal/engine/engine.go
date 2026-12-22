@@ -26,8 +26,9 @@ import (
 	"ravager/internal/scan"
 )
 
-// Version is the version of the tool.
-const Version = "0.1.0"
+// Version is the version of the tool. A release build sets it with -ldflags -X (tools/package.sh): the release
+// workflow adds 1 to the last number for each release. Change it here only for a new first or second number.
+var Version = "0.1.0"
 
 // ProjectActiveDays is the age limit of the project rule: a project whose source changed in this time is
 // "project_active" and goes to review.

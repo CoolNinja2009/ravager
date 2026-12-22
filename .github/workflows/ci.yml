@@ -5,7 +5,29 @@ name: CI
 on:
   push:
     branches: [main]
+    # A change of the README, the license or another document starts nothing. A test reads docs/checks.md.
+    paths:
+      - "**/*.go"
+      - "go.mod"
+      - "go.sum"
+      - "internal/**"
+      - "tools/**"
+      - "!**/*.md"
+      - "docs/checks.md"
+      - ".gitattributes"
+      - ".github/workflows/ci.yml"
   pull_request:
+    paths:
+      - "**/*.go"
+      - "go.mod"
+      - "go.sum"
+      - "internal/**"
+      - "tools/**"
+      - "!**/*.md"
+      - "docs/checks.md"
+      - ".gitattributes"
+      - ".github/workflows/ci.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read

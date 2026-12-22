@@ -1588,7 +1588,8 @@ All changes are compatible additions to format version 1.
   these systems make one installed app folder, so the evidence is reliable. The help text of `scan`, `clean`
   and `unfold` is in `cmd/ravager/help.go`, with one text for Windows and one for macOS and Linux.
 - **A workflow file** (`.github/workflows/ci.yml`) runs the format check, build, vet and the tests on Windows, macOS
-  and Linux runners, and `crosscheck`. `release.yml` makes the release archives from a version tag. `codeql.yml`
+  and Linux runners, and `crosscheck`. `release.yml` publishes a release after each push to `main` that
+  changes the program. `codeql.yml`
   and `vulncheck.yml` look for security faults.
 
 ### 13.12 The sequence

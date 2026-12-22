@@ -5,7 +5,18 @@ name: Vulnerabilities
 on:
   push:
     branches: [main]
+    # Only Go code and its dependencies.
+    paths:
+      - "**/*.go"
+      - "go.mod"
+      - "go.sum"
+      - ".github/workflows/vulncheck.yml"
   pull_request:
+    paths:
+      - "**/*.go"
+      - "go.mod"
+      - "go.sum"
+      - ".github/workflows/vulncheck.yml"
   schedule:
     - cron: "41 4 * * 1"
 

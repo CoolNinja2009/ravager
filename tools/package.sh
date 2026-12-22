@@ -26,7 +26,7 @@ for target in windows/amd64 windows/arm64 darwin/amd64 darwin/arm64 linux/amd64 
   cp -r "$work/LICENSE" "$work/NOTICE.md" "$work/README.md" "$work/USAGE.md" "$work/licenses" "$work/$name/"
   exe=ravager
   if [ "$os" = windows ]; then exe=ravager.exe; fi
-  CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w" -o "$work/$name/$exe" ./cmd/ravager
+  CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w -X ravager/internal/engine.Version=$version" -o "$work/$name/$exe" ./cmd/ravager
   if [ "$os" = windows ]; then
     (cd "$work" && zip -qr - "$name") > "dist/$name.zip"
   else
