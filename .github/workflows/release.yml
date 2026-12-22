@@ -65,7 +65,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        # An Intel Mac: GitHub often has no free Apple silicon runner, and then the release stops. CI tests both.
+        os: [windows-latest, macos-26-intel, ubuntu-latest]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
