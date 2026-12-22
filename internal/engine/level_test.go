@@ -23,6 +23,17 @@ func wantLevel(t *testing.T, e *Engine, rule, category string) string {
 	return rules.DefaultLevel(category)
 }
 
+// hasSurface tells if the pack has a rule of the level surface with a path on the system of the engine. The pack has
+// none for macOS, so the level surface is empty there.
+func hasSurface(e *Engine) bool {
+	for _, r := range e.Pack.Rules {
+		if len(r.Patterns) > 0 && r.EffectiveLevel() == "surface" {
+			return true
+		}
+	}
+	return false
+}
+
 func TestCandidatesHaveALevelAndTheFlagFilters(t *testing.T) {
 	f := build(t)
 	all := runScan(t, f, f.Env, Options{}, nil)
@@ -37,8 +48,9 @@ func TestCandidatesHaveALevelAndTheFlagFilters(t *testing.T) {
 		}
 		seen[c.Level] = true
 	}
-	if !seen["surface"] || !seen["deep"] {
-		t.Errorf("the fixture should have surface and deep items, has %v", seen)
+	surfaceRules := hasSurface(eng)
+	if seen["surface"] != surfaceRules || !seen["deep"] {
+		t.Errorf("the fixture should have deep items, and surface items only when a rule gives them (%v), has %v", surfaceRules, seen)
 	}
 	// The group never depends on the level.
 	prev := 0
@@ -76,7 +88,7 @@ func TestCandidatesHaveALevelAndTheFlagFilters(t *testing.T) {
 		t.Errorf("--level all gave %d items, no level gave %d", prev, len(all.cands))
 	}
 	surface := runScan(t, f, f.Env, Options{Level: "surface"}, nil)
-	if len(surface.cands) == 0 || len(surface.cands) >= len(all.cands) {
+	if (len(surface.cands) > 0) != surfaceRules || len(surface.cands) >= len(all.cands) {
 		t.Errorf("--level surface gave %d of %d items", len(surface.cands), len(all.cands))
 	}
 }
