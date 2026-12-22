@@ -53,6 +53,8 @@ const (
 	WhyUnexpected = "unexpected_item"
 	// WhyInUse: a process keeps a file of the item open.
 	WhyInUse = "in_use"
+	// WhyNeedsAdmin: this process has no right to move the item. An elevated clean can move it (NeedsAdmin).
+	WhyNeedsAdmin = "needs_admin"
 	// WhyMoveFailed: the move failed for another reason. Error has the details.
 	WhyMoveFailed = "move_failed"
 	// WhyReparse: a path is a link (a junction, a symbolic link or another reparse point). Unfold and the Trash

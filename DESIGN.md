@@ -711,6 +711,9 @@ does not document. Thus Ravager makes the paths short before the move, with rena
   code of the move. When the undo fails, the run stops (`after_check`). The manifest stays, so `unfold` can
   finish the work. When a rename of the fold fails, the fold is undone in the same way, and the item is kept
   (`in_use` for a sharing, lock or access error of Windows, else `move_failed`).
+- **Rights.** Before the move, and in a dry run, Ravager asks Windows for the right to move the item (`DELETE` on the
+  item, or `FILE_DELETE_CHILD` on its parent folder). When both are denied, the item is kept with the why
+  `needs_admin`. A host program can then start the same `clean --from` as an administrator of the same user account.
 - **The restore.** An item that the user restores from the Recycle Bin comes back folded. `ravager unfold
   <folder>` (`recycle.Unfold`) reads the manifest, puts each part back at its original place in the opposite
   order, removes the manifest and `.ravager-long` when they hold nothing else, and sets the times back. The
