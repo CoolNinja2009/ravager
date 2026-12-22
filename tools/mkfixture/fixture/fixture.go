@@ -162,13 +162,11 @@ func ModuleTmp() string {
 	}
 }
 
-// Resolve gives the path with each link of its existing part resolved. On Windows it gives the path as it is.
+// Resolve gives the path with each link of its existing part resolved. On Windows it also gives the long form of
+// a short name (RUNNER~1), because the exact reader refuses a path that is not the final path.
 // The exact reader of macOS and Linux refuses a link in the path of a folder, and /var is a link on macOS
 // (the system temporary folder is below it), so the fixture and the fake environment use the resolved path.
 func Resolve(p string) string {
-	if env.Host == env.Windows {
-		return p
-	}
 	var tail []string
 	cur := filepath.Clean(p)
 	for {
