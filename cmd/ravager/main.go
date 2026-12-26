@@ -48,7 +48,7 @@ Usage:
   ravager explain <path> [--json] [--orphan-days n] [--stale-days n] [--stale-min-size n]
   ravager rules [--json]
   ravager version [--json]
-  ravager clean --from <file> [--dry-run] [--review] [--delete-safe] [--json] [--stdin-cancel]
+  ravager clean --from <file> [--dry-run] [--review] [--delete-safe|--delete-made] [--json] [--stdin-cancel]
                [--orphan-days n] [--stale-days n] [--stale-min-size n]
   ravager unfold <folder> [--json]
   ravager feedback <keep|clean|keep-always|forget> <path> [--json]
@@ -188,6 +188,7 @@ type args struct {
 	out         string // scan: the file for the JSON lines
 	dryRun      bool   // clean
 	deleteSafe  bool   // clean
+	deleteMade  bool   // clean
 	review      bool   // clean
 	stdinCancel bool   // clean: cancel the run when standard input closes
 	scanOnly    bool   // an option of scan only was given (category, min-size, all-drives)
@@ -198,8 +199,8 @@ func (a args) checkFor(cmd string) error {
 	if cmd != "scan" && a.out != "" {
 		return fmt.Errorf("--out is an option of scan")
 	}
-	if cmd != "clean" && (a.from != "" || a.dryRun || a.review || a.stdinCancel || a.deleteSafe) {
-		return fmt.Errorf("--from, --dry-run, --review, --delete-safe and --stdin-cancel are options of clean")
+	if cmd != "clean" && (a.from != "" || a.dryRun || a.review || a.stdinCancel || a.deleteSafe || a.deleteMade) {
+		return fmt.Errorf("--from, --dry-run, --review, --delete-safe, --delete-made and --stdin-cancel are options of clean")
 	}
 	if cmd == "feedback" && (a.scanOnly || a.limits != (detect.Thresholds{})) {
 		return fmt.Errorf("feedback takes only an action, a path and --json")
@@ -257,6 +258,8 @@ func parseArgs(in []string) (args, error) {
 			a.review = true
 		case "delete-safe":
 			a.deleteSafe = true
+		case "delete-made":
+			a.deleteMade = true
 		case "stdin-cancel":
 			a.stdinCancel = true
 		case "out":
@@ -575,7 +578,7 @@ func cmdClean(ctx context.Context, a args, e env.Env, p *rules.Pack, stdin io.Re
 		return exitFailure
 	}
 	eng.Feedback = book
-	sum := eng.Clean(ctx, items, recycle.New(newBin(e)), engine.CleanOptions{Limits: a.limits, DryRun: a.dryRun, Review: a.review, DeleteSafe: a.deleteSafe}, sink)
+	sum := eng.Clean(ctx, items, recycle.New(newBin(e)), engine.CleanOptions{Limits: a.limits, DryRun: a.dryRun, Review: a.review, DeleteSafe: a.deleteSafe, DeleteMade: a.deleteMade}, sink)
 	switch {
 	case j != nil && j.Err() != nil:
 		fmt.Fprintf(stderr, "ravager clean: cannot write the output: %v\n", j.Err())

@@ -139,6 +139,8 @@ type CleanOptions struct {
 	// DeleteSafe deletes the items that are safe and that a program makes again (Detail.Regenerable)
 	// permanently. The other items go to the Recycle Bin.
 	DeleteSafe bool
+	// DeleteMade deletes each item that a program makes again permanently, also of the group review.
+	DeleteMade bool
 }
 
 // CleanSummary is the result of clean.
@@ -317,7 +319,7 @@ const sharedAge = time.Second
 // million files. The returned function ends it.
 func (e *Engine) reportRemoved(sink out.CleanSink, o CleanOptions) func() {
 	p, ok := sink.(interface{ Progress(out.Progress) })
-	if !ok || !o.DeleteSafe || o.DryRun {
+	if !ok || !(o.DeleteSafe || o.DeleteMade) || o.DryRun {
 		return func() {}
 	}
 	s, stop, done := e.shared, make(chan struct{}), make(chan struct{})
@@ -439,7 +441,7 @@ func (e *Engine) cleanOne(ctx context.Context, it CleanItem, inside bool, m *rec
 	if res.rec.Size > size {
 		size = res.rec.Size
 	}
-	line.Deleted = o.DeleteSafe && d.Group == "safe" && d.Regenerable
+	line.Deleted = d.Regenerable && (o.DeleteMade || o.DeleteSafe && d.Group == "safe")
 	var plan recycle.Outcome
 	if line.Deleted {
 		err = m.CheckDelete(path)

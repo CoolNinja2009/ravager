@@ -20,7 +20,7 @@ section 13 is correct.
 - The program has no large runtime. It has its own inference code. The rule pack and the models are inside the
   program file (`go:embed`).
 - The models only sort and explain. Only a rule or a detector can put an item in the Safe group.
-- Ravager deletes permanently only with `clean --delete-safe`, and only `safe` items of a rule that an app makes
+- Ravager deletes permanently only with `clean --delete-safe` or `--delete-made`, and only items that an app makes
   again (section 8, "Speed and permanent delete"). In all other cases, the `clean` command moves items to the Recycle Bin (Windows) or to the
   Trash (macOS and Linux).
 - Ravager reads file names, sizes, dates and attributes only. It never reads file contents, with one
@@ -558,7 +558,7 @@ Commands:
 | `scan [paths] [--json] [--out file] [--category c,...] [--min-size n] [--all-drives]` | Find the candidates. Without paths, scan the known locations of the rules, and search for projects in the user profile folder and in the user-work known folders outside it. `--all-drives` also searches each fixed drive (not with paths). With paths, the project search is limited to them, and a rule reports only the folders inside them |
 | `scan ... [--orphan-days n] [--stale-days n] [--stale-min-size n]` | The thresholds of the built-in detectors (section 5a). `explain` and `rules` take them too |
 | `explain <path> [--json]` | Give the group, the scores and the reasons for one path, also when it is not a candidate |
-| `clean --from <file> [--dry-run] [--review] [--delete-safe] [--json]` | Move the listed candidates to the Recycle Bin (section 8). Also takes the thresholds of the built-in detectors |
+| `clean --from <file> [--dry-run] [--review] [--delete-safe\|--delete-made] [--json]` | Move the listed candidates to the Recycle Bin (section 8). Also takes the thresholds of the built-in detectors |
 | `unfold <folder> [--json]` | Put the parts of a folded folder back after a restore from the Recycle Bin (section 8, "Long paths") |
 | `feedback <keep or clean or keep-always or forget> <path> [--json]` | Record a decision of the user in `feedback.jsonl` (section 9.5). The path goes through `env.Canonical` and need not exist. `keep-always` puts the path on the exclusion list, and `forget` takes it off (the path must be on the list as it is: not a path inside it). `clean` itself writes no feedback line |
 | `feedback list [--json]` | Write the exclusion list |
@@ -642,7 +642,8 @@ files. When the rename is not possible, the mover uses the shell as before. All 
 moves go one at a time. The checks and the deletes of different items run at the same time (`CleanWorkers`).
 With `--delete-safe`, an item with the group `safe` that is regenerable goes to the bin in the same way. Then
 `recycle.Purge` deletes it there with many threads, without a step into a link. The `$I` record goes last, so a killed
-run leaves an item that the user can restore. Such an item needs no space in the bin, and its line has
+run leaves an item that the user can restore. `--delete-made` does the same for each regenerable item, also of the
+group `review`. Such an item needs no space in the bin, and its line has
 `"deleted":true`. If an app uses a shader cache or a temporary folder, the run deletes the files that are not open and
 gives the size of the rest in `left`. A fixture with 60 projects and 60,000 files: 41.9 s before, 0.7 s with the move
 and 2.2 s with the delete.

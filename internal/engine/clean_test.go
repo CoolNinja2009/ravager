@@ -651,6 +651,31 @@ func TestCleanDeletesOnlySafeItems(t *testing.T) {
 	}
 }
 
+// TestCleanDeletesAllThatIsMade: with DeleteMade the group is not important, but an item that no program makes again
+// goes to the bin.
+func TestCleanDeletesAllThatIsMade(t *testing.T) {
+	f := build(t)
+	made, other := 0, 0
+	for _, c := range runClean(t, f, scanLines(t, f), CleanOptions{Review: true, DeleteMade: true, DryRun: true}, &fakebin.Direct{Bin: newBin(t)}, nil).items {
+		if c.Result != out.ResultWouldClean {
+			continue
+		}
+		ex := newEngine(t, f.Env, out.Discard{}).Explain(context.Background(), c.Path)
+		if c.Deleted != (ex.Item != nil && ex.Item.Regenerable) {
+			t.Fatalf("%+v", c)
+		}
+		if c.Deleted && c.Group == "review" {
+			made++
+		}
+		if !c.Deleted {
+			other++
+		}
+	}
+	if made == 0 || other == 0 {
+		t.Fatalf("made %d other %d", made, other)
+	}
+}
+
 // TestCleanDeleteNeedsTheRename: when the item cannot leave with one rename, it stays complete.
 func TestCleanDeleteNeedsTheRename(t *testing.T) {
 	f := build(t)

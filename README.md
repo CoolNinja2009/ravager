@@ -20,7 +20,8 @@ Ravager is in development. Make a dry run before each clean.
 ## Safety
 
 - **The bin by default.** `clean` moves items to the Recycle Bin or the Trash. Ravager never empties it. Only with
-  `--delete-safe` does it delete `safe` items that apps make again. You can't undo that.
+  `--delete-safe` does it delete `safe` items that apps make again, and with `--delete-made` also those of the
+  group `review`. You can't undo that.
 - **You select the items.** `clean` moves only the items in the list that you give it, and only `safe` items
   unless you add `--review`.
 - **A second check.** Immediately before each move, Ravager checks the item again: the rule, the programs that
