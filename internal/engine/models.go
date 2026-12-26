@@ -107,6 +107,10 @@ func (r *run) scanNetwork() {
 	if r.e.Ranker == nil || !r.wants("unknown") {
 		return
 	}
+	type sub struct {
+		path, name string
+	}
+	var apps []sub
 	for _, place := range r.e.Env.Folders(env.SetOrphan) {
 		if place == "" || !r.touches(place) {
 			continue
@@ -124,33 +128,39 @@ func (r *run) scanNetwork() {
 			if !r.touches(app) {
 				continue
 			}
-			subs, _ := r.e.readDir(app)
-			var all scan.Rec
-			for _, s := range subs {
-				switch {
-				case s.Err != nil || s.Reparse || s.Mount:
-					continue
-				case !s.Dir:
-					size := s.Size
-					if s.Cloud {
-						size = 0
-					}
-					all.AddFile(s.Name, size, s.Mod)
-					continue
-				case s.Cloud:
-					continue
-				}
-				p := env.Join(app, s.Name)
-				rec, _ := scan.Measure(r.ctx, p, r.scanCfg())
-				if r.inScope(p) && r.networkLikely(p, &rec) {
-					r.publish(r.evaluate(item{path: p, origin: protect.FromRule, det: detect.NetworkID, app: en.Name}))
-				}
-			}
-			if !hasSubFolder(subs) && r.inScope(app) && r.networkLikely(app, &all) {
-				r.publish(r.evaluate(item{path: app, origin: protect.FromRule, det: detect.NetworkID, app: en.Name, top: true}))
-			}
+			apps = append(apps, sub{app, en.Name})
 		}
 	}
+	inOrder(r.ctx, apps, func(a sub) []result {
+		app := a.path
+		var found []result
+		subs, _ := r.e.readDir(app)
+		var all scan.Rec
+		for _, s := range subs {
+			switch {
+			case s.Err != nil || s.Reparse || s.Mount:
+				continue
+			case !s.Dir:
+				size := s.Size
+				if s.Cloud {
+					size = 0
+				}
+				all.AddFile(s.Name, size, s.Mod)
+				continue
+			case s.Cloud:
+				continue
+			}
+			p := env.Join(app, s.Name)
+			rec, _ := scan.Measure(r.ctx, p, r.scanCfg())
+			if r.inScope(p) && r.networkLikely(p, &rec) {
+				found = append(found, r.evaluate(item{path: p, origin: protect.FromRule, det: detect.NetworkID, app: a.name}))
+			}
+		}
+		if !hasSubFolder(subs) && r.inScope(app) && r.networkLikely(app, &all) {
+			found = append(found, r.evaluate(item{path: app, origin: protect.FromRule, det: detect.NetworkID, app: a.name, top: true}))
+		}
+		return found
+	}, func(res result) { r.publish(res) })
 }
 
 // hasSubFolder tells if a listing has a folder (also a link to a folder or an entry that it could not read).

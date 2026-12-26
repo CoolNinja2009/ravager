@@ -43,9 +43,9 @@ in the review group.
 Exit codes: 0 success, 1 wrong usage, 2 success but some folders were not read, 3 failure.
 `
 
-const cleanHelpWindows = `Usage: ravager clean --from <file> [--dry-run] [--review] [--json] [--stdin-cancel]
+const cleanHelpWindows = `Usage: ravager clean --from <file> [--dry-run] [--review] [--delete-safe] [--json] [--stdin-cancel]
 
-Move the items of a file to the Recycle Bin. Ravager never deletes permanently.
+Move the items of a file to the Recycle Bin. Only --delete-safe deletes permanently.
 
 The file has JSON lines: the candidate lines of "ravager scan --json", or lines with only "id" and "path".
 Other lines of the scan output are ignored. The file can be UTF-8 (with or without a BOM) or UTF-16
@@ -68,6 +68,8 @@ Options:
   --from <file>      The file with the items.
   --dry-run          Do all the checks, but move nothing. Nothing on the disk changes.
   --review           Also move items of the group review. Without it, only safe items move.
+  --delete-safe      Delete the safe items that programs make again (caches, build output) permanently, with
+                     no way back. They need no space in the Recycle Bin. The other items go to the bin.
   --json             Write one JSON object on each line (format version 1).
   --stdin-cancel     Ravager stops the run as for Ctrl+C when standard input closes (or cannot be read). For a
                      program that starts Ravager with pipes. The item in work is finished first. Each

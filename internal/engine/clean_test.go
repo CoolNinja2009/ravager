@@ -288,7 +288,7 @@ func TestCleanAfterCheckStopsTheRun(t *testing.T) {
 			if !res.sum.Stopped || !res.done.Stopped || len(res.errs) != 1 || res.errs[0].Why != recycle.WhyAfterCheck {
 				t.Fatalf("%+v %+v", res.done, res.errs)
 			}
-			if len(res.order) != 0 || !exists(fxPath(f.Root).abs(f.Rel(fixture.GoBuild))) {
+			if len(res.order) != 0 || len(bin.Moved()) > 1 {
 				t.Fatal("the run did not stop at the first item")
 			}
 		})
@@ -412,7 +412,8 @@ func TestCleanRestoresANukedFile(t *testing.T) {
 	lines := pick(t, f, scanLines(t, f), rel, f.Rel(fixture.OldSafe))
 	bin := newBin(t)
 	bin.Nuke = true
-	res := runClean(t, f, lines, CleanOptions{Review: true}, bin, nil)
+	// one worker: the installer is the first item, so its error stops the run before the folder
+	res := runClean(t, f, lines, CleanOptions{Review: true}, bin, func(e *Engine) { e.CleanWorkers = 1 })
 	if !res.sum.Stopped || len(res.errs) != 1 || !strings.Contains(res.errs[0].Error, "restored") {
 		t.Fatalf("%+v %+v", res.done, res.errs)
 	}
@@ -620,4 +621,48 @@ func exeSuffix(os env.OS) string {
 		return ".exe"
 	}
 	return ""
+}
+
+// TestCleanDeletesOnlySafeItems: with DeleteSafe, a safe item that a program makes again goes permanently, also from
+// a full bin. An item of the group review goes to the bin. Nothing else changes.
+func TestCleanDeletesOnlySafeItems(t *testing.T) {
+	for _, dry := range []bool{true, false} {
+		f := build(t)
+		lines := pick(t, f, scanLines(t, f), f.Rel(fixture.OldSafe), f.Rel(fixture.GoBuild), f.Rel(fixture.Installer))
+		bin := &fakebin.Direct{Bin: newBin(t)}
+		res := runClean(t, f, lines, CleanOptions{Review: true, DeleteSafe: true, DryRun: dry}, bin, nil)
+		n, gone := 0, 0
+		for _, c := range res.items {
+			want := c.Group == "safe"
+			if c.Deleted != want || (want && c.BinPath != "") || c.Why != "" || c.Error != "" {
+				t.Fatalf("dry %v: %+v", dry, c)
+			}
+			if want {
+				n++
+			}
+			if !exists(c.Path) {
+				gone++
+			}
+		}
+		left, _ := os.ReadDir(bin.Dir)
+		if n == 0 || (dry && (gone != 0 || len(left) != 0)) || (!dry && (gone != len(res.items) || len(left) != 2*(gone-n))) {
+			t.Fatalf("dry %v: safe %d gone %d left %d of %d", dry, n, gone, len(left), len(res.items))
+		}
+	}
+}
+
+// TestCleanDeleteNeedsTheRename: when the item cannot leave with one rename, it stays complete.
+func TestCleanDeleteNeedsTheRename(t *testing.T) {
+	f := build(t)
+	bin := &fakebin.Direct{Bin: newBin(t), Slow: true}
+	res := runClean(t, f, pick(t, f, scanLines(t, f), f.Rel(fixture.GoBuild)), CleanOptions{DeleteSafe: true}, bin, nil)
+	c := res.order[0]
+	if c.Result != out.ResultKept || c.Why != recycle.WhyInUse || c.Deleted || !exists(c.Path) || len(bin.Moved()) != 0 {
+		t.Fatalf("%+v", c)
+	}
+	// a system with no direct bin deletes nothing
+	res = runClean(t, f, pick(t, f, scanLines(t, f), f.Rel(fixture.GoBuild)), CleanOptions{DeleteSafe: true}, newBin(t), nil)
+	if c := res.order[0]; c.Result != out.ResultKept || c.Why != recycle.WhyNoDelete || !exists(c.Path) {
+		t.Fatalf("%+v", c)
+	}
 }

@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -61,7 +62,11 @@ type Engine struct {
 	// excluded path is not a candidate too (why contains_excluded). Scan, explain and clean all use it.
 	Feedback *feedback.Book
 
+	// CleanWorkers is the number of items that a clean works on at the same time. 0: by the processor.
+	CleanWorkers int
+
 	matcher *detect.Matcher
+	shared  *shared // only during a clean
 }
 
 // New makes an engine.
@@ -155,7 +160,9 @@ type activeVal struct {
 func newRun(e *Engine, ctx context.Context, o Options) *run {
 	r := &run{e: e, ctx: ctx, opts: o, active: map[string]*activeVal{}, allHits: map[string]bool{},
 		limits: o.Limits.WithDefaults()}
-	if e.Procs != nil {
+	if e.shared != nil {
+		r.procs, _ = e.shared.read(e, false)
+	} else if e.Procs != nil {
 		r.procs = e.Procs()
 	}
 	return r
@@ -277,13 +284,42 @@ func (r *run) scanRules() map[string]bool {
 			items = append(items, item{path: p, origin: protect.FromRule, rule: x.rule})
 		}
 	}
-	for _, it := range items {
-		if r.ctx.Err() != nil {
-			break
-		}
-		r.publish(r.evaluate(it))
-	}
+	inOrder(r.ctx, items, func(it item) []result { return []result{r.evaluate(it)} }, func(res result) { r.publish(res) })
 	return matched
+}
+
+// inOrder runs work for the values at the same time and gives the results to use in the order of the values, so the
+// output is the same as with one thread. Many folders are small: the threads of one measure cannot share them.
+func inOrder[T, R any](ctx context.Context, values []T, work func(T) []R, use func(R)) {
+	n := min(max(runtime.NumCPU()/2, 2), 4)
+	done := make([]chan []R, len(values))
+	for i := range done {
+		done[i] = make(chan []R, 1)
+	}
+	var next atomic.Int64
+	for range min(n, len(values)) {
+		go func() {
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= len(values) {
+					return
+				}
+				var res []R
+				if ctx.Err() == nil {
+					res = work(values[i])
+				}
+				done[i] <- res
+			}
+		}()
+	}
+	for _, c := range done {
+		for _, res := range <-c {
+			if ctx.Err() != nil {
+				break
+			}
+			use(res)
+		}
+	}
 }
 
 // admit is the one place where the candidate pipeline calls the Protected check.

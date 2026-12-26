@@ -141,3 +141,27 @@ func (b *Bin) Where(path string) string {
 	defer b.mu.Unlock()
 	return b.moved[env.Key(path)]
 }
+
+// Direct is a fake bin that takes an item with one rename and a $I file, as the Recycle Bin of Windows does.
+type Direct struct {
+	*Bin
+	// Slow makes MoveDirect refuse each item, so the mover uses Move.
+	Slow bool
+}
+
+// Root gives one root for all paths.
+func (d *Direct) Root(path string) (string, error) { return d.Dir, nil }
+
+// MoveDirect moves the item with Move and writes a $I file.
+func (d *Direct) MoveDirect(path string, size int64) (recycle.Receipt, bool) {
+	if d.Slow {
+		return recycle.Receipt{}, false
+	}
+	r, err := d.Move(path)
+	if err != nil {
+		return r, false
+	}
+	dir, base := filepath.Split(r.BinPath)
+	b := recycle.IRecord{Size: size, Path: path, Deleted: time.Now()}.Bytes()
+	return r, os.WriteFile(filepath.Join(dir, "$I"+base[2:]), b, 0o600) == nil
+}

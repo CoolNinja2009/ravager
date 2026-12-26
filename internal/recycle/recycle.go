@@ -16,7 +16,8 @@
 // before the move: renames inside the item make all paths short (fold.go, DESIGN.md section 8, "Long
 // paths"). When the move does not succeed, the fold is undone.
 //
-// Ravager never deletes permanently. No code here falls back to a delete when the bin refuses an item.
+// Only Purge deletes permanently, and only an item that the caller checked with CheckDelete (clean --delete-safe).
+// No code here falls back to a delete when the bin refuses an item.
 package recycle
 
 import (
@@ -25,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 	"time"
 
 	"ravager/internal/env"
@@ -71,6 +73,8 @@ const (
 	WhyAfterCheck = "after_check"
 	// WhyPartial: the move failed, but a part of the item is gone. This error is always fatal.
 	WhyPartial = "partial_move"
+	// WhyNoDelete: the bin of this system cannot take an item for a permanent delete (Purge).
+	WhyNoDelete = "no_delete"
 )
 
 // Error is the error of a check or a move. A fatal error stops the complete clean run.
@@ -170,11 +174,81 @@ type Bin interface {
 	Hold() bool
 }
 
-// Mover moves items through a Bin, with the barriers before and after the move.
+// Direct is a Bin that can move an item with one rename into the folder of the bin (the Recycle Bin of
+// Windows). The time does not depend on the number of files in the item, and one rename cannot delete a file.
+type Direct interface {
+	// Root gives the root of the volume of a path. The settings and the used size of the bin are read one time
+	// for each root and mover.
+	Root(path string) (string, error)
+	// MoveDirect moves the item. False means that it changed nothing: the mover then uses Move.
+	MoveDirect(path string, size int64) (Receipt, bool)
+}
+
+// Mover moves items through a Bin, with the barriers before and after the move. Check and Move can run at the
+// same time for different items.
 type Mover struct {
 	Bin Bin
 	// Now gives the time. The default is time.Now.
 	Now func() time.Time
+
+	mu    sync.Mutex
+	vols  map[string]Volume  // a Direct bin: the settings of each root
+	taken map[string]int64   // the space of the bin that the items of this mover take, for each root
+	ready map[string]checked // the items that passed Check
+	purge map[string]bool    // the items in the bin that Purge can delete
+}
+
+// checked is what Check keeps for Move.
+type checked struct {
+	root string
+	size int64
+	plan *Plan
+	// direct: the item is for Purge. When the rename is not possible, it stays.
+	direct bool
+}
+
+// volume gives the settings of the bin for an item, and the root of a Direct bin.
+func (m *Mover) volume(path string) (Volume, string, error) {
+	d, ok := m.Bin.(Direct)
+	if !ok {
+		v, err := m.Bin.Volume(path)
+		return v, "", err
+	}
+	root, err := d.Root(path)
+	if err != nil {
+		return Volume{}, "", err
+	}
+	root = env.Key(root)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v, ok := m.vols[root]
+	if !ok {
+		if v, err = m.Bin.Volume(path); err != nil {
+			return v, "", err
+		}
+		if m.vols == nil {
+			m.vols, m.taken = map[string]Volume{}, map[string]int64{}
+		}
+		m.vols[root] = v
+	}
+	return v, root, nil
+}
+
+// take keeps space in the bin for an item. False: another item took it.
+func (m *Mover) take(path, root string, v Volume, size int64, p *Plan) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if root != "" && !v.NoLimit {
+		if size > v.Capacity-v.Used-m.taken[root]-Margin(v.Capacity) {
+			return false
+		}
+		m.taken[root] += size
+	}
+	if m.ready == nil {
+		m.ready = map[string]checked{}
+	}
+	m.ready[env.Key(path)] = checked{root: root, size: size, plan: p}
+	return true
 }
 
 // New makes a mover for a bin.
@@ -194,7 +268,7 @@ func Margin(capacity int64) int64 {
 // item. It also makes the plan of the fold, so the outcome tells how many parts a move would fold. It
 // changes nothing. A dry run calls it too.
 func (m *Mover) Check(path string, size int64) (Outcome, error) {
-	v, err := m.Bin.Volume(path)
+	v, root, err := m.volume(path)
 	if err != nil {
 		// A bin can refuse the item itself with a why code (the Trash: reparse or mount). It keeps the item.
 		var re *Error
@@ -233,6 +307,9 @@ func (m *Mover) Check(path string, size int64) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, err
 	}
+	if !m.take(path, root, v, size, p) {
+		return Outcome{}, Keep(WhyBinFull, fmt.Errorf("%d bytes, and the other items of this run need the free part of the bin (%s)", size, v.Source))
+	}
 	return Outcome{Folded: len(p.Parts)}, nil
 }
 
@@ -258,7 +335,31 @@ func (m *Mover) plan(path string) (*Plan, error) {
 // For a folder with a path that is too long for the bin, Move first folds the item (fold.go). When the move
 // does not succeed and the item is still there, Move undoes the fold. When the undo fails, the error is fatal,
 // and the manifest stays in the item for "ravager unfold".
+//
+// A Direct bin gets the item with one rename. When that is not possible, the item goes through Bin.Move.
 func (m *Mover) Move(path string) (Outcome, error) {
+	m.mu.Lock()
+	c, isChecked := m.ready[env.Key(path)]
+	delete(m.ready, env.Key(path))
+	m.mu.Unlock()
+	o, err := m.move(path, c)
+	if err != nil && isChecked && c.root != "" {
+		m.mu.Lock()
+		m.taken[c.root] -= c.size
+		m.mu.Unlock()
+	}
+	if err == nil && c.direct {
+		m.mu.Lock()
+		if m.purge == nil {
+			m.purge = map[string]bool{}
+		}
+		m.purge[env.Key(o.BinPath)] = true
+		m.mu.Unlock()
+	}
+	return o, err
+}
+
+func (m *Mover) move(path string, c checked) (Outcome, error) {
 	now := time.Now
 	if m.Now != nil {
 		now = m.Now
@@ -267,9 +368,11 @@ func (m *Mover) Move(path string) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, Keep(WhyMoveFailed, err)
 	}
-	p, err := m.plan(path)
-	if err != nil {
-		return Outcome{}, err
+	p := c.plan
+	if p == nil {
+		if p, err = m.plan(path); err != nil {
+			return Outcome{}, err
+		}
 	}
 	var fd *folding
 	if len(p.Parts) > 0 {
@@ -278,16 +381,27 @@ func (m *Mover) Move(path string) (Outcome, error) {
 			return Outcome{}, err
 		}
 	}
+	// The time of a record can be a little before the time here (other clocks, rounding).
+	since := now().Add(-2 * time.Second)
+	var r Receipt
+	var moveErr error
+	direct := false
+	if d, ok := m.Bin.(Direct); ok && c.plan != nil {
+		r, direct = d.MoveDirect(path, c.size)
+	}
+	if c.direct && !direct {
+		return Outcome{}, Keep(WhyInUse, errors.New("the item could not leave its place in one step"))
+	}
 	hold := ""
-	if fi.Mode().IsRegular() && m.Bin.Hold() {
+	if !direct && fi.Mode().IsRegular() && m.Bin.Hold() {
 		hold, err = makeHold(path)
 		if err != nil {
 			return Outcome{}, Keep(WhyNoHold, err)
 		}
 	}
-	// The time of a record can be a little before the time here (other clocks, rounding).
-	since := now().Add(-2 * time.Second)
-	r, moveErr := m.Bin.Move(path)
+	if !direct {
+		r, moveErr = m.Bin.Move(path)
+	}
 	_, statErr := os.Lstat(env.Long(path))
 	gone := errors.Is(statErr, os.ErrNotExist)
 	var result error

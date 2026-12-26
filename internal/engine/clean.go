@@ -9,12 +9,16 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"ravager/internal/apps"
 	"ravager/internal/detect"
 	"ravager/internal/env"
 	"ravager/internal/out"
@@ -132,6 +136,9 @@ type CleanOptions struct {
 	Limits detect.Thresholds // the thresholds of the built-in detectors, as for explain
 	DryRun bool              // do the checks and the barriers before the move, but move nothing
 	Review bool              // also move items of the group review
+	// DeleteSafe deletes the items that are safe and that a program makes again (Detail.Regenerable)
+	// permanently. The other items go to the Recycle Bin.
+	DeleteSafe bool
 }
 
 // CleanSummary is the result of clean.
@@ -158,28 +165,53 @@ func (e *Engine) Clean(ctx context.Context, items []CleanItem, m *recycle.Mover,
 			list = append(list, it)
 		}
 	}
-	for i, it := range list {
+	e.shared = &shared{}
+	defer func() { e.shared = nil }()
+	// An item is inside another listed item when a folder above it is in the list.
+	insideOther := func(p string) bool {
+		k := env.Key(p)
+		for up := filepath.Dir(k); up != k; k, up = up, filepath.Dir(up) {
+			if seen[up] {
+				return true
+			}
+		}
+		return false
+	}
+	var mu sync.Mutex // sum, again and the lines
+	var again []CleanItem
+	// one does the work of an item. alone: no other item changes the disk at the same time.
+	one := func(it CleanItem, alone bool) {
+		if e.shared.isStopped() {
+			return
+		}
 		if ctx.Err() != nil {
 			// A cancel (Ctrl+C, or the end of standard input with --stdin-cancel): each item that remains is kept
 			// with the values of the file, so each item of the file gets one line.
+			mu.Lock()
+			defer mu.Unlock()
 			sum.Stopped = true
 			sum.Kept++
 			sink.CleanItem(out.CleanLine{ID: it.ID, Path: filepath.Clean(env.Short(it.Path)), Kind: it.Kind,
 				Group: it.Group, Rule: it.Rule, Result: out.ResultKept, Why: WhyCancelled, BlockedBy: []string{}})
-			continue
+			return
 		}
-		inside := false
-		for k, other := range list {
-			if k != i && env.Strictly(env.Key(it.Path), env.Key(other.Path)) {
-				inside = true
-				break
-			}
+		line, fatal := e.cleanOne(ctx, it, insideOther(it.Path), m, o)
+		mu.Lock()
+		defer mu.Unlock()
+		if fatal == errStopped {
+			return
 		}
-		line, fatal := e.cleanOne(ctx, it, inside, m, o)
 		if fatal != nil {
 			sink.CleanError(out.CleanError{Path: line.Path, Why: recycle.WhyOf(fatal), Error: fatal.Error()})
 			sum.Stopped = true
-			break
+			return
+		}
+		if !alone && line.Result == out.ResultKept && unsteady[line.Why] {
+			again = append(again, it)
+			return
+		}
+		if line.Why == WhyCancelled {
+			sum.Stopped = true
 		}
 		switch line.Result {
 		case out.ResultCleaned:
@@ -194,10 +226,135 @@ func (e *Engine) Clean(ctx context.Context, items []CleanItem, m *recycle.Mover,
 		}
 		sink.CleanItem(line)
 	}
+	defer e.reportRemoved(sink, o)()
+	if n := e.cleanWorkers(len(list)); n <= 1 {
+		for _, it := range list {
+			one(it, true)
+		}
+	} else {
+		next := make(chan CleanItem)
+		var wg sync.WaitGroup
+		for range n {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for it := range next {
+					one(it, false)
+				}
+			}()
+		}
+		for _, it := range list {
+			next <- it
+		}
+		close(next)
+		wg.Wait()
+		for _, it := range again {
+			one(it, true)
+		}
+	}
+	if d, ok := m.Bin.(interface{ Done() }); ok && sum.Cleaned > 0 {
+		d.Done()
+	}
 	sink.CleanDone(out.CleanDone{DryRun: o.DryRun, Cleaned: sum.Cleaned, WouldClean: sum.WouldClean, Kept: sum.Kept,
 		BytesCleaned: sum.BytesCleaned, BytesWouldClean: sum.BytesWould, BytesKept: sum.BytesKept, Stopped: sum.Stopped,
 		ElapsedMS: time.Since(t0).Milliseconds()})
 	return sum
+}
+
+// unsteady are the answers that can come from a folder of the same project that left at the same time. These
+// items get their check again, alone, at the end.
+var unsteady = map[string]bool{WhyNotCandidate: true, WhyRuleChanged: true, WhyGroupChanged: true, WhyKindChanged: true,
+	WhyReviewFlag: true, whyWaited: true}
+
+// whyWaited: the item waited longer than maxWait for its move. It never comes out of Clean.
+const (
+	whyWaited = "waited"
+	maxWait   = 2 * time.Second
+)
+
+// errStopped: a fatal error of another item stopped the run before this item moved.
+var errStopped = errors.New("the run stopped")
+
+// cleanWorkers gives the number of items that a clean checks and moves at the same time. The time is mostly
+// reads of the disk.
+func (e *Engine) cleanWorkers(items int) int {
+	n := e.CleanWorkers
+	if n == 0 {
+		n = min(max(runtime.NumCPU(), 4), 16)
+	}
+	return min(n, items)
+}
+
+// shared is what the items of a clean use together. The processes and the installed apps are not older than
+// sharedAge, because an app can start during the run.
+type shared struct {
+	mu    sync.Mutex
+	at    time.Time
+	procs []string
+	ev    *apps.Evidence
+	keys  sync.Once
+	rules []string
+
+	moving  sync.Mutex // held during a move
+	stopped bool       // a move had a fatal error; with moving
+
+	removed atomic.Int64 // the files that Purge deleted
+}
+
+func (s *shared) isStopped() bool {
+	s.moving.Lock()
+	defer s.moving.Unlock()
+	return s.stopped
+}
+
+// loose are the categories with files that do not need each other: a program that has one open loses nothing when the
+// others go. A folder of a project is not loose.
+var loose = map[string]bool{"shader": true, "temp": true}
+
+const sharedAge = time.Second
+
+// reportRemoved writes a progress line four times a second while files go permanently, because one item can have a
+// million files. The returned function ends it.
+func (e *Engine) reportRemoved(sink out.CleanSink, o CleanOptions) func() {
+	p, ok := sink.(interface{ Progress(out.Progress) })
+	if !ok || !o.DeleteSafe || o.DryRun {
+		return func() {}
+	}
+	s, stop, done := e.shared, make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		t := time.NewTicker(250 * time.Millisecond)
+		defer t.Stop()
+		var last int64
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				if n := s.removed.Load(); n != last {
+					last = n
+					p.Progress(out.Progress{Files: n})
+				}
+			}
+		}
+	}()
+	return func() { close(stop); <-done }
+}
+
+func (s *shared) read(e *Engine, evidence bool) ([]string, *apps.Evidence) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.at.IsZero() || time.Since(s.at) > sharedAge {
+		s.procs, s.ev = nil, nil
+		if e.Procs != nil {
+			s.procs = e.Procs()
+		}
+		s.at = time.Now()
+	}
+	if evidence && s.ev == nil && e.Apps != nil {
+		s.ev = e.Apps(s.procs)
+	}
+	return s.procs, s.ev
 }
 
 // cleanOne checks and moves one item. A non-nil error is fatal: the run must stop.
@@ -282,35 +439,92 @@ func (e *Engine) cleanOne(ctx context.Context, it CleanItem, inside bool, m *rec
 	if res.rec.Size > size {
 		size = res.rec.Size
 	}
-	plan, err := m.Check(path, size)
+	line.Deleted = o.DeleteSafe && d.Group == "safe" && d.Regenerable
+	var plan recycle.Outcome
+	if line.Deleted {
+		err = m.CheckDelete(path)
+	} else {
+		plan, err = m.Check(path, size)
+	}
 	if err != nil {
+		line.Deleted = false
 		return keep(recycle.WhyOf(err), err)
 	}
 	// The rights: the dry run and the clean give the same answer, and the clean starts no move that must fail.
 	if recycle.NeedsAdmin(path) {
+		line.Deleted = false
 		return keep(recycle.WhyNeedsAdmin, nil)
 	}
 	if o.DryRun {
 		line.Result, line.Folded = out.ResultWouldClean, plan.Folded
 		return line, nil
 	}
+	// One move at a time: after a fatal error no other item leaves its place. An item that waited too long for its
+	// turn gets its checks again.
+	del := line.Deleted
+	line.Deleted = false // until the item left its place
+	moved, line, err := e.moveOne(ctx, m, path, line, d.Kind, res.rec.Files)
+	if err == nil && del && line.Why == recycle.WhyInUse && d.Kind == "dir" && loose[d.Category] {
+		// Programs have some files open. The other files go.
+		cfg := scan.Config{Workers: e.Workers, ReadDir: e.ReadDir}
+		m.PurgeParts(path, &e.shared.removed)
+		now, merr := scan.MeasureExact(context.WithoutCancel(ctx), path, cfg, false)
+		if merr == nil && now.Rec.Files < res.rec.Files {
+			line.Result, line.Why, line.Error, line.Deleted = out.ResultCleaned, "", "", true
+			line.Size, line.Left = max(d.Size-now.Alloc, 0), now.Alloc
+			return line, nil
+		}
+	}
+	if err != nil || line.Result != out.ResultCleaned || !del {
+		return line, err
+	}
+	// The threads of several items delete at the same time.
+	line.Deleted, line.BinPath = true, ""
+	if err := m.Purge(moved.BinPath, &e.shared.removed); err != nil {
+		line.Error = "a part is still in the Recycle Bin: " + err.Error()
+	}
+	return line, nil
+}
+
+// moveOne moves an item that passed its checks.
+func (e *Engine) moveOne(ctx context.Context, m *recycle.Mover, path string, line out.CleanLine, kind string, files int64) (recycle.Outcome, out.CleanLine, error) {
+	keep := func(why string, err error) (recycle.Outcome, out.CleanLine, error) {
+		line.Why = why
+		if err != nil {
+			line.Error = err.Error()
+		}
+		return recycle.Outcome{}, line, nil
+	}
+	checked := time.Now()
+	e.shared.moving.Lock()
+	defer e.shared.moving.Unlock()
+	switch {
+	case e.shared.stopped:
+		return recycle.Outcome{}, line, errStopped
+	case ctx.Err() != nil:
+		return keep(WhyCancelled, nil)
+	case time.Since(checked) > maxWait:
+		return keep(whyWaited, nil)
+	}
 	moved, err := m.Move(path)
 	if err != nil {
 		if recycle.IsFatal(err) {
-			return line, err
+			e.shared.stopped = true
+			return recycle.Outcome{}, line, err
 		}
 		// The move failed and the item is there. A folder must still have all its files.
-		if d.Kind == "dir" {
+		if kind == "dir" {
 			now, _ := scan.MeasureExact(ctx, path, scan.Config{Workers: e.Workers, ReadDir: e.ReadDir}, false)
-			if now.Rec.Files < res.rec.Files {
-				return line, recycle.Fatal(recycle.WhyPartial, fmt.Errorf("the move failed (%v), and the folder has %d of %d files",
-					err, now.Rec.Files, res.rec.Files))
+			if now.Rec.Files < files {
+				e.shared.stopped = true
+				return recycle.Outcome{}, line, recycle.Fatal(recycle.WhyPartial, fmt.Errorf("the move failed (%v), and the folder has %d of %d files",
+					err, now.Rec.Files, files))
 			}
 		}
 		return keep(recycle.WhyOf(err), err)
 	}
 	line.Result, line.Folded, line.BinPath = out.ResultCleaned, moved.Folded, moved.BinPath
-	return line, nil
+	return moved, line, nil
 }
 
 // decodeText gives the text of a file as UTF-8. It knows UTF-8 (with or without a BOM) and UTF-16 with a BOM.

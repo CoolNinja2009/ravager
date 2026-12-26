@@ -20,7 +20,8 @@ section 13 is correct.
 - The program has no large runtime. It has its own inference code. The rule pack and the models are inside the
   program file (`go:embed`).
 - The models only sort and explain. Only a rule or a detector can put an item in the Safe group.
-- Ravager never deletes permanently. The `clean` command moves items to the Recycle Bin (Windows) or to the
+- Ravager deletes permanently only with `clean --delete-safe`, and only `safe` items of a rule that an app makes
+  again (section 8, "Speed and permanent delete"). In all other cases, the `clean` command moves items to the Recycle Bin (Windows) or to the
   Trash (macOS and Linux).
 - Ravager reads file names, sizes, dates and attributes only. It never reads file contents, with one
   exception: the marker files of projects (for example `package.json`) can be checked for existence only.
@@ -557,7 +558,7 @@ Commands:
 | `scan [paths] [--json] [--out file] [--category c,...] [--min-size n] [--all-drives]` | Find the candidates. Without paths, scan the known locations of the rules, and search for projects in the user profile folder and in the user-work known folders outside it. `--all-drives` also searches each fixed drive (not with paths). With paths, the project search is limited to them, and a rule reports only the folders inside them |
 | `scan ... [--orphan-days n] [--stale-days n] [--stale-min-size n]` | The thresholds of the built-in detectors (section 5a). `explain` and `rules` take them too |
 | `explain <path> [--json]` | Give the group, the scores and the reasons for one path, also when it is not a candidate |
-| `clean --from <file> [--dry-run] [--review] [--json]` | Move the listed candidates to the Recycle Bin (section 8). Also takes the thresholds of the built-in detectors |
+| `clean --from <file> [--dry-run] [--review] [--delete-safe] [--json]` | Move the listed candidates to the Recycle Bin (section 8). Also takes the thresholds of the built-in detectors |
 | `unfold <folder> [--json]` | Put the parts of a folded folder back after a restore from the Recycle Bin (section 8, "Long paths") |
 | `feedback <keep or clean or keep-always or forget> <path> [--json]` | Record a decision of the user in `feedback.jsonl` (section 9.5). The path goes through `env.Canonical` and need not exist. `keep-always` puts the path on the exclusion list, and `forget` takes it off (the path must be on the list as it is: not a path inside it). `clean` itself writes no feedback line |
 | `feedback list [--json]` | Write the exclusion list |
@@ -634,7 +635,19 @@ all items first):
 
 `--dry-run` does steps 0 to 5 and writes `would_clean`. It does not change the disk.
 
-**Disk space comes back only when the bin is emptied.** A clean moves items to the Recycle Bin, so the drive
+**Speed and permanent delete (2026-12-26, Windows).** For an item on a fixed drive with a normal bin, the mover does
+not call `IFileOperation`. It writes the `$I` record and renames the item to its `$R` name, both in the bin folder of
+the user (`recycle.Direct`, `shell/direct_windows.go`). One rename takes the same time for one file and for 100,000
+files. When the rename is not possible, the mover uses the shell as before. All checks of this section stay, and the
+moves go one at a time. The checks and the deletes of different items run at the same time (`CleanWorkers`).
+With `--delete-safe`, an item with the group `safe` that is regenerable goes to the bin in the same way. Then
+`recycle.Purge` deletes it there with many threads, without a step into a link. The `$I` record goes last, so a killed
+run leaves an item that the user can restore. Such an item needs no space in the bin, and its line has
+`"deleted":true`. If an app uses a shader cache or a temporary folder, the run deletes the files that are not open and
+gives the size of the rest in `left`. A fixture with 60 projects and 60,000 files: 41.9 s before, 0.7 s with the move
+and 2.2 s with the delete.
+
+**Disk space comes back only when the bin is emptied.** Without `--delete-safe`, a clean moves items to the Recycle Bin, so the drive
 has the same free space after the clean. The user gets the space back when the user empties the Recycle Bin.
 Ravager never empties it. An item that is larger than the free part of the bin is kept (`bin_full`), and an item
 that is larger than the bin is kept (`too_large_for_bin`). For `bin_full`, empty the Recycle Bin, then run

@@ -71,7 +71,9 @@ func (r *run) wants(cat string) bool {
 // evidence builds the list of installed apps one time for the run.
 func (r *run) evidence() *apps.Evidence {
 	r.evOnce.Do(func() {
-		if r.e.Apps != nil {
+		if r.e.shared != nil {
+			_, r.ev = r.e.shared.read(r.e, true)
+		} else if r.e.Apps != nil {
 			r.ev = r.e.Apps(r.procs)
 		}
 		if r.ev == nil {
@@ -90,6 +92,14 @@ func (r *run) evidenceReliable() bool {
 
 // allRuleKeys gives the keys of all folders that the rules name, with no limit of the paths of the scan.
 func (r *run) allRuleKeys() []string {
+	if s := r.e.shared; s != nil {
+		s.keys.Do(func() { s.rules = r.readRuleKeys() })
+		return s.rules
+	}
+	return r.readRuleKeys()
+}
+
+func (r *run) readRuleKeys() []string {
 	r.keysOnce.Do(func() {
 		for i := range r.e.Pack.Rules {
 			for _, pat := range r.e.Pack.Rules[i].Patterns {

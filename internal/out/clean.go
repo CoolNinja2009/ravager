@@ -37,6 +37,11 @@ type CleanLine struct {
 	// Folded is the number of parts that the fold renamed into .ravager-long before the move (or would
 	// rename, in a dry run). After a restore from the bin, "ravager unfold <path>" puts them back.
 	Folded int `json:"folded,omitempty"`
+	// Deleted is true for an item that was deleted permanently (or would be, in a dry run): --delete-safe.
+	// There is no bin_path. Error is set when a part of the item is still in the bin.
+	Deleted bool `json:"deleted,omitempty"`
+	// Left is the bytes that stayed because programs have the files open. Size is then what went.
+	Left int64 `json:"left,omitempty"`
 	// BinPath is the path of the item in the bin (the Recycle Bin or the Trash), when the bin tells it.
 	BinPath string `json:"bin_path,omitempty"`
 }

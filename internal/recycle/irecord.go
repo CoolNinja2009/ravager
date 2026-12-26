@@ -24,6 +24,21 @@ type IRecord struct {
 	Path    string
 }
 
+// Bytes gives the content of the $I file of the record, in version 2 (Windows 10 and later).
+func (r IRecord) Bytes() []byte {
+	u := append(utf16.Encode([]rune(r.Path)), 0)
+	b := make([]byte, 28, 28+2*len(u))
+	binary.LittleEndian.PutUint64(b[0:], 2)
+	binary.LittleEndian.PutUint64(b[8:], uint64(r.Size))
+	const epochDiff = 116444736000000000
+	binary.LittleEndian.PutUint64(b[16:], uint64(r.Deleted.UnixNano()/100+epochDiff))
+	binary.LittleEndian.PutUint32(b[24:], uint32(len(u)))
+	for _, c := range u {
+		b = binary.LittleEndian.AppendUint16(b, c)
+	}
+	return b
+}
+
 var errBadRecord = errors.New("not a $I record")
 
 // ParseIRecord reads the content of a $I file.
