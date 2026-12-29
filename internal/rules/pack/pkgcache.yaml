@@ -1,7 +1,7 @@
 # Download caches of package managers and compilers. The tool downloads or builds the data again.
 # A rule with packages: true holds packages of other people. The content check for secret names does not run for it.
 # A review rule is a cache that is large to get again, or that holds data that the user made.
-version: 2026.12.6
+version: 2026.12.7
 rules:
   - id: npm-cache
     app: npm
@@ -576,6 +576,13 @@ rules:
         - '%USERPROFILE%\miniconda3\pkgs'
         - '%USERPROFILE%\anaconda3\pkgs'
         - '%USERPROFILE%\miniforge3\pkgs'
+        - '%LOCALAPPDATA%\conda\conda\pkgs'
+        - '%LOCALAPPDATA%\miniconda3\pkgs'
+        - '%LOCALAPPDATA%\anaconda3\pkgs'
+        - '%LOCALAPPDATA%\miniforge3\pkgs'
+        - '%PROGRAMDATA%\miniconda3\pkgs'
+        - '%PROGRAMDATA%\anaconda3\pkgs'
+        - '%PROGRAMDATA%\miniforge3\pkgs'
     running:
       windows: [conda.exe, python.exe]
     packages: true
@@ -597,3 +604,22 @@ rules:
     source:
       windows: https://github.com/microsoft/vscode/blob/main/src/vs/platform/environment/common/environmentService.ts
     note: The editor keeps the downloaded extension files here, and downloads them again when it needs them.
+  - id: composer-cache
+    app: Composer
+    category: pkgcache
+    group: safe
+    regenerable: true
+    packages: true
+    paths:
+      windows:
+        - '%LOCALAPPDATA%\Composer'
+      darwin:
+        - '%HOME%/Library/Caches/composer'
+      linux:
+        - '%XDG_CACHE_HOME%/composer'
+    proof: [files, repo, vcs]
+    source:
+      windows: https://getcomposer.org/doc/06-config.md
+      darwin: https://getcomposer.org/doc/06-config.md
+      linux: https://getcomposer.org/doc/06-config.md
+    note: Composer downloads the packages again when a project needs them. The command composer clear-cache does the same.

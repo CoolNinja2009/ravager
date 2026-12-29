@@ -1,10 +1,344 @@
-# Caches of apps. The owner app is not known for the Electron rules, so these items need a review. The folder above
+# Caches of apps. The owner app is not known for the general Electron rules, so these items need a review. The folder above
 # the matched folder has the name of the app: with running_app, a process with that name blocks the item.
 # A folder is a candidate only when it has the proof: a name that the Chromium cache formats have. A folder
 # with the same name from another kind of app is not a candidate.
 # Rules match folders only. A web storage folder (Local Storage, IndexedDB, Network, Service Worker) is never named here.
-version: 2026.12.6
+version: 2026.12.7
 rules:
+# Apps with a known name and a known process. These rules come before the general Electron rules, because the first
+# rule that names a folder wins. The folders with logins and messages (Local Storage, IndexedDB, Network) are never named.
+  - id: discord-cache
+    app: Discord
+    category: appcache
+    group: safe
+    regenerable: true
+    paths:
+      windows:
+        - '%APPDATA%\discord\Cache'
+        - '%APPDATA%\discordptb\Cache'
+        - '%APPDATA%\discordcanary\Cache'
+    proof: [Cache_Data]
+    running:
+      windows: [Discord.exe, DiscordPTB.exe, DiscordCanary.exe]
+    source:
+      windows: https://www.electronjs.org/docs/latest/api/app
+    note: Discord makes the cache again. The first start after a clean is slower. Close the app first.
+  - id: discord-code-cache
+    app: Discord
+    category: appcache
+    group: safe
+    regenerable: true
+    paths:
+      windows:
+        - '%APPDATA%\discord\Code Cache'
+        - '%APPDATA%\discordptb\Code Cache'
+        - '%APPDATA%\discordcanary\Code Cache'
+    proof: [js, wasm]
+    running:
+      windows: [Discord.exe, DiscordPTB.exe, DiscordCanary.exe]
+    source:
+      windows: https://www.electronjs.org/docs/latest/api/app
+    note: Discord makes the cache again. The first start after a clean is slower. Close the app first.
+  - id: discord-gpu-cache
+    app: Discord
+    category: appcache
+    group: safe
+    regenerable: true
+    paths:
+      windows:
+        - '%APPDATA%\discord\GPUCache'
+        - '%APPDATA%\discord\DawnCache'
+        - '%APPDATA%\discord\DawnGraphiteCache'
+        - '%APPDATA%\discord\DawnWebGPUCache'
+        - '%APPDATA%\discord\GrShaderCache'
+        - '%APPDATA%\discordptb\GPUCache'
+        - '%APPDATA%\discordptb\DawnCache'
+        - '%APPDATA%\discordptb\DawnGraphiteCache'
+        - '%APPDATA%\discordptb\DawnWebGPUCache'
+        - '%APPDATA%\discordptb\GrShaderCache'
+        - '%APPDATA%\discordcanary\GPUCache'
+        - '%APPDATA%\discordcanary\DawnCache'
+        - '%APPDATA%\discordcanary\DawnGraphiteCache'
+        - '%APPDATA%\discordcanary\DawnWebGPUCache'
+        - '%APPDATA%\discordcanary\GrShaderCache'
+    proof: [data_1, index]
+    running:
+      windows: [Discord.exe, DiscordPTB.exe, DiscordCanary.exe]
+    source:
+      windows: https://www.electronjs.org/docs/latest/api/app
+    note: Discord makes the cache again. The first start after a clean is slower. Close the app first.
+  - id: slack-cache
+    app: Slack
+    category: appcache
+    group: safe
+    regenerable: true
+    paths:
+      windows:
+        - '%APPDATA%\Slack\Cache'
+    proof: [Cache_Data]
+    running:
+      windows: [slack.exe]
+    source:
+      windows: https://www.electronjs.org/docs/latest/api/app
+    note: Slack makes the cache again. The first start after a clean is slower. Close the app first. The Slack command Clear cache and restart does the same.
+  - id: slack-code-cache
+    app: Slack
+    category: appcache
+    group: safe
+    regenerable: true
+    paths:
+      windows:
+        - '%APPDATA%\Slack\Code Cache'
+    proof: [js, wasm]
+    running:
+      windows: [slack.exe]
+    source:
+      windows: https://www.electronjs.org/docs/latest/api/app
+    note: Slack makes the cache again. The first start after a clean is slower. Close the app first. The Slack command Clear cache and restart does the same.
+  - id: slack-gpu-cache
+    app: Slack
+    category: appcache
+    group: safe
+    regenerable: true
+    paths:
+      windows:
+        - '%APPDATA%\Slack\GPUCache'
+        - '%APPDATA%\Slack\DawnCache'
+        - '%APPDATA%\Slack\DawnGraphiteCache'
+        - '%APPDATA%\Slack\DawnWebGPUCache'
+        - '%APPDATA%\Slack\GrShaderCache'
+    proof: [data_1, index]
+    running:
+      windows: [slack.exe]
+    source:
+      windows: https://www.electronjs.org/docs/latest/api/app
+    note: Slack makes the cache again. The first start after a clean is slower. Close the app first. The Slack command Clear cache and restart does the same.
+  - id: vscode-cache
+    app: Visual Studio Code
+    category: appcache
+    group: safe
+    regenerable: true
+    paths:
+      windows:
+        - '%APPDATA%\Code\Cache'
+        - '%APPDATA%\Code - Insiders\Cache'
+    proof: [Cache_Data]
+    running:
+      windows: [Code.exe, Code - Insiders.exe]
+    source:
+      windows: https://www.electronjs.org/docs/latest/api/app
+    note: The editor makes the cache again. The first start after a clean is slower. Close the app first.
+  - id: vscode-code-cache
+    app: Visual Studio Code
+    category: appcache
+    group: safe
+    regenerable: true
+    paths:
+      windows:
+        - '%APPDATA%\Code\Code Cache'
+        - '%APPDATA%\Code - Insiders\Code Cache'
+    proof: [js, wasm]
+    running:
+      windows: [Code.exe, Code - Insiders.exe]
+    source:
+      windows: https://www.electronjs.org/docs/latest/api/app
+    note: The editor makes the cache again. The first start after a clean is slower. Close the app first.
+  - id: vscode-gpu-cache
+    app: Visual Studio Code
+    category: appcache
+    group: safe
+    regenerable: true
+    paths:
+      windows:
+        - '%APPDATA%\Code\GPUCache'
+        - '%APPDATA%\Code\DawnCache'
+        - '%APPDATA%\Code\DawnGraphiteCache'
+        - '%APPDATA%\Code\DawnWebGPUCache'
+        - '%APPDATA%\Code\GrShaderCache'
+        - '%APPDATA%\Code - Insiders\GPUCache'
+        - '%APPDATA%\Code - Insiders\DawnCache'
+        - '%APPDATA%\Code - Insiders\DawnGraphiteCache'
+        - '%APPDATA%\Code - Insiders\DawnWebGPUCache'
+        - '%APPDATA%\Code - Insiders\GrShaderCache'
+    proof: [data_1, index]
+    running:
+      windows: [Code.exe, Code - Insiders.exe]
+    source:
+      windows: https://www.electronjs.org/docs/latest/api/app
+    note: The editor makes the cache again. The first start after a clean is slower. Close the app first.
+  - id: vscode-cached-data
+    app: Visual Studio Code
+    category: appcache
+    group: safe
+    regenerable: true
+    paths:
+      windows:
+        - '%APPDATA%\Code\CachedData'
+        - '%APPDATA%\Code - Insiders\CachedData'
+    running:
+      windows: [Code.exe, Code - Insiders.exe]
+    source:
+      windows: https://github.com/microsoft/vscode/blob/main/src/main.ts
+    note: The compiled code of the editor, one folder for each version. The editor makes it again at the next start. Close the editor first.
+  - id: teams-classic-cache
+    app: Microsoft Teams (classic)
+    category: appcache
+    group: safe
+    regenerable: true
+    paths:
+      windows:
+        - '%APPDATA%\Microsoft\Teams\Cache'
+    proof: [Cache_Data]
+    running:
+      windows: [Teams.exe]
+    source:
+      windows: https://learn.microsoft.com/en-us/troubleshoot/microsoftteams/teams-administration/clear-teams-cache
+    note: Teams makes the cache again. The first start after a clean is slower. Close the app first.
+  - id: teams-classic-code-cache
+    app: Microsoft Teams (classic)
+    category: appcache
+    group: safe
+    regenerable: true
+    paths:
+      windows:
+        - '%APPDATA%\Microsoft\Teams\Code Cache'
+    proof: [js, wasm]
+    running:
+      windows: [Teams.exe]
+    source:
+      windows: https://learn.microsoft.com/en-us/troubleshoot/microsoftteams/teams-administration/clear-teams-cache
+    note: Teams makes the cache again. The first start after a clean is slower. Close the app first.
+  - id: teams-classic-gpu-cache
+    app: Microsoft Teams (classic)
+    category: appcache
+    group: safe
+    regenerable: true
+    paths:
+      windows:
+        - '%APPDATA%\Microsoft\Teams\GPUCache'
+        - '%APPDATA%\Microsoft\Teams\DawnCache'
+        - '%APPDATA%\Microsoft\Teams\DawnGraphiteCache'
+        - '%APPDATA%\Microsoft\Teams\DawnWebGPUCache'
+        - '%APPDATA%\Microsoft\Teams\GrShaderCache'
+    proof: [data_1, index]
+    running:
+      windows: [Teams.exe]
+    source:
+      windows: https://learn.microsoft.com/en-us/troubleshoot/microsoftteams/teams-administration/clear-teams-cache
+    note: Teams makes the cache again. The first start after a clean is slower. Close the app first.
+  - id: teams-cache
+    app: Microsoft Teams
+    category: appcache
+    group: safe
+    regenerable: true
+    paths:
+      windows:
+        - '%LOCALAPPDATA%\Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView\*\Cache'
+    proof: [Cache_Data]
+    running:
+      windows: [ms-teams.exe]
+    source:
+      windows: https://learn.microsoft.com/en-us/troubleshoot/microsoftteams/teams-administration/clear-teams-cache
+    note: Microsoft tells to remove the whole folder MSTeams to clear the cache. Ravager names only the caches in it, because the folder also has the cookies of the login. Close Teams first.
+  - id: teams-code-cache
+    app: Microsoft Teams
+    category: appcache
+    group: safe
+    regenerable: true
+    paths:
+      windows:
+        - '%LOCALAPPDATA%\Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView\*\Code Cache'
+    proof: [js, wasm]
+    running:
+      windows: [ms-teams.exe]
+    source:
+      windows: https://learn.microsoft.com/en-us/troubleshoot/microsoftteams/teams-administration/clear-teams-cache
+    note: Microsoft tells to remove the whole folder MSTeams to clear the cache. Ravager names only the caches in it, because the folder also has the cookies of the login. Close Teams first.
+  - id: teams-gpu-cache
+    app: Microsoft Teams
+    category: appcache
+    group: safe
+    regenerable: true
+    paths:
+      windows:
+        - '%LOCALAPPDATA%\Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView\*\GPUCache'
+        - '%LOCALAPPDATA%\Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView\*\DawnCache'
+        - '%LOCALAPPDATA%\Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView\*\DawnGraphiteCache'
+        - '%LOCALAPPDATA%\Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView\*\DawnWebGPUCache'
+        - '%LOCALAPPDATA%\Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView\*\GrShaderCache'
+    proof: [data_1, index]
+    running:
+      windows: [ms-teams.exe]
+    source:
+      windows: https://learn.microsoft.com/en-us/troubleshoot/microsoftteams/teams-administration/clear-teams-cache
+    note: Microsoft tells to remove the whole folder MSTeams to clear the cache. Ravager names only the caches in it, because the folder also has the cookies of the login. Close Teams first.
+  - id: steam-web-cache
+    app: Steam
+    category: appcache
+    group: safe
+    regenerable: true
+    paths:
+      windows:
+        - '%LOCALAPPDATA%\Steam\htmlcache\Cache'
+        - '%LOCALAPPDATA%\Steam\htmlcache\Default\Cache'
+    proof: [Cache_Data]
+    running:
+      windows: [steam.exe, steamwebhelper.exe]
+    source:
+      windows: https://bitbucket.org/chromiumembedded/cef/wiki/GeneralUsage
+    note: The web view of Steam makes the cache again. The first start after a clean is slower. Close the app first.
+  - id: steam-web-code-cache
+    app: Steam
+    category: appcache
+    group: safe
+    regenerable: true
+    paths:
+      windows:
+        - '%LOCALAPPDATA%\Steam\htmlcache\Code Cache'
+        - '%LOCALAPPDATA%\Steam\htmlcache\Default\Code Cache'
+    proof: [js, wasm]
+    running:
+      windows: [steam.exe, steamwebhelper.exe]
+    source:
+      windows: https://bitbucket.org/chromiumembedded/cef/wiki/GeneralUsage
+    note: The web view of Steam makes the cache again. The first start after a clean is slower. Close the app first.
+  - id: steam-web-gpu-cache
+    app: Steam
+    category: appcache
+    group: safe
+    regenerable: true
+    paths:
+      windows:
+        - '%LOCALAPPDATA%\Steam\htmlcache\GPUCache'
+        - '%LOCALAPPDATA%\Steam\htmlcache\DawnCache'
+        - '%LOCALAPPDATA%\Steam\htmlcache\DawnGraphiteCache'
+        - '%LOCALAPPDATA%\Steam\htmlcache\DawnWebGPUCache'
+        - '%LOCALAPPDATA%\Steam\htmlcache\GrShaderCache'
+        - '%LOCALAPPDATA%\Steam\htmlcache\Default\GPUCache'
+        - '%LOCALAPPDATA%\Steam\htmlcache\Default\DawnCache'
+        - '%LOCALAPPDATA%\Steam\htmlcache\Default\DawnGraphiteCache'
+        - '%LOCALAPPDATA%\Steam\htmlcache\Default\DawnWebGPUCache'
+        - '%LOCALAPPDATA%\Steam\htmlcache\Default\GrShaderCache'
+    proof: [data_1, index]
+    running:
+      windows: [steam.exe, steamwebhelper.exe]
+    source:
+      windows: https://bitbucket.org/chromiumembedded/cef/wiki/GeneralUsage
+    note: The web view of Steam makes the cache again. The first start after a clean is slower. Close the app first.
+  - id: spotify-data
+    app: Spotify
+    category: appcache
+    group: review
+    regenerable: true
+    paths:
+      windows:
+        - '%LOCALAPPDATA%\Spotify\Data'
+        - '%LOCALAPPDATA%\Packages\SpotifyAB.SpotifyMusic_*\LocalCache\Spotify\Data'
+    running:
+      windows: [Spotify.exe]
+    source:
+      windows: https://support.spotify.com/us/article/storage-information/
+    note: Parts of songs that Spotify streamed. Spotify gets them again. Spotify does not document the folder, so look at the item first. The folder Storage can have downloaded songs, so no rule names it. The command Clear cache in the settings of Spotify does the same.
   - id: electron-cache
     app: Electron app
     category: appcache

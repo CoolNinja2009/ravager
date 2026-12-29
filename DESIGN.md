@@ -351,6 +351,17 @@ projects:
   starts with it also blocks (`SlackLike Helper.exe` for `Slack Like`). A shorter name needs an equal process name,
   so `codex-windows-sandbox-service.exe` does not block `Code`. A folder name of fewer than 3 characters never
   blocks. This check can only add a block. User files can set the key.
+- **Late.** A rule with `late: true` works after the built-in detectors (`app-logs`, the general rule for log
+  folders). It does not show that an app is known: a folder with only a late match can still be an orphan, and then
+  the orphan is the item.
+- **Apps with a name.** Discord, Slack, VS Code, Teams, Spotify, Steam and Composer have rules with the name of the app
+  and its processes. They are before the general Electron rules in the file, because the first rule that names a
+  folder wins. The rules for Teams name only the caches in the folder `MSTeams`: the folder also has the cookies of the
+  login. No rule names `Spotify\Storage` (it can have downloaded songs) or `steamapps\common` (the games).
+- **Steam libraries.** The variable `%STEAM_LIBRARY%` has more than one value: the folder of the registry value
+  `SteamPath`, the default folder in Program Files (x86), and each folder one or two levels below a fixed drive that has the
+  folder `steamapps`. Ravager does not read `libraryfolders.vdf`, so it does not find a deeper library. In Program
+  Files only `steamapps\shadercache` and `steamapps\downloading` are exceptions of the Protected check.
 - **Links.** A rule or a detector with `links: true` is a folder that can share files with other folders through
   hard links (a package store, or a project folder that a package manager fills from a store). The measure puts
   the files that a link outside keeps alive in `shared` (section 5). The pack sets it on `bun-cache`, `uv-cache`,

@@ -60,6 +60,8 @@ func TestLayoutWindows(t *testing.T) {
 			`C:\Users\u\Videos`},
 		SetReviewOnly: {`C:\Users\u\AppData\Local\pypoetry\Cache\virtualenvs`},
 		SetOrphan:     {`C:\Users\u\AppData\Roaming`, `C:\Users\u\AppData\Local`, `C:\Users\u\AppData\LocalLow`},
+		SetAllowed:    {`C:\Program Files (x86)\Steam\steamapps\shadercache`, `C:\Program Files (x86)\Steam\steamapps\downloading`},
+		SetSteam:      {`C:\Program Files (x86)\Steam`},
 		SetApps:       {`C:\Program Files`, `C:\Program Files (x86)`, `C:\Users\u\AppData\Local\Programs`},
 		SetNoWalk: {`C:\Users\u\AppData\Roaming`, `C:\Users\u\AppData\Local`, `C:\Program Files`,
 			`C:\Program Files (x86)`, `C:\ProgramData`, `C:\Windows`},

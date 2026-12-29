@@ -59,7 +59,7 @@ func TestEmbeddedPackLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Version != "2026.12.6" || len(p.Rules) < 40 || len(p.Projects) < 20 || len(p.Projects) > 64 {
+	if p.Version != "2026.12.7" || len(p.Rules) < 40 || len(p.Projects) < 20 || len(p.Projects) > 64 {
 		t.Fatalf("version %s rules %d projects %d", p.Version, len(p.Rules), len(p.Projects))
 	}
 	for _, r := range p.Rules {
@@ -349,8 +349,8 @@ func TestPackagesOnlyInEmbeddedPackAndProofChecks(t *testing.T) {
 			n++
 		}
 	}
-	if n != 16 {
-		t.Errorf("%d rules have packages: true, want 16", n)
+	if n != 17 {
+		t.Errorf("%d rules have packages: true, want 17", n)
 	}
 }
 
@@ -391,7 +391,7 @@ func TestLinksAndRunningAppKeys(t *testing.T) {
 	if strings.Join(links, ",") != "uv-cache,bun-cache,pnpm-store,conda-pkgs,node,python-env" {
 		t.Errorf("links: %v", links)
 	}
-	if strings.Join(apps, ",") != "electron-cache,electron-code-cache,electron-gpu-cache" {
+	if strings.Join(apps, ",") != "electron-cache,electron-code-cache,electron-gpu-cache,app-logs" {
 		t.Errorf("running_app: %v", apps)
 	}
 }

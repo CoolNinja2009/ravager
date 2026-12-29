@@ -58,6 +58,10 @@ type Rule struct {
 	// RunningApp is true when the folder above the matched folder has the name of the app (Electron apps). A
 	// process with that name blocks the candidate.
 	RunningApp bool `yaml:"running_app"`
+	// Late is true for a rule that works after the built-in detectors (a general rule for log folders). Such a rule
+	// does not show that an app is known: a folder with only a late match can still be an orphan, and the orphan
+	// is then the item.
+	Late bool `yaml:"late"`
 
 	// Paths are the paths of the system of the environment, with the variables as the file has them.
 	Paths []string `yaml:"-"`
@@ -476,14 +480,16 @@ func (l Loader) checkRule(cx *checkCtx, r *Rule, embedded bool) error {
 			if os != env.Windows && strings.Contains(one, `\`) {
 				return fmt.Errorf("system %s: path %q: a path of this system must not have a backslash", os, one)
 			}
-			pat, err := expand(sc.env, one)
+			list, err := expandAll(sc.env, one)
 			if err != nil {
 				return fmt.Errorf("system %s: path %q: %w", os, one, err)
 			}
-			if err := checkPattern(sc, pat, r.Group == "safe"); err != nil {
-				return fmt.Errorf("system %s: path %q: %w", os, one, err)
+			for _, pat := range list {
+				if err := checkPattern(sc, pat, r.Group == "safe"); err != nil {
+					return fmt.Errorf("system %s: path %q: %w", os, one, err)
+				}
+				pats = append(pats, pat)
 			}
-			pats = append(pats, pat)
 		}
 		if os == host {
 			r.Paths = append([]string{}, raw...)
@@ -493,6 +499,26 @@ func (l Loader) checkRule(cx *checkCtx, r *Rule, embedded bool) error {
 		}
 	}
 	return nil
+}
+
+// steamVar is the one variable with more than one value: the library folders of Steam (env.SetSteam).
+const steamVar = "%STEAM_LIBRARY%"
+
+// expandAll is expand for a path that can name each library folder of Steam. A PC with no library gives no path.
+func expandAll(e env.Env, raw string) ([]string, error) {
+	rest, ok := strings.CutPrefix(raw, steamVar)
+	if !ok {
+		p, err := expand(e, raw)
+		return []string{p}, err
+	}
+	if strings.Contains(rest, "%") {
+		return nil, errors.New("a path with " + steamVar + " cannot have another variable")
+	}
+	var out []string
+	for _, lib := range e.Folders(env.SetSteam) {
+		out = append(out, lib+rest)
+	}
+	return out, nil
 }
 
 // expand replaces %VARIABLES% in a path. The value of a variable comes from Env.Var.

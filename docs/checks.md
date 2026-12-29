@@ -36,8 +36,10 @@ These items have no rule. The facts are not confirmed, or the item is not safe.
   `%PROGRAMDATA%\NVIDIA Corporation\NV_Cache`: the folders are not on this PC and no vendor page names them.
 - AMD `%LOCALAPPDATA%\AMD\GLCache`: not on this PC. The folders `AMD\DX9Cache` and `AMD\cl.cache` are on this PC,
   but no research source names them.
-- pnpm, Yarn classic, Yarn Berry, conda, sccache, the Electron download cache, node-gyp, yt-dlp, Android, Docker and
+- sccache on Windows, the Electron download cache, node-gyp, yt-dlp, Android, Docker and
   the Visual Studio `ComponentModelCache`: the paths or the meaning are not confirmed.
-- The folders of VS Code other than the Chromium caches (`CachedExtensionVSIXs`, `workspaceStorage`, `Backups`).
-- The Steam shader cache and the Godot shader cache: the research has no primary source.
+- `workspaceStorage` and `Backups` of VS Code: they can have work that is not saved.
+- Discord, Slack, Teams, Spotify and Steam were not on the check PC. Their rules use documents and the proof names. Spotify
+  and Steam do not document their folders, so these rules are review.
+- The Godot shader cache: the research has no primary source.
 - `.vs` of Visual Studio: the only source is the template of git. No `.vs` folder on this PC was available for a check.

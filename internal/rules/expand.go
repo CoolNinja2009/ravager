@@ -100,6 +100,13 @@ func HasWildLast(pattern string) bool {
 	return len(segs) > 0 && env.HasWild(segs[len(segs)-1])
 }
 
+// IsSearch tells if the first name of a pattern is a wildcard (D:\*\steamapps). Such a pattern looks for a folder
+// on a drive. A folder on the way that cannot be read is then not a part of a result, so nobody reports it.
+func IsSearch(pattern string) bool {
+	segs := env.Segments(pattern)
+	return len(segs) > 0 && env.HasWild(segs[0])
+}
+
 // Find finds the rule that names a path, or nil. A pattern without a wildcard in its last name wins over a
 // pattern with one. This is the same order that scan uses. Else the first rule wins.
 func (p *Pack) Find(path string) *Rule {

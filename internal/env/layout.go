@@ -28,10 +28,13 @@ const (
 	SetApps Set = "apps"
 	// SetNoWalk are the folders that the project search without paths does not enter.
 	SetNoWalk Set = "no_walk"
+	// SetSteam are the library folders of Steam (Windows). A path can have a wildcard in a segment: such a path is a
+	// place to look for a library, because Ravager does not read the file libraryfolders.vdf.
+	SetSteam Set = "steam"
 )
 
 // AllSets lists each folder set.
-var AllSets = []Set{SetRoots, SetSystem, SetAllowed, SetPrivate, SetUserWork, SetReviewOnly, SetOrphan, SetApps, SetNoWalk}
+var AllSets = []Set{SetRoots, SetSystem, SetAllowed, SetPrivate, SetUserWork, SetReviewOnly, SetOrphan, SetApps, SetNoWalk, SetSteam}
 
 // DefaultUserDirs is the text of a user-dirs.dirs file of Linux with the default folders.
 const DefaultUserDirs = `# This file is written by xdg-user-dirs-update
@@ -119,6 +122,10 @@ type Inputs struct {
 	// Known gives the answer of Windows for a known folder. It can be nil. An empty answer falls back to the
 	// variables.
 	Known func(Known) string
+	// Steam is the folder of Steam from the registry (Windows), or an empty text.
+	Steam string
+	// Drives are the roots of the fixed drives (Windows), for the search for Steam libraries.
+	Drives []string
 	// Root is a prefix for the absolute system folders (for example /usr) of macOS and Linux. Tests use it.
 	// It is empty in production.
 	Root string
@@ -260,7 +267,32 @@ func windowsLayout(in Inputs) Layout {
 	b.add(SetOrphan, f[AppData], f[LocalAppData], f[LocalLow])
 	b.add(SetApps, f[ProgramFiles], f[ProgramFilesX86], join(f[LocalAppData], "Programs"))
 	b.add(SetNoWalk, f[AppData], f[LocalAppData], f[ProgramFiles], f[ProgramFilesX86], f[ProgramData], f[SystemRoot])
+	b.steam()
 	return b.l
+}
+
+// steam fills the library folders of Steam: the folder of the registry, the default folder, and each folder one or
+// two levels below a fixed drive (D:\SteamLibrary, D:\Games\Steam). The caches of a library in Program Files are the
+// only exceptions of that folder. The installed games stay Protected there.
+func (b *layoutBuilder) steam() {
+	f := b.l.Folders
+	var libs []string
+	if s := b.in.Steam; s != "" {
+		if s = b.st.Clean(strings.ReplaceAll(s, "/", `\`)); b.st.IsAbs(s) && !b.st.IsRoot(s) && !HasWild(s) {
+			libs = append(libs, s)
+		}
+	}
+	if p := f[ProgramFilesX86]; p != "" {
+		libs = append(libs, p+`\Steam`)
+	}
+	for _, s := range libs {
+		b.add(SetSteam, s)
+		b.add(SetAllowed, s+`\steamapps\shadercache`, s+`\steamapps\downloading`)
+	}
+	for _, d := range b.in.Drives {
+		d = strings.TrimRight(d, `\`)
+		b.add(SetSteam, d+`\*`, d+`\*\*`)
+	}
 }
 
 // home gives $HOME when it is an absolute path, else an empty text.

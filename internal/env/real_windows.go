@@ -48,7 +48,18 @@ func realLayout() Layout {
 		}
 		return p
 	}
-	return LayoutFor(Windows, Inputs{Getenv: getenv, Known: known})
+	return LayoutFor(Windows, Inputs{Getenv: getenv, Known: known, Steam: steamFolder(), Drives: realFixedDrives(Layout{})})
+}
+
+// steamFolder reads the folder of Steam that Steam writes to the registry of the user. An empty text: no Steam.
+func steamFolder() string {
+	k, err := registry.OpenKey(registry.CURRENT_USER, `Software\Valve\Steam`, registry.QUERY_VALUE)
+	if err != nil {
+		return ""
+	}
+	defer k.Close()
+	p, _, _ := k.GetStringValue("SteamPath")
+	return p
 }
 
 // Canonical makes a path that the user types absolute and clean. On Windows it does not resolve links.

@@ -1,6 +1,6 @@
 # Shader caches of graphics drivers and game engines. The driver or the program makes these files again.
 # A source of the form test:<id> is a check on a real PC. The row is in docs/checks.md.
-version: 2026.12.6
+version: 2026.12.7
 rules:
   - id: d3d-shader-cache
     app: DirectX
@@ -109,3 +109,17 @@ rules:
     source:
       windows: https://developer.nvidia.com/blog/cuda-pro-tip-understand-fat-binaries-jit-caching/
     note: The driver keeps the compiled CUDA code here (the JIT cache) and makes it again when a program needs it. A program can be slow on its first start.
+  - id: steam-shader-cache
+    app: Steam
+    category: shader
+    group: review
+    level: mid
+    regenerable: true
+    paths:
+      windows:
+        - '%STEAM_LIBRARY%\steamapps\shadercache'
+    running:
+      windows: [steam.exe]
+    source:
+      windows: https://github.com/ValveSoftware/Proton/issues/5485
+    note: The shaders that Steam downloaded or compiled for each game. Steam and the games make them again. A game can be slow on its first start. Close Steam and the games first.

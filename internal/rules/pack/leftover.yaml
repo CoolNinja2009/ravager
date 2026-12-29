@@ -1,6 +1,6 @@
 # Files that the system or an app left, and that nothing uses.
 # Rules match folders only (see Expand in internal/rules/expand.go), so temp-old never names a loose file.
-version: 2026.12.6
+version: 2026.12.7
 rules:
   - id: crash-dumps
     app: Windows
@@ -34,6 +34,52 @@ rules:
       windows:
         - '%LOCALAPPDATA%\Microsoft\Windows\WER\ReportArchive'
         - '%LOCALAPPDATA%\Microsoft\Windows\WER\ReportQueue'
+        - '%PROGRAMDATA%\Microsoft\Windows\WER\ReportArchive'
+        - '%PROGRAMDATA%\Microsoft\Windows\WER\ReportQueue'
     source:
       windows: https://learn.microsoft.com/en-us/windows/win32/wer/windows-error-reporting
-    note: Windows Error Reporting keeps the reports of crashes of programs here. Only a developer reads them. Nothing makes them again.
+    note: Windows Error Reporting keeps the reports of crashes of programs here. Only a developer reads them. Nothing makes them again. A move of the reports in ProgramData needs administrator rights.
+  - id: steam-downloading
+    app: Steam
+    category: leftover
+    group: review
+    regenerable: true
+    min_age_days: 30
+    paths:
+      windows:
+        - '%STEAM_LIBRARY%\steamapps\downloading'
+    running:
+      windows: [steam.exe]
+    source:
+      windows: https://help.steampowered.com/en/faqs/view/6AD7-820D-8BE5-E51F
+    note: A download of a game or of an update that stopped more than 30 days ago. Steam starts it from the beginning at the next try. Installed games stay. Close Steam first.
+  - id: vscode-logs
+    app: Visual Studio Code
+    category: leftover
+    group: review
+    regenerable: false
+    paths:
+      windows:
+        - '%APPDATA%\Code\logs'
+        - '%APPDATA%\Code - Insiders\logs'
+    running:
+      windows: [Code.exe, Code - Insiders.exe]
+    source:
+      windows: https://github.com/microsoft/vscode/blob/main/src/vs/platform/environment/common/environmentService.ts
+    note: Logs of the editor. Nothing makes old logs again.
+  - id: app-logs
+    app: App logs
+    category: leftover
+    group: review
+    regenerable: false
+    min_age_days: 30
+    running_app: true
+    late: true
+    paths:
+      windows:
+        - '%APPDATA%\*\logs'
+        - '%LOCALAPPDATA%\*\logs'
+    proof: ['*.log', '*.log.*']
+    source:
+      windows: https://www.electronjs.org/docs/latest/api/app
+    note: A log folder of an app that nobody wrote to for 30 days. Only a developer reads old logs. Nothing makes them again.

@@ -102,6 +102,9 @@ func (r *run) allRuleKeys() []string {
 func (r *run) readRuleKeys() []string {
 	r.keysOnce.Do(func() {
 		for i := range r.e.Pack.Rules {
+			if r.e.Pack.Rules[i].Late {
+				continue
+			}
 			for _, pat := range r.e.Pack.Rules[i].Patterns {
 				for _, p := range rules.Expand(pat, func(string, string) {}) {
 					r.ruleKeys = append(r.ruleKeys, env.Key(p))

@@ -149,6 +149,7 @@ type run struct {
 	dlOnce   sync.Once
 	dlBulk   map[int64]bool
 	keysOnce sync.Once
+	late     []item   // the items of the rules with late: true
 	ruleKeys []string // keys of all folders that a rule names (not limited to the paths)
 }
 
@@ -199,6 +200,7 @@ func (e *Engine) Scan(ctx context.Context, o Options) Summary {
 	for _, k := range r.scanBuiltins() {
 		matched[k] = true
 	}
+	r.publishItems(r.late)
 	r.scanProjects(matched)
 	r.scanNetwork()
 
@@ -256,7 +258,7 @@ func (r *run) inScope(path string) bool {
 // scanRules finds the folders of the rules. It returns the keys of all matched folders.
 func (r *run) scanRules() map[string]bool {
 	matched := map[string]bool{}
-	var items []item
+	var items, late []item
 	// A pattern with a wildcard in its last name (for example %TEMP%\*) goes last, so a rule for one
 	// exact folder keeps the folder.
 	type pr struct {
@@ -275,17 +277,32 @@ func (r *run) scanRules() map[string]bool {
 		}
 	}
 	for _, x := range append(exact, wild...) {
-		for _, p := range rules.Expand(x.pat, func(p, why string) { r.onSkip(p, why, nil) }) {
+		skip := func(p, why string) { r.onSkip(p, why, nil) }
+		if rules.IsSearch(x.pat) {
+			skip = nil
+		}
+		for _, p := range rules.Expand(x.pat, skip) {
 			k := env.Key(p)
 			if matched[k] || !r.inScope(p) {
 				continue
 			}
 			matched[k] = true
-			items = append(items, item{path: p, origin: protect.FromRule, rule: x.rule})
+			it := item{path: p, origin: protect.FromRule, rule: x.rule}
+			if x.rule.Late {
+				late = append(late, it)
+				continue
+			}
+			items = append(items, it)
 		}
 	}
-	inOrder(r.ctx, items, func(it item) []result { return []result{r.evaluate(it)} }, func(res result) { r.publish(res) })
+	r.late = late
+	r.publishItems(items)
 	return matched
+}
+
+// publishItems evaluates the items at the same time and publishes them in their order.
+func (r *run) publishItems(items []item) {
+	inOrder(r.ctx, items, func(it item) []result { return []result{r.evaluate(it)} }, func(res result) { r.publish(res) })
 }
 
 // inOrder runs work for the values at the same time and gives the results to use in the order of the values, so the

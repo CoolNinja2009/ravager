@@ -38,7 +38,7 @@ func words(s string) []string {
 }
 
 // The rules that must be active on macOS and on Linux. A new rule needs a new name here.
-const darwinRules = `android-avd carthage-cache ccache cargo-git-checkouts cargo-git-db cargo-registry-cache
+const darwinRules = `android-avd carthage-cache ccache composer-cache cargo-git-checkouts cargo-git-db cargo-registry-cache
 cargo-registry-index cargo-registry-src claude-backups claude-debug claude-file-history claude-legacy claude-paste-cache
 claude-plans claude-shell-snapshots claude-uploads cocoapods-cache electron-download-cache go-build-cache go-module-cache
 gradle-caches gradle-daemon gradle-jdks gradle-wrapper-dists hf-hub-repos hf-xet-cache homebrew-download-cache
@@ -46,7 +46,7 @@ homebrew-logs jetbrains-logs jetbrains-system maven-repository npm-cache nuget-g
 nuget-v3-cache ollama-logs ollama-models bun-cache pip-cache playwright-browsers poetry-virtualenvs puppeteer-browsers
 sccache uv-cache whisper-models xcode-derived-data`
 
-const linuxRules = `bun-cache ccache cargo-git-checkouts cargo-git-db cargo-registry-cache cargo-registry-index
+const linuxRules = `bun-cache ccache composer-cache cargo-git-checkouts cargo-git-db cargo-registry-cache cargo-registry-index
 cargo-registry-src claude-backups claude-debug claude-file-history claude-legacy claude-paste-cache claude-plans
 claude-shell-snapshots claude-uploads electron-download-cache flatpak-app-cache go-build-cache go-module-cache
 gradle-caches gradle-daemon gradle-wrapper-dists hf-hub-repos hf-xet-cache jetbrains-system maven-repository
