@@ -36,6 +36,7 @@ type Thresholds struct {
 	OrphanDays   int
 	StaleDays    int
 	StaleMinSize int64
+	Removed      string // the name of an app that the user removed now: its orphan folders need no age
 }
 
 // WithDefaults fills the zero values.

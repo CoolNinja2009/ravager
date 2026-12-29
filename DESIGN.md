@@ -246,7 +246,9 @@ the content check for secret names applies.
   `rule_inside`), it is not on the skip list of system folders (`system_folder`, `detect/builtin.go`), no
   evidence name matches it (`app_installed`, with the name in `evidence`), its `last_used` is older than
   `--orphan-days` (default 180, why `too_new`), it is not empty, and it is not Protected. Reasons: `detector`,
-  `orphan`, `no_app`, `idle_days:<n>`. A left profile of an Electron app with `Local Storage` is Protected
+  `orphan`, `no_app`, `idle_days:<n>`. The option `--removed <app>` (scan, explain and clean) is for the minutes after an
+  uninstall: a folder with the name of that app (`apps.SameApp`) needs no age, and gets the reason `removed`. All the
+  other checks stay, so an app that is still installed keeps its folder. A left profile of an Electron app with `Local Storage` is Protected
   (`contains_secret`). This is intended for version 1.
 - **Stale** (`stale`, category `stale`). The place is the folder Downloads (`FOLDERID_Downloads`): its direct
   entries, files and folders. An entry is a candidate when its `last_used` is older than `--stale-days` (default

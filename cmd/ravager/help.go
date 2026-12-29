@@ -33,6 +33,7 @@ Options:
   --all-drives       Also look for projects on each fixed drive (not with paths). The search does not
                      enter the Windows folder, the program folders, ProgramData and the Recycle Bin.
   --orphan-days n    An orphan folder must be unused for n days (default 180).
+  --removed app      The folders of this app need no age, because you removed the app now. All other checks stay.
   --stale-days n     A stale entry of Downloads must be unused for n days (default 180).
   --stale-min-size n A stale entry must have at least n bytes (default 100M).
 
@@ -76,7 +77,7 @@ Options:
                      program that starts Ravager with pipes. The item in work is finished first. Each
                      item that remains is kept with the why code cancelled. Exit code 3. Valid with
                      --dry-run too. Without this option, Ravager does not read standard input.
-  --orphan-days n, --stale-days n, --stale-min-size n
+  --orphan-days n, --stale-days n, --stale-min-size n, --removed app
                      The thresholds of the built-in detectors. Use the values of the scan.
 
 
@@ -149,6 +150,7 @@ Options:
   --all-drives       Also look for projects on each local volume (not with paths). The search does not
                      enter the system folders.
   --orphan-days n    An orphan folder must be unused for n days (default 180).
+  --removed app      The folders of this app need no age, because you removed the app now. All other checks stay.
   --stale-days n     A stale entry of Downloads must be unused for n days (default 180).
   --stale-min-size n A stale entry must have at least n bytes (default 100M).
 
@@ -206,7 +208,7 @@ Options:
                      program that starts Ravager with pipes. The item in work is finished first. Each
                      item that remains is kept with the why code cancelled. Exit code 3. Valid with
                      --dry-run too. Without this option, Ravager does not read standard input.
-  --orphan-days n, --stale-days n, --stale-min-size n
+  --orphan-days n, --stale-days n, --stale-min-size n, --removed app
                      The thresholds of the built-in detectors. Use the values of the scan.
 
 

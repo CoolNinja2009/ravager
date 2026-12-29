@@ -336,13 +336,18 @@ func (r *run) evaluateBuiltin(it item) result {
 			return res
 		}
 	case detect.OrphanID:
-		if idle < lim.OrphanDays {
+		removed := lim.Removed != "" && apps.SameApp(name, lim.Removed)
+		if idle < lim.OrphanDays && !removed {
 			res.why = "too_new"
 			return res
 		}
 		d.Category, d.Rule, d.App = "orphan", detect.OrphanID, name
 		d.Reasons = []string{"detector", "orphan", "no_app", idleReason}
 		d.Text = rank.OrphanText(name, idle)
+		if removed {
+			d.Reasons = append(d.Reasons, "removed")
+			d.Text = rank.RemovedText(name, lim.Removed)
+		}
 	default:
 		inst := ""
 		if it.entry != nil && detect.IsInstallerNameFor(e.Env.OS(), name) && d.Size >= detect.InstallerMinSize && idle >= detect.InstallerDays {

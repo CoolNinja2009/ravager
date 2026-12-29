@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"ravager/internal/apps"
 	"ravager/internal/detect"
 	"ravager/internal/engine"
 	"ravager/internal/env"
@@ -44,12 +45,12 @@ const usage = `Ravager finds disk space that you can get back. It reads names, s
 
 Usage:
   ravager scan [paths] [--json] [--out file] [--category c,...] [--min-size n] [--all-drives]
-               [--orphan-days n] [--stale-days n] [--stale-min-size n]
-  ravager explain <path> [--json] [--orphan-days n] [--stale-days n] [--stale-min-size n]
+               [--orphan-days n] [--stale-days n] [--stale-min-size n] [--removed app]
+  ravager explain <path> [--json] [--orphan-days n] [--stale-days n] [--stale-min-size n] [--removed app]
   ravager rules [--json]
   ravager version [--json]
   ravager clean --from <file> [--dry-run] [--review] [--delete-safe|--delete-made] [--json] [--stdin-cancel]
-               [--orphan-days n] [--stale-days n] [--stale-min-size n]
+               [--orphan-days n] [--stale-days n] [--stale-min-size n] [--removed app]
   ravager unfold <folder> [--json]
   ravager feedback <keep|clean|keep-always|forget> <path> [--json]
   ravager feedback list [--json]
@@ -294,6 +295,15 @@ func parseArgs(in []string) (args, error) {
 			} else {
 				a.limits.StaleDays = n
 			}
+		case "removed":
+			v, err := need()
+			if err != nil {
+				return a, err
+			}
+			if len([]rune(apps.Norm(v))) < 3 {
+				return a, fmt.Errorf("option --removed needs the name of an app")
+			}
+			a.limits.Removed = v
 		case "stale-min-size":
 			v, err := need()
 			if err != nil {

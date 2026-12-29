@@ -107,6 +107,11 @@ func OrphanText(name string, idleDays int) string {
 	return fmt.Sprintf("No installed app has the name %s. Nobody used this folder for %s.", name, Span(idleDays))
 }
 
+// RemovedText is the text of an orphan folder of an app that the user removed now.
+func RemovedText(name, app string) string {
+	return fmt.Sprintf("You removed %s, and no installed app has the name %s.", app, name)
+}
+
 // StaleText is the text of a stale entry.
 func StaleText(idleDays int) string {
 	return fmt.Sprintf("Nobody used this for %s.", Span(idleDays))

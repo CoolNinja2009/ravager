@@ -84,6 +84,24 @@ func MatchNorm(a, b string) bool {
 	return len([]rune(short)) >= MinContain && strings.Contains(long, short)
 }
 
+// SameApp tells if a folder has the name of an app: the complete names match (MatchNorm), or the folder has the name of
+// one word of the app with 4 or more characters ("Mozilla" for "Mozilla Firefox").
+func SameApp(folder, app string) bool {
+	f := Norm(folder)
+	if len([]rune(f)) < minWord {
+		return false
+	}
+	if MatchNorm(f, Norm(app)) {
+		return true
+	}
+	for _, w := range strings.Fields(app) {
+		if n := Norm(w); len([]rune(n)) > minWord && n == f {
+			return true
+		}
+	}
+	return false
+}
+
 // Add adds an evidence name.
 func (ev *Evidence) Add(raw string) {
 	n := Norm(raw)
