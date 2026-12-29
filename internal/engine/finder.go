@@ -156,12 +156,12 @@ func (r *run) linksBelow(dir string, depth int) []string {
 	return out
 }
 
-// walked tells if the project search reads this place: not a data folder of apps, not a program or system folder, and
-// not a tool folder of the home (.vscode, scoop).
+// walked tells if an item of the finder can be at this place: not in a data folder of apps, also not in LocalLow (the
+// project walk reads that one), not in a program or system folder, and not in a tool folder of the home (.vscode, scoop).
 func (r *run) walked(path string) bool {
 	st := env.StyleOf(r.e.Env.OS())
 	var closed []string
-	for _, s := range []env.Set{env.SetNoWalk, env.SetApps, env.SetSystem} {
+	for _, s := range []env.Set{env.SetNoWalk, env.SetApps, env.SetSystem, env.SetOrphan} {
 		closed = append(closed, r.e.Env.Folders(s)...)
 	}
 	return len(withoutAppRoots(st, []string{path}, closed, r.e.Env.Folder(env.Home))) == 1

@@ -284,7 +284,7 @@ the content check for secret names applies.
 - **Empty folder** (`empty-folder`, category `empty`). A folder with no file, no link and no unreadable part in its
   complete tree, 7 days old or more. The project walk gives the folders with no file, so there is no second walk. The item
   is the highest empty folder. Not an item: a folder directly in the home or in the root of a drive, a folder in the
-  sets `no_walk`, `apps` and `system`, a tool folder of the home, a folder in a git working tree, and a folder that
+  sets `no_walk`, `apps`, `system` and `orphan` (LocalLow is only in the last one), a tool folder of the home, a folder in a git working tree, and a folder that
   holds a Protected name (`Saved Games`).
 - **Broken shortcut** (`broken-shortcut`, category `shortcut`, Windows only). A `.lnk` file of the project walk, of the
   Start menu (the user and all users) or of the public desktop. `internal/lnk` reads the file (MS-SHLLINK). This is the only file

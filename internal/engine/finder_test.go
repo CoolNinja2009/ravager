@@ -55,9 +55,12 @@ func TestEmptyFolders(t *testing.T) {
 	put(t, filepath.Join(docs, "Old", "file.txt"), 10)
 	dl := oldDir(t, 30, f.Folder(env.Downloads), "unpacked")
 	// These are not items.
-	oldDir(t, 30, home, "Contacts")                           // directly in the home
-	oldDir(t, 30, home, ".tool", "cache")                     // a tool folder
-	oldDir(t, 30, f.Folders(env.SetOrphan)[0], "App", "data") // the data of an app
+	oldDir(t, 30, home, "Contacts")       // directly in the home
+	oldDir(t, 30, home, ".tool", "cache") // a tool folder
+	for _, dir := range f.Folders(env.SetOrphan) {
+		oldDir(t, 30, dir, "App", "data") // the data of an app, also in LocalLow
+		put(t, filepath.Join(dir, "Other", "x.txt"), 1)
+	}
 	oldDir(t, 30, docs, "repo", ".git")
 	oldDir(t, 30, docs, "repo", "logs") // a git working tree
 	put(t, filepath.Join(docs, "Full", "deep", "x.txt"), 1)
