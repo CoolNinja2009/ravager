@@ -37,8 +37,8 @@ Options:
   --stale-min-size n A stale entry must have at least n bytes (default 100M).
 
 The built-in detectors find folders in AppData that no installed app has (orphan), large old entries in
-Downloads (stale) and installers in Downloads of apps that are installed (leftover). Their items are always
-in the review group.
+Downloads (stale) and installers in Downloads of apps that are installed (leftover). They also find empty folders
+(empty) and shortcuts whose target is gone (shortcut). Their items are always in the review group.
 
 Exit codes: 0 success, 1 wrong usage, 2 success but some folders were not read, 3 failure.
 `
@@ -154,7 +154,7 @@ Options:
 
 The built-in detectors find folders in {{places}} that no installed app has (orphan),
 large old entries in Downloads (stale) and installers in Downloads ({{installers}}) of apps that are
-installed (leftover). Their items are always in the review group.
+installed (leftover). They also find empty folders (empty). Their items are always in the review group.
 A folder that holds the root of another file system is not entered, and it is not a candidate.
 
 Exit codes: 0 success, 1 wrong usage, 2 success but some folders were not read, 3 failure.

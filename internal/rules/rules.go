@@ -24,7 +24,7 @@ import (
 var embedded embed.FS
 
 // Categories that a rule can have.
-var Categories = []string{"build", "shader", "appcache", "pkgcache", "ai", "orphan", "leftover", "stale", "unknown"}
+var Categories = []string{"build", "shader", "appcache", "pkgcache", "ai", "orphan", "leftover", "stale", "empty", "shortcut", "unknown"}
 
 // Rule is a known location of a regenerable or unused item.
 type Rule struct {

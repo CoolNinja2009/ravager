@@ -7,7 +7,7 @@ output of projects, shader caches, caches of apps and package managers, old data
 uninstalled apps, and large items that nobody used for a long time. It gives a reason for each item.
 
 - One program file. No installer, no service, no network access.
-- It reads names, sizes and dates only. It never reads the contents of your files.
+- It reads names, sizes and dates only. It never reads the contents of your files, except the target in a shortcut (`.lnk`).
 - It never deletes permanently. `clean` moves items to the Recycle Bin (Windows) or the Trash (macOS and Linux),
   and only the items that you list.
 - It never follows a junction or a symbolic link, and it never enters another file system that is mounted in a

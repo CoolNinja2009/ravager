@@ -89,7 +89,11 @@ func (r *run) scanProjects(matched map[string]bool) {
 	var hits []detect.Hit
 	cfg := r.scanCfg()
 	cfg.SkipNames = walkSkipNames
+	finds, shortcuts := r.wantsFinder(), r.wants(detect.ShortcutCategory)
 	cfg.Visit = func(d *scan.Dir) scan.Decision {
+		if finds {
+			r.find.see(d.Path, d.Entries, shortcuts)
+		}
 		anc, _ := d.Inherit.(*detect.Anc)
 		hs, child := e.matcher.Examine(d.Path, d.Entries, anc)
 		dec := scan.Decision{Child: child}

@@ -149,6 +149,7 @@ type run struct {
 	dlOnce   sync.Once
 	dlBulk   map[int64]bool
 	keysOnce sync.Once
+	find     finder
 	late     []item   // the items of the rules with late: true
 	ruleKeys []string // keys of all folders that a rule names (not limited to the paths)
 }
@@ -202,6 +203,7 @@ func (e *Engine) Scan(ctx context.Context, o Options) Summary {
 	}
 	r.publishItems(r.late)
 	r.scanProjects(matched)
+	r.scanFinder()
 	r.scanNetwork()
 
 	stop()
@@ -395,6 +397,9 @@ func (r *run) evaluate(it item) result {
 			d.Kind = "file"
 		}
 		return result{origin: it.origin, detail: d, why: why}
+	}
+	if it.det == detect.EmptyID || it.det == detect.ShortcutID {
+		return r.evaluateFinder(it)
 	}
 	if it.det != "" {
 		return r.evaluateBuiltin(it)
@@ -614,6 +619,11 @@ func (r *run) blockedBy(rule *rules.Rule, path string) []string {
 func normApp(s string) string {
 	s = strings.ToLower(strings.ReplaceAll(s, " ", ""))
 	return strings.TrimSuffix(s, ".exe")
+}
+
+// sortItems puts the items in the order of their paths, so two scans give the same output.
+func sortItems(items []item) {
+	sort.Slice(items, func(i, k int) bool { return env.Key(items[i].path) < env.Key(items[k].path) })
 }
 
 func idOf(path string) string {

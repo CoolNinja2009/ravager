@@ -60,6 +60,17 @@ func (e *Engine) explain(ctx context.Context, path string, o Options) (out.Expla
 	if !found {
 		it, found = r.networkItem(path)
 	}
+	fit, finds := r.finderItem(path)
+	if !found && finds {
+		// A folder with a file in it is not a find: then no rule names the path.
+		if fres := r.evaluate(fit); explainFinder(&ex, &fres) {
+			return ex, &fres
+		} else if fres.why != "" && fres.why != "not_empty" {
+			ex.Why = fres.why
+			return ex, nil
+		}
+		finds = false
+	}
 	if !found {
 		if p := e.admit(path, protect.FromRule, nil); p.Protected {
 			ex.Protected, ex.Why = true, p.Why
@@ -78,6 +89,12 @@ func (e *Engine) explain(ctx context.Context, path string, o Options) (out.Expla
 			if nres := r.evaluate(nit); nres.why == "" || nres.protected.Protected {
 				res = nres
 			}
+		}
+	}
+	// An entry of Downloads can be an empty folder or a broken shortcut.
+	if finds && res.why != "" && !res.protected.Protected {
+		if fres := r.evaluate(fit); explainFinder(&ex, &fres) {
+			return ex, &fres
 		}
 	}
 	switch {

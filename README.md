@@ -13,6 +13,7 @@ It finds:
 - caches of package managers, apps, browsers and graphics drivers
 - old data of AI tools
 - folders that an uninstalled app left
+- empty folders, and shortcuts whose target is gone
 - old installers, and large downloads that nobody used for a long time
 
 Ravager is in development. Make a dry run before each clean.
@@ -27,7 +28,8 @@ Ravager is in development. Make a dry run before each clean.
 - **A second check.** Immediately before each move, Ravager checks the item again: the rule, the programs that
   run, and the bin.
 - **No links.** Ravager never follows a junction or a symbolic link.
-- **Private.** Ravager reads names, sizes and dates, not the contents of your files. It has no network code.
+- **Private.** Ravager reads names, sizes and dates, not the contents of your files. The one exception is the target in a
+  shortcut of Windows. It has no network code.
 
 ## Install
 

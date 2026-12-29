@@ -17,6 +17,9 @@ const (
 	FromRule Origin = iota
 	// FromProject is a regenerable folder of a project detector. It can be inside a folder of user work.
 	FromProject
+	// FromFinder is an empty folder or a broken shortcut. It can be inside a folder of user work, because it has no
+	// work of the user. All the other rules apply.
+	FromFinder
 )
 
 // Why codes.
@@ -158,7 +161,7 @@ func (g *Guard) ReviewOnly(path string) bool {
 
 // Check tells if a path is Protected.
 func (g *Guard) Check(path string, o Origin, c Content) Result {
-	if o != FromRule && o != FromProject {
+	if o != FromRule && o != FromProject && o != FromFinder {
 		return Result{true, WhyBadOrigin}
 	}
 	st := g.st
@@ -186,7 +189,7 @@ func (g *Guard) Check(path string, o Origin, c Content) Result {
 		if k == r {
 			return Result{true, WhyUserWork}
 		}
-		if st.Strictly(k, r) && o != FromProject {
+		if st.Strictly(k, r) && o == FromRule {
 			return Result{true, WhyUserWork}
 		}
 	}

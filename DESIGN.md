@@ -23,8 +23,8 @@ section 13 is correct.
 - Ravager deletes permanently only with `clean --delete-safe` or `--delete-made`, and only items that an app makes
   again (section 8, "Speed and permanent delete"). In all other cases, the `clean` command moves items to the Recycle Bin (Windows) or to the
   Trash (macOS and Linux).
-- Ravager reads file names, sizes, dates and attributes only. It never reads file contents, with one
-  exception: the marker files of projects (for example `package.json`) can be checked for existence only.
+- Ravager reads file names, sizes, dates and attributes only. It never reads file contents, with two
+  exceptions: the target in a shortcut (`.lnk`, section 5b), and the marker files of projects (for example `package.json`) can be checked for existence only.
 - Ravager sends nothing off the device. It has no network code.
 
 ## 2. What it finds
@@ -39,6 +39,7 @@ section 13 is correct.
 | `orphan` | Folders in `%APPDATA%`, `%LOCALAPPDATA%` and `LocalLow` that an uninstalled app left | Orphan detector |
 | `leftover` | Old installers, crash dumps, Windows Error Reporting files, old logs | Rule pack and detectors |
 | `stale` | Large files and folders in Downloads that nobody used for a long time | Staleness detector |
+| `empty`, `shortcut` | Empty folders, and shortcuts whose target is gone (section 5b) | The finder |
 | `unknown` | Folders that look like a cache but that no rule lists | Neural network |
 
 ## 3. Groups
@@ -273,6 +274,25 @@ the content check for secret names applies.
   (`IsSystemFolderFor`, `IsInstallerNameFor`, `InstallerAppFor`, `BuiltinsFor`). On macOS and Linux the orphan
   detector and the installer detector give no candidate when the list of installed apps is empty or a main
   source failed (why `no_evidence`, `apps.Reliable`, section 13.8). On Windows this gate is always open.
+
+### 5b. The finder of empty folders and broken shortcuts (2026-12-30)
+
+`engine/finder.go`. The items are always `review`, never regenerable, and their level is `all`, so no lower level marks them.
+
+- **Empty folder** (`empty-folder`, category `empty`). A folder with no file, no link and no unreadable part in its
+  complete tree, 7 days old or more. The project walk gives the folders with no file, so there is no second walk. The item
+  is the highest empty folder. Not an item: a folder directly in the home or in the root of a drive, a folder in the
+  sets `no_walk`, `apps` and `system`, a tool folder of the home, a folder in a git working tree, and a folder that
+  holds a Protected name (`Saved Games`).
+- **Broken shortcut** (`broken-shortcut`, category `shortcut`, Windows only). A `.lnk` file of the project walk, of the
+  Start menu (the user and all users) or of the public desktop. `internal/lnk` reads the file (MS-SHLLINK). This is the only file
+  of the user that Ravager reads. The target must be a complete local path on a fixed drive that is here now, and
+  Windows must answer that the path does not exist. Any other answer keeps the shortcut: `target_exists`,
+  `drive_missing`, or `no_target` (a Store app, a web page, a network path, an installer shortcut, a damaged file).
+  The pins of the taskbar and the folder SendTo are not read.
+- **The Protected check** has the origin `FromFinder` for these items. It lets an item be inside Desktop or Documents, because
+  the item has no work of the user. All the other rules stay.
+- `explain` and `clean` look at the disk again with the same code. A folder that got a file after the scan stays.
 
 ## 6. The rule pack
 

@@ -10,10 +10,15 @@ import (
 
 // The ids of the built-in detectors (they are not in the rule pack).
 const (
-	OrphanID    = "orphan"        // folders that an uninstalled app left (category orphan)
-	StaleID     = "stale"         // large entries of Downloads that nobody used (category stale)
-	InstallerID = "old-installer" // installers in Downloads of apps that are installed (category leftover)
-	NetworkID   = "network"       // folders that only the name network found (category unknown, DESIGN.md 9.3)
+	OrphanID    = "orphan"          // folders that an uninstalled app left (category orphan)
+	StaleID     = "stale"           // large entries of Downloads that nobody used (category stale)
+	InstallerID = "old-installer"   // installers in Downloads of apps that are installed (category leftover)
+	NetworkID   = "network"         // folders that only the name network found (category unknown, DESIGN.md 9.3)
+	EmptyID     = "empty-folder"    // folders with no file in them (category empty)
+	ShortcutID  = "broken-shortcut" // shortcuts whose target is gone (category shortcut, Windows)
+
+	EmptyCategory    = "empty"
+	ShortcutCategory = "shortcut"
 )
 
 // The defaults of the thresholds.
@@ -23,6 +28,7 @@ const (
 	DefaultStaleMinSize = 100 << 20
 	InstallerMinSize    = 1 << 20
 	InstallerDays       = 30
+	EmptyDays           = 7 // a newer empty folder can be a folder that the user just made
 )
 
 // Thresholds are the limits of the built-in detectors. A zero value takes the default.
@@ -321,7 +327,7 @@ func BuiltinsFor(os env.OS, t Thresholds) []Builtin {
 	for _, e := range installerExtFor(os) {
 		installer = append(installer, place("Downloads", "*"+e))
 	}
-	return []Builtin{
+	list := []Builtin{
 		{ID: OrphanID, Category: "orphan", Places: orphan,
 			Limits: map[string]int64{"orphan-days": int64(t.OrphanDays)},
 			Note:   "A folder that no rule names, that is not a system folder and that no installed app matches."},
@@ -331,5 +337,15 @@ func BuiltinsFor(os env.OS, t Thresholds) []Builtin {
 		{ID: InstallerID, Category: "leftover", Places: installer,
 			Limits: map[string]int64{"days": InstallerDays, "min-size": InstallerMinSize},
 			Note:   "An installer in Downloads of an app that is installed."},
+		{ID: EmptyID, Category: EmptyCategory, Places: []string{"the folders of the project search"},
+			Limits: map[string]int64{"days": EmptyDays},
+			Note:   "A folder with no file in it and in its sub folders. Not in the data folders of apps and not in a git working tree."},
 	}
+	if os == env.Windows {
+		list = append(list, Builtin{ID: ShortcutID, Category: ShortcutCategory,
+			Places: []string{"the folders of the project search", place("%APPDATA%", "Microsoft", "Windows", "Start Menu"),
+				place("%PROGRAMDATA%", "Microsoft", "Windows", "Start Menu"), place("%PUBLIC%", "Desktop")},
+			Note: "A shortcut to a file or folder that is gone from a fixed drive that is here now."})
+	}
+	return list
 }

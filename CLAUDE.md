@@ -57,7 +57,8 @@ that run (for `blocked_by`) and builds the evidence names of the installed apps 
 sources `unix.go`, and the match of process names `procmatch.go`).
 The built-in detectors (orphan, stale, old-installer) are in `internal/detect/builtin.go` (ids, thresholds, and
 for each system the skip list of system folders and the installer names) and `internal/engine/builtin.go` (the
-pipeline). The exact reader and the measure of phase 2 are in `internal/scan/exact_windows.go` and
+pipeline). The finder of empty folders and broken shortcuts is in
+`internal/engine/finder.go`, and the reader of `.lnk` files in `internal/lnk`. The exact reader and the measure of phase 2 are in `internal/scan/exact_windows.go` and
 `internal/scan/measure.go`. The readers of macOS and Linux are in `internal/scan/attr_unix.go` (fast),
 `exact_unix.go`, `stat_linux.go`, `stat_darwin.go`, `volume_*.go` (the access time for each volume) and `final_linux.go`,
 `final_darwin.go`. Their decisions (mount points, online-only, creation and access time) are pure code in

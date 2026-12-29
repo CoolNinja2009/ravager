@@ -112,6 +112,14 @@ func StaleText(idleDays int) string {
 	return fmt.Sprintf("Nobody used this for %s.", Span(idleDays))
 }
 
+// EmptyText is the text of an empty folder.
+func EmptyText() string { return "This folder has no file, and the folders in it have no file." }
+
+// ShortcutText is the text of a broken shortcut.
+func ShortcutText(target string) string {
+	return fmt.Sprintf("The target of this shortcut is gone: %s.", target)
+}
+
 // InstallerText is the text of an old installer.
 func InstallerText(app string) string {
 	return fmt.Sprintf("The installer of %s, which is installed.", app)
