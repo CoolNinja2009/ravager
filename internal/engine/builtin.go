@@ -336,7 +336,7 @@ func (r *run) evaluateBuiltin(it item) result {
 			return res
 		}
 	case detect.OrphanID:
-		removed := lim.Removed != "" && apps.SameApp(name, lim.Removed)
+		removed := lim.Removed != "" && (apps.FullName(name, lim.Removed) || idle >= detect.RemovedDays && apps.SameApp(name, lim.Removed))
 		if idle < lim.OrphanDays && !removed {
 			res.why = "too_new"
 			return res

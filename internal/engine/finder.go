@@ -213,7 +213,11 @@ func (r *run) evaluateFinder(it item) result {
 		res.protected = p
 		return res
 	}
-	st, err := scan.Stat(it.path)
+	stat := e.Stat
+	if stat == nil {
+		stat = scan.Stat
+	}
+	st, err := stat(it.path)
 	switch {
 	case err != nil:
 		res.why = "missing"
@@ -227,7 +231,7 @@ func (r *run) evaluateFinder(it item) result {
 	if res.why != "" {
 		return res
 	}
-	newest := st.Mod
+	newest := later(st)
 	switch it.det {
 	case detect.EmptyID:
 		if !r.emptyTree(it.path, &newest, 0) {
@@ -275,8 +279,8 @@ func (r *run) emptyTree(dir string, newest *time.Time, depth int) bool {
 		if en.Err != nil || !en.Dir || en.Reparse || en.Cloud || en.Mount {
 			return false
 		}
-		if en.Mod.After(*newest) {
-			*newest = en.Mod
+		if t := later(en); t.After(*newest) {
+			*newest = t
 		}
 		p := env.Join(dir, en.Name)
 		// A Protected name (Saved Games) keeps the folder that holds it.
@@ -301,11 +305,15 @@ func (r *run) brokenTarget(path string, st scan.Entry) (target, why string) {
 	if err != nil || l.Advertised || l.DriveType != lnk.DriveFixed || !env.IsAbs(l.Target) || strings.ContainsAny(l.Target, "%*?") {
 		return "", "no_target"
 	}
+	if l.Serial == 0 {
+		return "", "no_target" // nobody can tell which disk it was
+	}
 	here := false
 	for _, d := range r.e.Env.FixedDrives() {
 		if env.Within(l.Target, d) {
-			_, err := scan.Stat(d)
-			here = err == nil
+			// A different disk can have the drive letter now: a USB hard disk is a fixed drive too.
+			serial, ok := r.e.VolumeSerial(d)
+			here = ok && serial == l.Serial
 		}
 	}
 	if !here {
@@ -332,8 +340,34 @@ func (r *run) brokenTarget(path string, st scan.Entry) (target, why string) {
 		if _, err := scan.Stat(n); !errors.Is(err, os.ErrNotExist) {
 			return "", "target_exists" // or nobody can tell
 		}
+		if linkAbove(n) {
+			return "", "drive_missing" // the folder is on a different disk, which can be away
+		}
 	}
 	return l.Target, ""
+}
+
+// linkAbove tells if a folder above a missing path is a link or a mount point, or if nobody can tell. The search goes up
+// from the path, so it sees each folder that exists.
+func linkAbove(path string) bool {
+	for p := filepath.Dir(path); ; p = filepath.Dir(p) {
+		if env.HostStyle().IsRoot(env.Key(p)) || filepath.Dir(p) == p {
+			return false
+		}
+		st, err := scan.Stat(p)
+		if err == nil && (st.Reparse || st.Mount || st.Cloud) || err != nil && !errors.Is(err, os.ErrNotExist) {
+			return true
+		}
+	}
+}
+
+// later gives the newer of the write time and the creation time. A tool that extracts or copies a folder keeps the
+// old write time.
+func later(st scan.Entry) time.Time {
+	if st.Created.After(st.Mod) {
+		return st.Created
+	}
+	return st.Mod
 }
 
 // expandVars replaces %NAME% in a path. It fails when a variable has no value.

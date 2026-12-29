@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -24,17 +25,6 @@ func oldDir(t *testing.T, days int, parts ...string) string {
 		t.Fatal(err)
 	}
 	return p
-}
-
-func ageAll(t *testing.T, root string, days int) {
-	t.Helper()
-	old := time.Now().Add(-time.Duration(days) * 24 * time.Hour)
-	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
-		if err == nil && d.IsDir() {
-			_ = os.Chtimes(p, old, old)
-		}
-		return nil
-	})
 }
 
 func finderItems(got map[string]out.Detail, rule string) []string {
@@ -65,8 +55,14 @@ func TestEmptyFolders(t *testing.T) {
 	oldDir(t, 30, docs, "repo", "logs") // a git working tree
 	put(t, filepath.Join(docs, "Full", "deep", "x.txt"), 1)
 	oldDir(t, 30, docs, "Game", "Saved Games")
-	ageAll(t, home, 30)
+	age(t, home, 30)
 	oldDir(t, 0, docs, "Old", "JustMade")
+	// A program that extracts or copies a folder keeps its old write time.
+	extracted := oldDir(t, 0, docs, "Old", "Extracted")
+	old := time.Now().Add(-90 * 24 * time.Hour)
+	if err := os.Chtimes(extracted, old, old); err != nil {
+		t.Fatal(err)
+	}
 
 	got, _ := scanSum(t, f, Options{}, nil)
 	ps := finderItems(got, detect.EmptyID)
@@ -81,6 +77,9 @@ func TestEmptyFolders(t *testing.T) {
 	sameAsScan(t, f, Options{}, nil, get(t, got, dl))
 	if ex := explainWhy(t, f, filepath.Join(docs, "Old", "JustMade"), nil); ex.Candidate || ex.Why != "too_new" {
 		t.Errorf("new folder: %+v", ex)
+	}
+	if ex := explainWhy(t, f, extracted, nil); ex.Candidate || ex.Why != "too_new" {
+		t.Errorf("extracted folder: %+v", ex)
 	}
 	if ex := explainWhy(t, f, docs, nil); ex.Candidate {
 		t.Errorf("Documents is a candidate: %+v", ex)
@@ -101,7 +100,7 @@ func TestEmptyFolderChecksBeforeTheMove(t *testing.T) {
 	docs := f.Folder(env.Documents)
 	a, b := oldDir(t, 30, docs, "x", "a"), oldDir(t, 30, docs, "x", "b")
 	put(t, filepath.Join(docs, "x", "keep.txt"), 3)
-	ageAll(t, docs, 30)
+	age(t, docs, 30)
 	var buf bytes.Buffer
 	eng := newEngine(t, f, out.NewJSON(&buf, nil))
 	eng.Scan(context.Background(), Options{})
@@ -177,6 +176,28 @@ func TestBrokenShortcuts(t *testing.T) {
 	}
 	if ex := explainWhy(t, f, pin, nil); ex.Candidate {
 		t.Errorf("a pin of the taskbar is a candidate")
+	}
+	// A different disk has the drive letter now, or nobody knows which disk it is.
+	for _, serial := range []func(string) (uint32, bool){func(string) (uint32, bool) { return 7, true }, func(string) (uint32, bool) { return 0, false }} {
+		if ex := explainWhy(t, f, broken[0], func(e *Engine) { e.VolumeSerial = serial }); ex.Candidate || ex.Why != "drive_missing" {
+			t.Errorf("another disk: %+v", ex)
+		}
+	}
+	// A junction whose disk is away: the target is not gone.
+	away := filepath.Join(home, "away")
+	if err := os.MkdirAll(away, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	junction := filepath.Join(home, "Games")
+	if err := exec.Command("cmd", "/c", "mklink", "/J", junction, away).Run(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(away); err != nil {
+		t.Fatal(err)
+	}
+	p := link(desk, "junction.lnk", filepath.Join(junction, "sub", "x.exe"), 3, "")
+	if ex := explainWhy(t, f, p, nil); ex.Candidate || ex.Why != "drive_missing" {
+		t.Errorf("junction: %+v", ex)
 	}
 	f.Drives = nil // the drive is not a fixed drive that is here
 	if got, _ = scanSum(t, f, Options{}, nil); len(finderItems(got, detect.ShortcutID)) != 0 {

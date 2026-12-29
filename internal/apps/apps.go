@@ -84,6 +84,41 @@ func MatchNorm(a, b string) bool {
 	return len([]rune(short)) >= MinContain && strings.Contains(long, short)
 }
 
+// FullName tells if a folder has the complete name of an app, without its version: "Discord" for "Discord 1.0.9". The
+// folder can leave out the first words, which often name the publisher, when two words or more stay: "Photo Tool" for
+// "Contoso Photo Tool 3.1". One word of a longer name is not enough: "Android" for "Android Studio" also holds the SDK
+// that other tools use.
+func FullName(folder, app string) bool {
+	f := Norm(folder)
+	if len([]rune(f)) < minWord {
+		return false
+	}
+	var words []string
+	for _, w := range strings.Fields(app) {
+		if n := Norm(w); n != "" {
+			words = append(words, n)
+		}
+	}
+	for len(words) > 1 && versionWord(words[len(words)-1]) {
+		words = words[:len(words)-1]
+	}
+	for i := range words {
+		if (i == 0 || len(words)-i >= 2) && strings.Join(words[i:], "") == f {
+			return true
+		}
+	}
+	return false
+}
+
+// versionWord tells if the last word of a DisplayName is a version, a processor or the kind of the installation.
+func versionWord(w string) bool {
+	switch w {
+	case "x64", "x86", "arm64", "64bit", "32bit", "version", "user", "machine", "enus":
+		return true
+	}
+	return !strings.ContainsFunc(w, unicode.IsLetter)
+}
+
 // SameApp tells if a folder has the name of an app: the complete names match (MatchNorm), or the folder has the name of
 // one word of the app with 4 or more characters ("Mozilla" for "Mozilla Firefox").
 func SameApp(folder, app string) bool {

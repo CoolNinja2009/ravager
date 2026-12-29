@@ -53,6 +53,20 @@ func engineReader() func(string) ([]scan.Entry, error) {
 	return hostReader()
 }
 
+// engineStat is the reader of one entry, with the creation times of the fixture as in hostReader.
+func engineStat() func(string) (scan.Entry, error) {
+	if !fixtime.Hook() {
+		return nil
+	}
+	return func(p string) (scan.Entry, error) {
+		e, err := scan.Stat(p)
+		if c, ok := fixtime.Default.Created(p); ok {
+			e.Created = c
+		}
+		return e, err
+	}
+}
+
 // evidenceFor gives the evidence of the installed apps of a test: on Windows only the folders of the fake
 // profile, as before. On macOS and Linux the folders of the set apps of the fake profile (the real system is
 // never read), so the evidence is reliable when the fixture has an installed app.

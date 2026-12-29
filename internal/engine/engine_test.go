@@ -16,6 +16,7 @@ import (
 	"ravager/internal/apps"
 	"ravager/internal/detect"
 	"ravager/internal/env"
+	"ravager/internal/lnk"
 	"ravager/internal/out"
 	"ravager/internal/protect"
 	"ravager/internal/rules"
@@ -46,6 +47,8 @@ func newEngine(t *testing.T, e env.Env, sink out.Sink) *Engine {
 	eng.Apps = func(procs []string) *apps.Evidence { return evidenceFor(e, procs) }
 	// On macOS and Linux the reader gives the creation times that the fixture kept (hostReader).
 	eng.ReadDir = engineReader()
+	eng.Stat = engineStat()
+	eng.VolumeSerial = func(string) (uint32, bool) { return lnk.MakeSerial, true } // the disk of the shortcuts of lnk.Make
 	return eng
 }
 

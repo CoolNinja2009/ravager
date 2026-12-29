@@ -24,6 +24,8 @@ type Link struct {
 	EnvTarget string
 	// DriveType is the type of the drive when the shortcut was made.
 	DriveType uint32
+	// Serial is the serial number of the volume of the target when the shortcut was made. 0: not known.
+	Serial uint32
 	// Advertised is true for a shortcut of Windows Installer: Windows finds or repairs the target by itself.
 	Advertised bool
 }
@@ -128,6 +130,9 @@ func (l *Link) info(b []byte) error {
 		return ErrFormat
 	}
 	l.DriveType = le.Uint32(vol[4:])
+	if len(vol) >= 12 {
+		l.Serial = le.Uint32(vol[8:])
+	}
 	if head >= 0x24 && len(b) >= 0x24 {
 		base, ok1 := at(le.Uint32(b[0x1C:]))
 		suffix, ok2 := at(le.Uint32(b[0x20:]))

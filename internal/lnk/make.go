@@ -5,6 +5,9 @@ import (
 	"unicode/utf16"
 )
 
+// MakeSerial is the serial number of the volume in a shortcut of Make.
+const MakeSerial = 0x1234ABCD
+
 // Make gives the bytes of a shortcut to a local path. Only tests use it.
 func Make(target string, driveType uint32, envTarget string) []byte {
 	le := binary.LittleEndian
@@ -22,6 +25,7 @@ func Make(target string, driveType uint32, envTarget string) []byte {
 	vol := make([]byte, 0x11)
 	le.PutUint32(vol, 0x11)
 	le.PutUint32(vol[4:], driveType)
+	le.PutUint32(vol[8:], MakeSerial)
 	le.PutUint32(vol[12:], 0x10)
 	base := w(target)
 	info := make([]byte, 0x24)

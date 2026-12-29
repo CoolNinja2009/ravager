@@ -24,6 +24,7 @@ const (
 // The defaults of the thresholds.
 const (
 	DefaultOrphanDays   = 180
+	RemovedDays         = 30 // for a folder that has only a part of the name of the app that was just uninstalled
 	DefaultStaleDays    = 180
 	DefaultStaleMinSize = 100 << 20
 	InstallerMinSize    = 1 << 20
@@ -68,7 +69,8 @@ var systemExact = map[string]bool{
 	// Drivers: a driver often has no Uninstall entry with the name of the vendor folder.
 	"amd": true, "intel": true, "nvidia": true, "nvidia corporation": true, "realtek": true,
 	// Developer tools that another tool installs (no Uninstall entry), with settings or installed packages.
-	"npm": true, "pnpm": true, "python": true, "pip": true, "uv": true, "go": true, "nuget": true,
+	"android": true, // the SDK of Android Studio, which Flutter and Gradle also use
+	"npm":     true, "pnpm": true, "python": true, "pip": true, "uv": true, "go": true, "nuget": true,
 	"conda": true, "pypoetry": true, "yarn": true, "deno": true, "jupyter": true,
 }
 

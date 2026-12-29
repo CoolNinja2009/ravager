@@ -247,7 +247,8 @@ the content check for secret names applies.
   evidence name matches it (`app_installed`, with the name in `evidence`), its `last_used` is older than
   `--orphan-days` (default 180, why `too_new`), it is not empty, and it is not Protected. Reasons: `detector`,
   `orphan`, `no_app`, `idle_days:<n>`. The option `--removed <app>` (scan, explain and clean) is for the minutes after an
-  uninstall: a folder with the name of that app (`apps.SameApp`) needs no age, and gets the reason `removed`. All the
+  uninstall: a folder with the full name of that app (`apps.FullName`) needs no age, and gets the reason `removed`. A
+  folder with only a part of the name (`apps.SameApp`, "Android" for "Android Studio") needs 30 days without use. All the
   other checks stay, so an app that is still installed keeps its folder. A left profile of an Electron app with `Local Storage` is Protected
   (`contains_secret`). This is intended for version 1.
 - **Stale** (`stale`, category `stale`). The place is the folder Downloads (`FOLDERID_Downloads`): its direct
@@ -282,13 +283,14 @@ the content check for secret names applies.
 `engine/finder.go`. The items are always `review`, never regenerable, and their level is `all`, so no lower level marks them.
 
 - **Empty folder** (`empty-folder`, category `empty`). A folder with no file, no link and no unreadable part in its
-  complete tree, 7 days old or more. The project walk gives the folders with no file, so there is no second walk. The item
+  complete tree, 7 days old or more (the newer of the write time and the creation time). The project walk gives the folders with no file, so there is no second walk. The item
   is the highest empty folder. Not an item: a folder directly in the home or in the root of a drive, a folder in the
   sets `no_walk`, `apps`, `system` and `orphan` (LocalLow is only in the last one), a tool folder of the home, a folder in a git working tree, and a folder that
   holds a Protected name (`Saved Games`).
 - **Broken shortcut** (`broken-shortcut`, category `shortcut`, Windows only). A `.lnk` file of the project walk, of the
   Start menu (the user and all users) or of the public desktop. `internal/lnk` reads the file (MS-SHLLINK). This is the only file
-  of the user that Ravager reads. The target must be a complete local path on a fixed drive that is here now, and
+  of the user that Ravager reads. The target must be a complete local path on a fixed drive that is here now with the
+  same serial number, no folder above it can be a link (its disk can be away), and
   Windows must answer that the path does not exist. Any other answer keeps the shortcut: `target_exists`,
   `drive_missing`, or `no_target` (a Store app, a web page, a network path, an installer shortcut, a damaged file).
   The pins of the taskbar and the folder SendTo are not read.

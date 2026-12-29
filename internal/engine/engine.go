@@ -44,9 +44,11 @@ type Engine struct {
 	Workers int
 	// ReadDir replaces the folder reader of the scanner (the fast and the exact one). Only tests set it.
 	ReadDir func(path string) ([]scan.Entry, error)
-	// Stat replaces the reader of one entry (scan.Stat) for the check "the item is a mount point". Only tests set
-	// it.
+	// Stat replaces the reader of one entry (scan.Stat) for the check "the item is a mount point" and for the finder.
+	// Only tests set it.
 	Stat func(path string) (scan.Entry, error)
+	// VolumeSerial gives the serial number of the volume of a drive (false: not known). Only tests set it.
+	VolumeSerial func(root string) (uint32, bool)
 	// Procs lists the names of the processes that run now. The default is apps.Running. A test replaces it.
 	// A scan and an explain call it one time.
 	Procs func() []string
@@ -71,7 +73,7 @@ type Engine struct {
 
 // New makes an engine.
 func New(e env.Env, p *rules.Pack, g *protect.Guard, s out.Sink) *Engine {
-	return &Engine{Env: e, Pack: p, Guard: g, Sink: s, Procs: apps.Running, matcher: detect.NewMatcher(p.Projects),
+	return &Engine{Env: e, Pack: p, Guard: g, Sink: s, Procs: apps.Running, VolumeSerial: env.VolumeSerial, matcher: detect.NewMatcher(p.Projects),
 		Apps: func(procs []string) *apps.Evidence { return apps.Build(apps.ReadSources(e), e, procs) }}
 }
 
