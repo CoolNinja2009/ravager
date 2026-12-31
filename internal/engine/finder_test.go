@@ -15,6 +15,7 @@ import (
 	"ravager/internal/lnk"
 	"ravager/internal/out"
 	"ravager/internal/recycle"
+	"ravager/tools/mkfixture/fixtime"
 )
 
 // oldDir makes a folder (and its parents) with an old time.
@@ -61,6 +62,10 @@ func TestEmptyFolders(t *testing.T) {
 	extracted := oldDir(t, 0, docs, "Old", "Extracted")
 	old := time.Now().Add(-90 * 24 * time.Hour)
 	if err := os.Chtimes(extracted, old, old); err != nil {
+		t.Fatal(err)
+	}
+	// macOS moves the creation time back with an earlier write time, so give the creation time here.
+	if err := fixtime.Default.SetCreated(extracted, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 

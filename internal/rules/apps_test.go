@@ -12,7 +12,7 @@ import (
 // one drive to search.
 func steamEnv() *env.Fake {
 	f := fakeFor(env.Windows)
-	l := env.LayoutFor(env.Windows, env.Inputs{Getenv: f.Getenv, Steam: "d:/games/steam", Drives: []string{`E:\`}})
+	l := env.LayoutFor(env.Windows, env.Inputs{Getenv: f.Getenv, Steam: "D:/games/steam", Drives: []string{`E:\`}})
 	f.Sets = l.Sets
 	return f
 }
